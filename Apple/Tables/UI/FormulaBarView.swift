@@ -94,6 +94,8 @@ struct FormulaBarView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(Color.accentColor)
                 .accessibilityLabel("FormulaBar.AcceptEdit")
+                // The tap area's slack would otherwise sit inside the bar's margin.
+                .padding(.trailing, -6)
             }
         }
         .padding(.horizontal, 16)
