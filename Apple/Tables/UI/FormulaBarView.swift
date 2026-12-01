@@ -72,17 +72,24 @@ struct FormulaBarView: View {
                     state.cancelEditing()
                     isFocused = false
                 } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 20))
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 28))
+                        .frame(width: 40, height: 40)
+                        .contentShape(.rect)
+                        .padding(.vertical, -8)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("FormulaBar.DiscardEdit")
+                .padding(.trailing, -8)
 
                 Button {
                     state.commitEditing(in: &workbook, then: nil)
                     isFocused = false
                 } label: {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 20))
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 28))
+                        .frame(width: 40, height: 40)
+                        .contentShape(.rect)
+                        .padding(.vertical, -8)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Color.accentColor)
