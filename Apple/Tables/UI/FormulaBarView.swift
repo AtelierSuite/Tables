@@ -53,9 +53,18 @@ struct FormulaBarView: View {
                     ? .monospacedSystemFont(ofSize: 16, weight: .regular)
                     : .systemFont(ofSize: 16),
                 accessibilityIdentifier: "formulaField",
-                isPlainInput: true
+                isPlainInput: true,
+                onTab: { backwards in
+                    state.commitEditing(in: &workbook, then: backwards ? .left : .right, keepingEditor: true)
+                }
             ) {
-                state.commitEditing(in: &workbook, keepingEditor: true)
+                // A finished formula stays put so its result can be checked.
+                if state.isEnteringFormula {
+                    state.commitEditing(in: &workbook, then: nil)
+                    isFocused = false
+                } else {
+                    state.commitEditing(in: &workbook, keepingEditor: true)
+                }
             }
 
             if state.editingAddress != nil {
