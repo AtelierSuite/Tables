@@ -17,6 +17,7 @@ struct FormulaTextField: UIViewRepresentable {
     var returnKeyType: UIReturnKeyType = .default
     /// Formulas are code: corrections and capitals only get in the way.
     var isPlainInput = false
+    var onTab: ((_ backwards: Bool) -> Void)?
     var onSubmit: () -> Void
 
     func makeUIView(context: Context) -> ReferenceCapsuleTextField {
@@ -31,6 +32,7 @@ struct FormulaTextField: UIViewRepresentable {
 
     func updateUIView(_ field: ReferenceCapsuleTextField, context: Context) {
         context.coordinator.parent = self
+        field.onTab = onTab
         field.placeholder = placeholder
         field.accessibilityIdentifier = accessibilityIdentifier
         field.returnKeyType = returnKeyType
@@ -164,6 +166,22 @@ final class ReferenceCapsuleTextField: UITextField {
     var capsules: [Capsule] = [] {
         didSet { setNeedsLayout() }
     }
+
+    var onTab: ((_ backwards: Bool) -> Void)?
+
+    // Without priority, iPadOS spends Tab on moving focus between controls.
+    override var keyCommands: [UIKeyCommand]? {
+        guard onTab != nil else { return super.keyCommands }
+        let commands = [
+            UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(tabForward)),
+            UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(tabBackward)),
+        ]
+        commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
+        return commands + (super.keyCommands ?? [])
+    }
+
+    @objc private func tabForward() { onTab?(false) }
+    @objc private func tabBackward() { onTab?(true) }
 
     private let capsuleLayer = CALayer()
     private weak var observedScroller: UIScrollView?

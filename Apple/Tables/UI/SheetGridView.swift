@@ -1604,9 +1604,13 @@ struct SheetGridView: View {
                 isFocused: $isCellEditorFocused,
                 font: editorFont(for: activeSheet[address].style),
                 accessibilityIdentifier: "cellEditor",
-                returnKeyType: .done
+                returnKeyType: .done,
+                onTab: { backwards in
+                    state.commitEditing(in: &workbook, then: backwards ? .left : .right, keepingEditor: true)
+                }
             ) {
-                state.commitEditing(in: &workbook, keepingEditor: true)
+                // A finished formula stays put so its result can be checked.
+                state.commitEditing(in: &workbook, then: state.isEnteringFormula ? nil : .down, keepingEditor: true)
             }
                 // Exactly the cell, padded exactly as the cell paints its text,
                 // so opening the editor neither grows the box nor shifts the

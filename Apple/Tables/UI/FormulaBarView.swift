@@ -36,7 +36,7 @@ struct FormulaBarView: View {
                 .accessibilityIdentifier("addressBox")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.secondary)
-                .frame(minWidth: 66, alignment: .leading)
+                .frame(minWidth: 36, alignment: .leading)
                 .lineLimit(1)
 
             Divider().frame(height: 24)
@@ -53,9 +53,18 @@ struct FormulaBarView: View {
                     ? .monospacedSystemFont(ofSize: 16, weight: .regular)
                     : .systemFont(ofSize: 16),
                 accessibilityIdentifier: "formulaField",
-                isPlainInput: true
+                isPlainInput: true,
+                onTab: { backwards in
+                    state.commitEditing(in: &workbook, then: backwards ? .left : .right, keepingEditor: true)
+                }
             ) {
-                state.commitEditing(in: &workbook, keepingEditor: true)
+                // A finished formula stays put so its result can be checked.
+                if state.isEnteringFormula {
+                    state.commitEditing(in: &workbook, then: nil)
+                    isFocused = false
+                } else {
+                    state.commitEditing(in: &workbook, keepingEditor: true)
+                }
             }
 
             if state.editingAddress != nil {
@@ -63,21 +72,30 @@ struct FormulaBarView: View {
                     state.cancelEditing()
                     isFocused = false
                 } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 20))
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 28))
+                        .frame(width: 40, height: 40)
+                        .contentShape(.rect)
+                        .padding(.vertical, -8)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("FormulaBar.DiscardEdit")
+                .padding(.trailing, -8)
 
                 Button {
                     state.commitEditing(in: &workbook, then: nil)
                     isFocused = false
                 } label: {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 20))
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 28))
+                        .frame(width: 40, height: 40)
+                        .contentShape(.rect)
+                        .padding(.vertical, -8)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Color.accentColor)
                 .accessibilityLabel("FormulaBar.AcceptEdit")
+                // The tap area's slack would otherwise sit inside the bar's margin.
+                .padding(.trailing, -6)
             }
         }
         .padding(.horizontal, 16)
