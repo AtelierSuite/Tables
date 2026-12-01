@@ -36,7 +36,7 @@ struct FormulaBarView: View {
                 .accessibilityIdentifier("addressBox")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.secondary)
-                .frame(minWidth: 66, alignment: .leading)
+                .frame(minWidth: 36, alignment: .leading)
                 .lineLimit(1)
 
             Divider().frame(height: 24)
