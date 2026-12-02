@@ -839,7 +839,20 @@ struct WorkbookView: View {
             }
         }
 
+        let toEdge = press.modifiers.contains(.command)
         switch press.key {
+        case .upArrow where !isEditing && toEdge:
+            state.moveToEdge(.up, extending: extending, in: sheet)
+            return .handled
+        case .downArrow where !isEditing && toEdge:
+            state.moveToEdge(.down, extending: extending, in: sheet)
+            return .handled
+        case .leftArrow where !isEditing && toEdge:
+            state.moveToEdge(.left, extending: extending, in: sheet)
+            return .handled
+        case .rightArrow where !isEditing && toEdge:
+            state.moveToEdge(.right, extending: extending, in: sheet)
+            return .handled
         case .upArrow where !isEditing:
             state.move(.up, extending: extending, in: sheet)
             return .handled

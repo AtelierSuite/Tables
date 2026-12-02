@@ -697,14 +697,20 @@ final class GridView: NSView, NSTextFieldDelegate {
         document.notify()
     }
 
-    override func moveToBeginningOfDocument(_ sender: Any?) { jump(rows: 0, extending: false) }
-    override func moveToEndOfDocument(_ sender: Any?) { jump(rows: .max, extending: false) }
-    override func moveToLeftEndOfLine(_ sender: Any?) { jump(columns: 0, extending: false) }
-    override func moveToRightEndOfLine(_ sender: Any?) { jump(columns: .max, extending: false) }
-    override func moveToBeginningOfDocumentAndModifySelection(_ sender: Any?) { jump(rows: 0, extending: true) }
-    override func moveToEndOfDocumentAndModifySelection(_ sender: Any?) { jump(rows: .max, extending: true) }
-    override func moveToLeftEndOfLineAndModifySelection(_ sender: Any?) { jump(columns: 0, extending: true) }
-    override func moveToRightEndOfLineAndModifySelection(_ sender: Any?) { jump(columns: .max, extending: true) }
+    private func jumpToEdge(_ direction: EditorState.MoveDirection, extending: Bool) {
+        guard let document else { return }
+        document.state.moveToEdge(direction, extending: extending, in: document.activeSheet)
+        document.notify()
+    }
+
+    override func moveToBeginningOfDocument(_ sender: Any?) { jumpToEdge(.up, extending: false) }
+    override func moveToEndOfDocument(_ sender: Any?) { jumpToEdge(.down, extending: false) }
+    override func moveToLeftEndOfLine(_ sender: Any?) { jumpToEdge(.left, extending: false) }
+    override func moveToRightEndOfLine(_ sender: Any?) { jumpToEdge(.right, extending: false) }
+    override func moveToBeginningOfDocumentAndModifySelection(_ sender: Any?) { jumpToEdge(.up, extending: true) }
+    override func moveToEndOfDocumentAndModifySelection(_ sender: Any?) { jumpToEdge(.down, extending: true) }
+    override func moveToLeftEndOfLineAndModifySelection(_ sender: Any?) { jumpToEdge(.left, extending: true) }
+    override func moveToRightEndOfLineAndModifySelection(_ sender: Any?) { jumpToEdge(.right, extending: true) }
 
     override func scrollToBeginningOfDocument(_ sender: Any?) { jump(rows: 0, columns: 0, extending: false) }
     override func scrollToEndOfDocument(_ sender: Any?) { jump(rows: .max, columns: .max, extending: false) }

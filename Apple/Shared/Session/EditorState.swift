@@ -370,6 +370,22 @@ final class EditorState {
         scrollTarget = target
     }
 
+    /// Jumps to the edge of the data, as Command- or Control-arrow does.
+    func moveToEdge(_ direction: MoveDirection, extending: Bool = false, in sheet: Worksheet) {
+        let origin = extending ? selection.end : stepOrigin(for: direction, in: sheet)
+        let step: (Int, Int)
+        switch direction {
+        case .up: step = (-1, 0)
+        case .down: step = (1, 0)
+        case .left: step = (0, -1)
+        case .right: step = (0, 1)
+        }
+        var target = sheet.dataEdge(from: origin, rowStep: step.0, columnStep: step.1)
+        if !extending, let merge = sheet.mergedRange(containing: target) { target = merge.normalized.start }
+        select(target, extending: extending, in: sheet)
+        scrollTarget = target
+    }
+
     /// Where a step starts from. Leaving a merged region measures from the edge
     /// the movement exits by, so one press steps clear of it instead of landing
     /// back inside.
