@@ -9,6 +9,13 @@ import UIKit
 @Suite("Pasting", .serialized)
 @MainActor
 struct PasteTests {
+    @Test("A spreadsheet's trailing line break is not pasted as an empty row")
+    func trailingLineBreak() {
+        #expect(EditorState.pastedRows(from: "a\tb\r\n1\t2\r\n") == [["a", "b"], ["1", "2"]])
+        #expect(EditorState.pastedRows(from: "a\n\nb") == [["a"], [""], ["b"]])
+        #expect(EditorState.pastedRows(from: "\n") == [[""]])
+    }
+
     #if canImport(UIKit)
     @Test("Text copied in another app after copying cells here is what gets pasted")
     func newerPasteboardWins() {

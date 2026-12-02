@@ -492,6 +492,14 @@ extension EditorState {
         #endif
     }
 
+    /// Text copied from another app as rows of fields. A copy from a
+    /// spreadsheet ends in a line break, which is not one more row.
+    static func pastedRows(from text: String) -> [[String]] {
+        var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        if lines.count > 1, lines.last?.isEmpty == true { lines.removeLast() }
+        return lines.map { line in line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
+    }
+
     /// Cutting takes the comments too; they come back wherever the cells are pasted.
     func cutSelection(in workbook: inout Workbook) {
         copySelection(in: workbook)
@@ -512,9 +520,7 @@ extension EditorState {
         let text = NSPasteboard.general.string(forType: .string)
         #endif
         guard let text, !text.isEmpty else { return }
-        let rows = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map { line in
-            line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-        }
+        let rows = Self.pastedRows(from: text)
         let cells = rows.map { row in row.map { CellInputParser.cell(from: $0, inheriting: .default) } }
         paste(cells: cells, in: &workbook)
     }
