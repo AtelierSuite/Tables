@@ -461,6 +461,10 @@ public enum CellFormatter {
         var percentScale = 0
         var isScientific = false
         var exponentDigits = 0
+        /// Trailing commas, each dividing by a thousand.
+        var thousandsScale = 0
+        /// `# ?/?` and the like: the digits of the denominator, or a fixed one.
+        var fraction: (numeratorDigits: Int, denominatorDigits: Int, fixedDenominator: Int?)?
     }
 
     private static func parse(pattern: String) -> NumericPattern {
@@ -498,7 +502,15 @@ public enum CellFormatter {
             case ".":
                 if stage == 0 { stage = 1 } else if seenDigit { result.suffix.append(character) }
             case ",":
-                if seenDigit && stage == 0 { result.usesThousandsSeparator = true }
+                // A comma between digit placeholders groups thousands; one
+                // after the last of them scales by a thousand.
+                let rest = characters[(index + 1)...].prefix { $0 != ";" }
+                let moreDigits = rest.prefix { $0 != "." && $0 != "E" && $0 != "e" }.contains { "0#?".contains($0) }
+                if seenDigit && stage == 0 && moreDigits {
+                    result.usesThousandsSeparator = true
+                } else if seenDigit && !moreDigits && stage < 2 {
+                    result.thousandsScale += 1
+                }
             case "%":
                 result.percentScale += 1
                 if seenDigit { result.suffix.append(character) } else { result.prefix.append(character) }
@@ -528,7 +540,11 @@ public enum CellFormatter {
                 index += 1  // Fill token: marked, for the renderer to spread.
                 if seenDigit { result.suffix.append(fillMark) } else { result.prefix.append(fillMark) }
             case "[":
-                while index < characters.count, characters[index] != "]" { index += 1 }
+                var tag = ""
+                index += 1
+                while index < characters.count, characters[index] != "]" { tag.append(characters[index]); index += 1 }
+                let symbol = currencySymbol(inTag: tag)
+                if seenDigit { result.suffix += symbol } else { result.prefix += symbol }
             default:
                 if seenDigit { result.suffix.append(character) } else { result.prefix.append(character) }
             }
@@ -537,10 +553,80 @@ public enum CellFormatter {
         return result
     }
 
+    /// The symbol a `[$€-407]` tag writes; nothing for a bare locale like `[$-409]`.
+    private static func currencySymbol(inTag tag: String) -> String {
+        guard tag.hasPrefix("$") else { return "" }
+        return String(tag.dropFirst().prefix { $0 != "-" })
+    }
+
+    /// `# ?/?`, `# ??/??`, `?/8` or `0 ?/100`: a fraction format, read as
+    /// its whole-number part, if any, and its fraction.
+    private static func fractionPattern(_ pattern: String) -> (whole: String, numerator: Int, denominator: String, prefix: String, suffix: String)? {
+        var plain = ""
+        var inQuotes = false
+        for character in pattern {
+            if character == "\"" { inQuotes.toggle(); continue }
+            if !inQuotes { plain.append(character) }
+        }
+        plain = plain.replacingOccurrences(of: #"\[[^\]]*\]"#, with: "", options: .regularExpression)
+        guard let match = plain.firstMatch(of: /^([^0#?]*?)(?:([0#?,]+)\s+)?([0#?]+)\/([0#?]+|\d+)(.*)$/) else { return nil }
+        return (String(match.2 ?? ""), match.3.count, String(match.4), String(match.1), String(match.5))
+    }
+
+    private static func formatFraction(
+        _ value: Double, whole wholePattern: String, numerator numeratorDigits: Int, denominator: String,
+        prefix: String, suffix: String
+    ) -> String {
+        let negative = value < 0
+        let magnitude = abs(value)
+        let hasWhole = !wholePattern.isEmpty
+        var whole = hasWhole ? magnitude.rounded(.down) : 0
+        let part = magnitude - whole
+        var numerator: Int
+        var bestDenominator: Int
+        if let fixed = Int(denominator), fixed > 0 {
+            bestDenominator = fixed
+            numerator = Int((part * Double(fixed)).rounded())
+        } else {
+            let limit = Int(pow(10, Double(min(denominator.count, 4)))) - 1
+            bestDenominator = 1
+            numerator = Int(part.rounded())
+            var bestError = abs(part - Double(numerator))
+            for candidate in 2...max(2, limit) {
+                let top = (part * Double(candidate)).rounded()
+                let error = abs(part - top / Double(candidate))
+                if error < bestError - 1e-12 {
+                    bestError = error
+                    bestDenominator = candidate
+                    numerator = Int(top)
+                }
+            }
+        }
+        if hasWhole, numerator == bestDenominator, Int(denominator) == nil {
+            whole += 1
+            numerator = 0
+        }
+        var text = ""
+        if hasWhole, whole > 0 || numerator == 0 { text = String(Int(whole)) }
+        if numerator != 0 || !hasWhole {
+            if !text.isEmpty { text += " " }
+            text += "\(numerator)/\(bestDenominator)"
+        }
+        if text.isEmpty { text = "0" }
+        if negative, magnitude > 0, text != "0" { text = "-" + text }
+        _ = numeratorDigits
+        return prefix + text + suffix
+    }
+
     private static func formatNumeric(_ value: Double, pattern patternText: String) -> String {
+        if let fraction = fractionPattern(patternText) {
+            return formatFraction(value, whole: fraction.whole, numerator: fraction.numerator,
+                                  denominator: fraction.denominator, prefix: fraction.prefix, suffix: fraction.suffix)
+        }
         let pattern = parse(pattern: patternText)
         var working = value
         for _ in 0..<pattern.percentScale { working *= 100 }
+        for _ in 0..<pattern.thousandsScale { working /= 1000 }
 
         if pattern.integerPlaceholders == 0 && pattern.integerOptional == 0
             && pattern.fractionPlaceholders == 0 && pattern.fractionOptional == 0 {
