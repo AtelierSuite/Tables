@@ -717,7 +717,8 @@ public enum XLSXWriter {
             cells.sort { $0.address.column < $1.address.column }
             xml += "<row \(attributes)>"
             for (address, cell) in cells {
-                xml += cellPart(cell, at: address, strings: strings, styles: styles, formula: formulas[address])
+                xml += cellPart(cell, at: address, strings: strings, styles: styles, formula: formulas[address],
+                                dataTable: cell.formula == nil ? sheet.dataTables[address] : nil)
             }
             xml += "</row>"
         }
@@ -834,7 +835,7 @@ public enum XLSXWriter {
 
     private static func cellPart(
         _ cell: Cell, at address: CellAddress, strings: SharedStringTable, styles: StyleTable,
-        formula form: FormulaPlan.Form? = nil
+        formula form: FormulaPlan.Form? = nil, dataTable: [String: String]? = nil
     ) -> String {
         var attributes = "r=\"\(address.a1)\""
         let styleIndex = styles.index(for: cell.style)
@@ -851,6 +852,10 @@ public enum XLSXWriter {
         case nil:
             if let formula = cell.formula {
                 body += "<f>\(XMLLite.escape(FormulaDialect.toFile(formula)))</f>"
+            } else if let dataTable {
+                let pairs = dataTable.sorted { $0.key < $1.key }
+                    .map { " \($0.key)=\"\(XMLLite.escape($0.value))\"" }.joined()
+                body += "<f t=\"dataTable\"\(pairs)/>"
             }
         }
 

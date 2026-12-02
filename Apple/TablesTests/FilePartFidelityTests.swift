@@ -90,6 +90,20 @@ struct FilePartFidelityTests {
         #expect(try text(entries, "xl/_rels/workbook.xml.rels").contains("Target=\"connections.xml\""))
     }
 
+    @Test("A What-If data table keeps its definition and results")
+    func dataTable() throws {
+        let data = try package(sheetXML: { xml in
+            xml.replacingOccurrences(of: "</sheetData>", with: """
+            <row r="3"><c r="B3"><f t="dataTable" ref="B3:B4" dt2D="0" dtr="0" r1="A1"/><v>10</v></c></row>\
+            <row r="4"><c r="B4"><v>20</v></c></row></sheetData>
+            """)
+        })
+        let (workbook, entries) = try roundTrip(data)
+        #expect(workbook.sheets[0][CellAddress(row: 2, column: 1)].value == .number(10))
+        let sheet = try text(entries, "xl/worksheets/sheet1.xml")
+        #expect(sheet.contains("<c r=\"B3\"><f t=\"dataTable\" dt2D=\"0\" dtr=\"0\" r1=\"A1\" ref=\"B3:B4\"/><v>10</v></c>"))
+    }
+
     @Test("Scenarios are kept in their schema position")
     func scenarios() throws {
         let data = try package(sheetXML: { xml in

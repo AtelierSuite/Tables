@@ -706,7 +706,9 @@ public enum XLSXReader {
                    styles.indices.contains(styleIndex) {
                     cell.style = styles[styleIndex]
                 }
-                if let element = cellElement.firstChild(named: "f") {
+                if let element = cellElement.firstChild(named: "f"), element.attribute("t") == "dataTable" {
+                    sheet.dataTables[address] = element.attributes.filter { $0.key != "t" }
+                } else if let element = cellElement.firstChild(named: "f") {
                     cell.formula = formula(from: element, at: address, shared: &sharedFormulas)
                         .map(FormulaDialect.fromFile)
                     // An array formula names the block it fills. Excel marks the

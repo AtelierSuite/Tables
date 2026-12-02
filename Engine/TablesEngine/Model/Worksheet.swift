@@ -295,6 +295,9 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
     /// address of the formula. Recalculation starts from this so that cells
     /// reading a spilled range see it on the first pass.
     public var spills: [CellAddress: CellRange] = [:]
+    /// What-If data tables, by the cell their `<f t="dataTable">` sits on:
+    /// its attributes, written back as read. Their results stay as the file had them.
+    public var dataTables: [CellAddress: [String: String]] = [:]
     /// The sheet's filter, if it has one: the header row with its buttons
     /// and what each column shows.
     public var autoFilter: AutoFilter?
@@ -722,6 +725,8 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
         hyperlinks = movedLinks
         // Where arrays spilled is worked out again on the next recalculation.
         spills = [:]
+        // A data table's inputs are cell references that would no longer match.
+        dataTables = [:]
     }
 
     private static func shift<Value>(_ values: [Int: Value], from index: Int, by delta: Int) -> [Int: Value] {
