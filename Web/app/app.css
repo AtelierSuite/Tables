@@ -134,6 +134,10 @@ body {
   flex: none;
 }
 
+.app__tab--drop-target {
+  background: var(--ds-highlight);
+}
+
 .app__tab-rename {
   flex: none;
   width: 160px;

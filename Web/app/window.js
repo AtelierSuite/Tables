@@ -880,7 +880,7 @@ export class WorkbookWindow {
     this.tabs.innerHTML = `
       <div class="ds-sheet-tabs__strip" role="tablist" aria-label="${escapeHTML(t("Web.SheetTabs.AllSheets"))}">
         ${this.tabEntriesShown.map((entry, index) => `
-          <button class="ds-sheet-tabs__tab" role="tab" data-id="${entry.id}" data-index="${index}" aria-selected="${entry.ids.includes(state?.sheet)}" title="${escapeHTML(entry.name)}"
+          <button class="ds-sheet-tabs__tab" role="tab" draggable="${!entry.canvas}" data-id="${entry.id}" data-index="${index}" aria-selected="${entry.ids.includes(state?.sheet)}" title="${escapeHTML(entry.name)}"
             ${entry.color ? `style="--ds-tab-tint: ${escapeHTML(entry.color)}"` : ""}>${escapeHTML(entry.name)}</button>`).join("")}
       </div>
       <div class="ds-sheet-tabs__actions">
@@ -901,6 +901,7 @@ export class WorkbookWindow {
         openMenu(this.sheetMenu(tab), { x: event.clientX, y: event.clientY }, { placement: "point" });
       });
     }
+    this.bindTabDragging(strip);
     // A mouse wheel scrolls the tabs sideways; trackpads already scroll them.
     strip.addEventListener("wheel", (event) => {
       if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
@@ -911,6 +912,42 @@ export class WorkbookWindow {
     const allSheets = this.tabs.querySelector(".app__all-sheets");
     allSheets.addEventListener("click", () => openMenu(this.allSheetsMenu(), allSheets, { opener: allSheets, placement: "below" }));
     this.revealActiveTab();
+  }
+
+  /** Dragging a tab onto another moves its sheet to that tab's place. */
+  bindTabDragging(strip) {
+    let dragged = null;
+    const clear = () => strip.querySelectorAll(".app__tab--drop-target")
+      .forEach((tab) => tab.classList.remove("app__tab--drop-target"));
+    for (const tab of strip.querySelectorAll(".ds-sheet-tabs__tab")) {
+      const entry = this.tabEntriesShown[Number(tab.dataset.index)];
+      tab.addEventListener("dragstart", (event) => {
+        dragged = entry;
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", entry.name);
+      });
+      tab.addEventListener("dragend", () => { dragged = null; clear(); });
+      tab.addEventListener("dragover", (event) => {
+        if (!dragged || dragged === entry) return;
+        event.preventDefault();
+        clear();
+        tab.classList.add("app__tab--drop-target");
+      });
+      tab.addEventListener("dragleave", clear);
+      tab.addEventListener("drop", (event) => {
+        event.preventDefault();
+        clear();
+        if (!dragged || dragged === entry) return;
+        // The dropped sheet takes the place of the tab it lands on.
+        const order = this.engine.info.sheets.map((sheet) => sheet.id);
+        const from = order.indexOf(dragged.id);
+        const first = order.indexOf(entry.ids[0]);
+        const to = from < first ? order.indexOf(entry.ids[entry.ids.length - 1]) : first;
+        const id = dragged.id;
+        dragged = null;
+        this.engine.call("moveSheet", { id, index: to }).catch((error) => this.showMessage(error.message, "error"));
+      });
+    }
   }
 
   /** Every sheet, the hidden ones last: choosing a hidden one shows it again. */
