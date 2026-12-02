@@ -124,7 +124,7 @@ enum MainMenu {
         menu.addItem(item(String(localized: "Mac.Menu.NewSheet"), #selector(WorkbookViewController.newSheet(_:)),
                           "t", [.command, .shift]))
         menu.addItem(item(String(localized: "Canvas.NewTable"), #selector(WorkbookViewController.newTable(_:)),
-                          "t", [.command, .option]))
+                          "t", [.command, .option, .shift]))
         let charts = NSMenu(title: String(localized: "Toolbar.InsertChart"))
         for kind in ChartKind.creatable {
             let entry = item(kind.label, #selector(WorkbookViewController.insertChart(_:)))
