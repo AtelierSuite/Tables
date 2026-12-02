@@ -387,7 +387,7 @@ struct WorkbookView: View {
     private var export: WorkbookExport {
         WorkbookExport(
             workbook: document.workbook,
-            name: state.activeSheet(in: document.workbook).name,
+            name: fileURL?.deletingPathExtension().lastPathComponent ?? state.activeSheet(in: document.workbook).name,
             sheetIndex: state.activeIndex(in: document.workbook)
         )
     }
