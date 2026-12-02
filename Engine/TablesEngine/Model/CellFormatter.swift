@@ -407,9 +407,13 @@ public enum CellFormatter {
         var inQuotes = false
         var previous: Character?
         var bracket: String?
-        for character in pattern {
+        var escaped = false
+        let characters = Array(pattern.replacingOccurrences(of: "general", with: "", options: .caseInsensitive))
+        for (offset, character) in characters.enumerated() {
+            if escaped { escaped = false; continue }
             if character == "\"" { inQuotes.toggle(); continue }
             if inQuotes { continue }
+            if character == "\\" { escaped = true; continue }
             // Bracketed sections are colours (`[Red]`, `[Color10]`), conditions
             // (`[>100]`) or locales (`[$-409]`), none of which make a date. Only
             // the elapsed-time tokens `[h]`, `[mm]`, `[ss]` and the like do.
@@ -417,6 +421,7 @@ public enum CellFormatter {
                 if character == "]" {
                     bracket = nil
                     if isElapsedTimeToken(section) { return true }
+                    if ["$-F800", "$-F400"].contains(section.uppercased()) { return true }
                 } else {
                     section.append(character)
                     bracket = section
@@ -430,8 +435,12 @@ public enum CellFormatter {
             case "m", "M":
                 // `m` is minutes or months; either way it means date/time.
                 return true
+            case "g", "G":
+                return true
             case "e":
-                if previous == "0" || previous == "#" { return false }
+                let next = offset + 1 < characters.count ? characters[offset + 1] : " "
+                if previous == "0" || previous == "#" || previous == "?" || next == "+" || next == "-" { return false }
+                return true
             default:
                 break
             }
@@ -713,7 +722,13 @@ public enum CellFormatter {
         return days >= 59 ? days + 1 : days
     }
 
-    private static func formatDateTime(serial: Double, pattern: String) -> String {
+    private static func formatDateTime(serial: Double, pattern original: String) -> String {
+        // The system's long date and time, which Excel writes as locale codes.
+        var pattern = original
+        if pattern.contains("[$-F800]") { pattern = "dddd, mmmm d, yyyy" }
+        if pattern.contains("[$-F400]") { pattern = "h:mm:ss AM/PM" }
+        let usesEras = pattern.contains("[$-411]") || pattern.lowercased().contains("g")
+            || pattern.contains("[$-ja-JP]")
         let date = date(fromSerial: serial)
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
@@ -733,7 +748,52 @@ public enum CellFormatter {
             if character == "\"" { inQuotes.toggle(); index += 1; continue }
             if inQuotes { result.append(character); index += 1; continue }
 
+            if character == "[", let close = characters[index...].firstIndex(of: "]") {
+                let tag = String(characters[(index + 1)..<close])
+                if isElapsedTimeToken(tag) {
+                    let seconds = (serial * 86_400).rounded()
+                    let total: Double
+                    switch Character(tag.lowercased().prefix(1).description) {
+                    case "h": total = (seconds / 3600).rounded(.towardZero)
+                    case "m": total = (seconds / 60).rounded(.towardZero)
+                    default: total = seconds
+                    }
+                    result += (total < 0 ? "-" : "") + pad(Int(abs(total)), tag.count)
+                    previousWasHour = tag.lowercased().hasPrefix("h")
+                } else {
+                    result += currencySymbol(inTag: tag)
+                    previousWasHour = false
+                }
+                index = close + 1
+                continue
+            }
+            if character == "\\" {
+                if index + 1 < characters.count { result.append(characters[index + 1]) }
+                index += 2
+                continue
+            }
+            if character == "_" {
+                if index + 1 < characters.count { result += [reserveMark, characters[index + 1]] }
+                index += 2
+                continue
+            }
+
             let lower = Character(character.lowercased())
+            if lower == "g" || lower == "e" {
+                var run = 0
+                while index + run < characters.count, Character(characters[index + run].lowercased()) == lower { run += 1 }
+                let era = JapaneseEra.of(year: parts.year ?? 1900, month: parts.month ?? 1, day: parts.day ?? 1)
+                if lower == "g" {
+                    result += run == 1 ? era.letter : run == 2 ? era.initial : era.name
+                } else if usesEras {
+                    result += pad(era.year, run >= 2 ? 2 : 1)
+                } else {
+                    result += pad(parts.year ?? 1900, 4)
+                }
+                previousWasHour = false
+                index += run
+                continue
+            }
             if lower == "a", matches(characters, at: index, "am/pm") {
                 let hour = parts.hour ?? 0
                 result += hour < 12 ? "AM" : "PM"
@@ -773,6 +833,19 @@ public enum CellFormatter {
                 continue
             case "s":
                 result += pad(parts.second ?? 0, run)
+                // `ss.000`: tenths, hundredths or thousandths of a second.
+                if index + run < characters.count, characters[index + run] == "." {
+                    var places = 0
+                    while index + run + 1 + places < characters.count, characters[index + run + 1 + places] == "0" { places += 1 }
+                    if places > 0 {
+                        let fraction = (serial * 86_400 - (serial * 86_400).rounded(.down))
+                        let scaled = Int((fraction * pow(10, Double(places))).rounded(.down))
+                        result += "." + pad(scaled, places)
+                        index += run + 1 + places
+                        previousWasHour = false
+                        continue
+                    }
+                }
             case "m":
                 // `m` right after an hour token (or before seconds) means minutes.
                 let followedBySeconds = nextMeaningfulToken(characters, after: index + run) == "s"
@@ -793,6 +866,24 @@ public enum CellFormatter {
             index += run
         }
         return result
+    }
+
+    private struct JapaneseEra {
+        var name: String
+        var initial: String
+        var letter: String
+        var year: Int
+
+        static func of(year: Int, month: Int, day: Int) -> JapaneseEra {
+            let key = year * 10_000 + month * 100 + day
+            let eras: [(start: Int, name: String, initial: String, letter: String, first: Int)] = [
+                (20190501, "令和", "令", "R", 2019), (19890108, "平成", "平", "H", 1989),
+                (19261225, "昭和", "昭", "S", 1926), (19120730, "大正", "大", "T", 1912),
+                (18680908, "明治", "明", "M", 1868),
+            ]
+            let era = eras.first { key >= $0.start } ?? eras[eras.count - 1]
+            return JapaneseEra(name: era.name, initial: era.initial, letter: era.letter, year: year - era.first + 1)
+        }
     }
 
     private static func matches(_ characters: [Character], at index: Int, _ token: String) -> Bool {
