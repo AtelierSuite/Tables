@@ -50,7 +50,15 @@ public enum CSVCodec {
         while let last = lines.last, last.allSatisfy({ $0 == delimiter }) || last.isEmpty {
             lines.removeLast()
         }
-        return Data((lines.joined(separator: "\r\n") + "\r\n").utf8)
+        let text = lines.joined(separator: "\r\n") + "\r\n"
+        // Without the mark, Excel reads UTF-8 as the system's legacy encoding.
+        let mark = text.unicodeScalars.contains { !$0.isASCII } ? Data([0xEF, 0xBB, 0xBF]) : Data()
+        return mark + Data(text.utf8)
+    }
+
+    /// The text of exported data, without the byte order mark.
+    public static func text(of data: Data) -> String {
+        String(decoding: data.starts(with: [0xEF, 0xBB, 0xBF]) ? data.dropFirst(3) : data, as: UTF8.self)
     }
 
     // MARK: - Decoding

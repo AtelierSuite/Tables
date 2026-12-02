@@ -229,8 +229,18 @@ struct CSVTests {
         var sheet = CSVCodec.workbook(from: Data("a,b\n1,2\n3,4\n".utf8), sheetName: "S").sheets[0]
         sheet.hiddenRows.insert(1)
         sheet.hiddenColumns.insert(0)
-        let lines = String(decoding: CSVCodec.data(from: sheet), as: UTF8.self).components(separatedBy: "\r\n")
+        let lines = CSVCodec.text(of: CSVCodec.data(from: sheet)).components(separatedBy: "\r\n")
         #expect(lines.prefix(3).map { $0.prefix(3) } == ["a,b", "1,2", "3,4"])
+    }
+
+    @Test("Text that isn't ASCII is exported with a byte order mark, which reads back cleanly")
+    func exportMark() {
+        let sheet = CSVCodec.workbook(from: Data("Café,3\n".utf8), sheetName: "S").sheets[0]
+        let exported = CSVCodec.data(from: sheet)
+        #expect(exported.starts(with: [0xEF, 0xBB, 0xBF]))
+        #expect(CSVCodec.workbook(from: exported, sheetName: "S").sheets[0][CellAddress(a1: "A1")!].value == .text("Café"))
+        let ascii = CSVCodec.data(from: CSVCodec.workbook(from: Data("a,1\n".utf8), sheetName: "S").sheets[0])
+        #expect(!ascii.starts(with: [0xEF]))
     }
 
     @Test("A UTF-8 byte order mark is not mistaken for content")
