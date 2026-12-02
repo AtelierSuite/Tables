@@ -25,6 +25,9 @@ public enum CSVCodec {
         )
 
         var workbook = Workbook(sheets: [sheet])
+        if rows.count > Worksheet.maximumRowCount || rows.contains(where: { $0.count > Worksheet.maximumColumnCount }) {
+            workbook.unsupportedFeatures.record(.cellsBeyondSheetLimits, isPreserved: false)
+        }
         workbook.recalculate()
         return workbook
     }

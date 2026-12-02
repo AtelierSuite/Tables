@@ -86,6 +86,8 @@ public enum UnsupportedFeature: String, CaseIterable, Hashable, Sendable, Compar
     case dataModel
     /// Pictures placed in cells, and linked data types.
     case cellPictures
+    /// Rows past `Worksheet.maximumRowCount` or columns past `maximumColumnCount`.
+    case cellsBeyondSheetLimits
 
     public var label: String {
         switch self {
@@ -117,6 +119,7 @@ public enum UnsupportedFeature: String, CaseIterable, Hashable, Sendable, Compar
         case .whatIfAnalysis: return String(localized: "UnsupportedFeature.WhatIfAnalysis", bundle: .engine)
         case .dataModel: return String(localized: "UnsupportedFeature.DataModel", bundle: .engine)
         case .cellPictures: return String(localized: "UnsupportedFeature.CellPictures", bundle: .engine)
+        case .cellsBeyondSheetLimits: return String(localized: "UnsupportedFeature.CellsBeyondSheetLimits", bundle: .engine)
         }
     }
 

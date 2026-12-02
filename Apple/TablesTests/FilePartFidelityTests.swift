@@ -128,4 +128,16 @@ struct FilePartFidelityTests {
         #expect(workbook.unsupportedFeatures.lost.contains(.dataModel))
     }
 
+    @Test("Content past the grid's last row or column is reported as lost")
+    func beyondLimits() throws {
+        let row = Worksheet.maximumRowCount + 5
+        let data = try package(sheetXML: { xml in
+            xml.replacingOccurrences(of: "</sheetData>", with: "<row r=\"\(row)\"><c r=\"A\(row)\"><v>7</v></c></row></sheetData>")
+        })
+        #expect(try XLSXReader.workbook(from: data).unsupportedFeatures.lost.contains(.cellsBeyondSheetLimits))
+        #expect(try XLSXReader.workbook(from: try package()).unsupportedFeatures.isEmpty)
+
+        let csv = String(repeating: "1\n", count: Worksheet.maximumRowCount + 1)
+        #expect(CSVCodec.workbook(from: Data(csv.utf8), sheetName: "S").unsupportedFeatures.lost.contains(.cellsBeyondSheetLimits))
+    }
 }

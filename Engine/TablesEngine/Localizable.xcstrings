@@ -4235,6 +4235,41 @@
           }
         }
       }
+    },
+    "UnsupportedFeature.CellsBeyondSheetLimits" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cells past row 100,000 or column 4,096"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "100,000 行目または 4,096 列目より後ろのセル"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "100,000번째 행 또는 4,096번째 열 이후의 셀"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第 100,000 行或第 4,096 列之后的单元格"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第 100,000 列或第 4,096 欄之後的儲存格"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"

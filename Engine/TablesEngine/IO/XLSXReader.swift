@@ -242,6 +242,9 @@ public enum XLSXReader {
                 workbook.sheets[index].preservedElements = workbook.sheets[index].preservedElements
                     .compactMap(\.withoutSheetRelationships)
             }
+            if workbook.sheets[index].hasCellsBeyondLimits {
+                report.record(.cellsBeyondSheetLimits, isPreserved: false)
+            }
             let kept = Set(workbook.sheets[index].preservedElements.map(\.name))
             // A filter read into the model is shown and applied, not merely kept.
             for finding in sheetFindings[index]

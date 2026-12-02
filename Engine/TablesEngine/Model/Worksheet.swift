@@ -347,6 +347,13 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
 
     // MARK: - Cell access
 
+    /// Whether the file put content where this grid can't reach, which saving drops.
+    var hasCellsBeyondLimits: Bool {
+        cells.contains { address, cell in
+            (address.row >= Self.maximumRowCount || address.column >= Self.maximumColumnCount) && !cell.isBlank
+        }
+    }
+
     public subscript(address: CellAddress) -> Cell {
         get { cells[address] ?? Cell(style: inheritedStyle(at: address)) }
         set {
