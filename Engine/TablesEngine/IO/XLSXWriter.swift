@@ -507,6 +507,12 @@ public enum XLSXWriter {
             xml += " r:id=\"rId\(index + 1)\"/>"
         }
         xml += "</sheets>"
+        let links = workbook.preservedPackage.externalLinkPaths.compactMap { carriedRelationshipIDs[$0] }
+        if !links.isEmpty, links.count == workbook.preservedPackage.externalLinkPaths.count {
+            xml += "<externalReferences>"
+            for id in links { xml += "<externalReference r:id=\"\(id)\"/>" }
+            xml += "</externalReferences>"
+        }
         // A name scoped to a sheet that is gone is dropped rather than written
         // unscoped: promoting it to workbook scope would let it answer formulas
         // it never applied to.

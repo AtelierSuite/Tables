@@ -214,6 +214,7 @@ public enum XLSXReader {
             droppedSheetRelationshipIDs: commentRelationshipIDs, report: &report
         )
         preserved.styleSheetElements = styleSheetElements
+        keepExternalLinks(workbookXML: workbookXML, entries: entries, into: &preserved, report: &report)
 
         // An anchor whose picture or chart part did not survive goes too.
         var keptAnchor = false
@@ -267,6 +268,35 @@ public enum XLSXReader {
         return workbook
     }
 
+    /// Keeps the workbook's links to other files only when every one survived:
+    /// formulas name them by position, so losing one renumbers the rest.
+    private static func keepExternalLinks(
+        workbookXML: XMLElement, entries: [String: Data], into preserved: inout PreservedPackage,
+        report: inout UnsupportedFeatureReport
+    ) {
+        let relationships = PackagePreservation.relationships(in: entries["xl/_rels/workbook.xml.rels"])
+        let ids = workbookXML.firstChild(named: "externalReferences")?.children(named: "externalReference")
+            .compactMap { $0.attribute("id") } ?? []
+        let paths = ids.map { id in
+            relationships.first { $0.id == id }
+                .flatMap { PackagePreservation.packagePath(of: $0, relativeTo: "xl") }
+        }
+        let linkParts = Set(entries.keys.filter { $0.hasPrefix("xl/externalLinks/") && !PackagePreservation.isRelationshipsPart($0) })
+        guard !paths.isEmpty || !linkParts.isEmpty else { return }
+        let resolved = paths.compactMap { $0 }
+        if resolved.count == paths.count, !resolved.isEmpty, resolved.allSatisfy({ preserved.parts[$0] != nil }) {
+            preserved.externalLinkPaths = resolved
+            report.record(.externalLinks, isPreserved: true)
+            return
+        }
+        for path in preserved.parts.keys where path.hasPrefix("xl/externalLinks/") {
+            preserved.parts[path] = nil
+            preserved.contentTypeOverrides["/" + path] = nil
+        }
+        preserved.workbookRelationships.removeAll { $0.target.hasPrefix("externalLinks/") }
+        report.record(.externalLinks, isPreserved: false)
+    }
+
     /// The unmodelled children of one worksheet that are worth telling the user
     /// about. `<pageMargins>` is left out deliberately: near every generator
     /// writes one, and naming it would make the notice appear for files that
@@ -287,6 +317,7 @@ public enum XLSXReader {
                 // header are only kept.
                 feature = .printSetup
             case "protectedRanges": feature = .sheetProtection
+            case "scenarios", "dataConsolidate", "cellWatches": feature = .whatIfAnalysis
             case "customSheetViews": feature = .customViews
             case "oleObjects": feature = .embeddedObjects
             case "sheetViews":
@@ -958,6 +989,7 @@ public enum XLSXReader {
         "phoneticPr", "conditionalFormatting", "hyperlinks",
         "printOptions", "pageMargins", "pageSetup", "headerFooter", "rowBreaks", "colBreaks",
         "ignoredErrors", "drawing", "legacyDrawing", "legacyDrawingHF", "controls", "tableParts", "extLst",
+        "scenarios", "dataConsolidate", "cellWatches", "picture",
     ]
 
     /// The workbook part's settings beside its sheets, with each window's
@@ -1089,6 +1121,7 @@ public enum XLSXReader {
             "xl/charts/", "xl/media/", "xl/printerSettings/", "docProps/",
             "xl/vbaProject", "xl/ctrlProps/", "xl/activeX/",
             "xl/pivotCache/", "xl/pivotTables/", "xl/slicers/", "xl/slicerCaches/",
+            "xl/externalLinks/", "xl/connections.xml", "xl/queryTables/", "customXml/", "xl/webextensions/",
         ]
 
         /// PivotTables and their caches. A cache is bound to the workbook by
@@ -1248,6 +1281,10 @@ public enum XLSXReader {
             // rest, such as custom properties, is merely carried through.
             note(.documentProperties) { $0.hasPrefix("docProps/") && !DocumentPropertiesParts.isModelled($0) }
             note(.macros) { $0.hasPrefix("xl/vbaProject") }
+            note(.dataConnections) { $0.hasPrefix("xl/connections.xml") || $0.hasPrefix("xl/queryTables/") }
+            note(.addIns) { $0.hasPrefix("xl/webextensions/") }
+            note(.dataModel) { $0.hasPrefix("xl/model/") }
+            note(.cellPictures) { $0.hasPrefix("xl/richData/") }
         }
 
         // MARK: Package graph

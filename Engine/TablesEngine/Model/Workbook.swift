@@ -74,6 +74,18 @@ public enum UnsupportedFeature: String, CaseIterable, Hashable, Sendable, Compar
     /// Formulas Tables can't read, or works out differently, so keeps the
     /// result the file had.
     case unreadFormulas
+    /// Formulas that read cells in other workbooks.
+    case externalLinks
+    /// Connections to outside data and the queries that refresh from them.
+    case dataConnections
+    /// Add-ins that run inside Excel's task panes.
+    case addIns
+    /// Scenarios, consolidation sources and watched cells.
+    case whatIfAnalysis
+    /// The Power Pivot data model.
+    case dataModel
+    /// Pictures placed in cells, and linked data types.
+    case cellPictures
 
     public var label: String {
         switch self {
@@ -99,6 +111,12 @@ public enum UnsupportedFeature: String, CaseIterable, Hashable, Sendable, Compar
         case .richTextFormatting: return String(localized: "UnsupportedFeature.RichTextFormatting", bundle: .engine)
         case .categories: return String(localized: "UnsupportedFeature.Categories", bundle: .engine)
         case .unreadFormulas: return String(localized: "UnsupportedFeature.UnreadFormulas", bundle: .engine)
+        case .externalLinks: return String(localized: "UnsupportedFeature.ExternalLinks", bundle: .engine)
+        case .dataConnections: return String(localized: "UnsupportedFeature.DataConnections", bundle: .engine)
+        case .addIns: return String(localized: "UnsupportedFeature.AddIns", bundle: .engine)
+        case .whatIfAnalysis: return String(localized: "UnsupportedFeature.WhatIfAnalysis", bundle: .engine)
+        case .dataModel: return String(localized: "UnsupportedFeature.DataModel", bundle: .engine)
+        case .cellPictures: return String(localized: "UnsupportedFeature.CellPictures", bundle: .engine)
         }
     }
 
@@ -252,6 +270,8 @@ public struct PreservedPackage: Hashable, Sendable {
     /// them by position, so dropping them would leave every rule pointing at a
     /// table that is no longer there.
     public var styleSheetElements: [PreservedElement] = []
+    /// The kept external link parts, in the order formulas number them: `[1]` is the first.
+    public var externalLinkPaths: [String] = []
 
     public var isEmpty: Bool { parts.isEmpty && sheetRelationshipParts.isEmpty && styleSheetElements.isEmpty }
 
