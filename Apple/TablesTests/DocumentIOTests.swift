@@ -224,6 +224,14 @@ struct CSVTests {
         #expect(sheet[CellAddress(a1: "B2")!].value == .number(3))
     }
 
+    @Test("Japanese Excel's Shift_JIS files decode")
+    func shiftJIS() throws {
+        let data = try #require("品名,数量\nりんご,3\n".data(using: .shiftJIS))
+        let sheet = CSVCodec.workbook(from: data, sheetName: "S").sheets[0]
+        #expect(sheet[CellAddress(a1: "A1")!].value == .text("品名"))
+        #expect(sheet[CellAddress(a1: "A2")!].value == .text("りんご"))
+    }
+
     @Test("Hidden rows and columns are still written, so saving a CSV keeps them")
     func hiddenRowsExported() {
         var sheet = CSVCodec.workbook(from: Data("a,b\n1,2\n3,4\n".utf8), sheetName: "S").sheets[0]

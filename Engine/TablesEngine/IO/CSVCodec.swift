@@ -72,8 +72,20 @@ public enum CSVCodec {
         // UTF-16 text full of them decodes "successfully" into mojibake.
         if let wide = decodeUTF16WithoutMark(data) { return wide }
         if let utf8 = String(data: data, encoding: .utf8) { return utf8 }
+        if let japanese = decodeShiftJIS(data) { return japanese }
         if let latin = String(data: data, encoding: .isoLatin1) { return latin }
         return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Japanese Excel saves CSV in Shift_JIS. Latin-1 text can decode as
+    /// Shift_JIS too, so it counts only when kana or kanji come out.
+    private static func decodeShiftJIS(_ data: Data) -> String? {
+        guard let text = String(data: data, encoding: .shiftJIS) else { return nil }
+        let isJapanese = text.unicodeScalars.contains { scalar in
+            (0x3040...0x30FF).contains(scalar.value) || (0x4E00...0x9FFF).contains(scalar.value)
+                || (0xFF01...0xFF5E).contains(scalar.value)
+        }
+        return isJapanese ? text : nil
     }
 
     /// Longest marks first, so UTF-32's leading `FF FE` is not read as UTF-16.
