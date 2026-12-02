@@ -330,9 +330,18 @@ final class WebSession {
         let sheet = workbook.sheets[index]
         guard sheet.contains(address) else { return }
         let target = sheet.mergedRange(containing: address)?.normalized.start ?? address
+        let entry = CellInputParser.cell(from: text, replacing: sheet[target])
+        if !document.isPlainText, let rule = workbook.dataValidationFailure(entering: entry, at: target, sheetIndex: index) {
+            let custom = rule.errorMessage ?? ""
+            message = custom.isEmpty ? String(localized: "Web.Validation.DefaultMessage", bundle: nil) : custom
+            // A stop turns the entry away; a warning or a note only says so.
+            if rule.alertStyle == .stop {
+                select(target)
+                return
+            }
+        }
         change {
-            let existing = workbook.sheets[index][target]
-            workbook.sheets[index][target] = CellInputParser.cell(from: text, replacing: existing)
+            workbook.sheets[index][target] = entry
             workbook.recalculate()
         }
         select(target)
