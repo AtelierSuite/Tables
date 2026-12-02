@@ -11,7 +11,8 @@ struct FilePartFidelityTests {
         sheet: (inout Worksheet) -> Void = { _ in },
         parts: [String: String] = [:], overrides: [String: String] = [:],
         workbookRelationships: String = "", rootRelationships: String = "",
-        workbookElements: String = "", sheetXML: (String) -> String = { $0 }
+        workbookElements: String = "", sheetXML: (String) -> String = { $0 },
+        sharedStrings: (String) -> String = { $0 }
     ) throws -> Data {
         var first = Worksheet(name: "Sheet1")
         first[CellAddress(row: 0, column: 0)] = Cell(value: .number(1))
@@ -30,6 +31,7 @@ struct FilePartFidelityTests {
         edit("_rels/.rels") { $0.replacingOccurrences(of: "</Relationships>", with: rootRelationships + "</Relationships>") }
         edit("xl/workbook.xml") { $0.replacingOccurrences(of: "</sheets>", with: "</sheets>" + workbookElements) }
         edit("xl/worksheets/sheet1.xml", sheetXML)
+        edit("xl/sharedStrings.xml", sharedStrings)
         for (path, xml) in parts { entries.append((path, Data(xml.utf8))) }
         return try ZipArchive.archive(entries: entries)
     }
@@ -155,5 +157,25 @@ struct FilePartFidelityTests {
         #expect(sheet[CellAddress(row: 1, column: 1)].value == .number(day + 0.75))
         #expect(sheet[CellAddress(row: 1, column: 2)].value == .number(0.25))
         #expect(sheet[CellAddress(row: 1, column: 3)].value == .text("soon"))
+    }
+
+    @Test("Furigana on shared strings survive a save, and go when the text is edited")
+    func furigana() throws {
+        let data = try package(
+            sheet: { $0[CellAddress(row: 0, column: 1)] = Cell(value: .text("東京")) },
+            sharedStrings: { xml in
+                xml.replacingOccurrences(of: "東京</t></si>", with: """
+                東京</t><rPh sb="0" eb="2"><t>トウキョウ</t></rPh><phoneticPr fontId="1" type="noConversion"/></si>
+                """)
+            })
+        var workbook = try XLSXReader.workbook(from: data)
+        let address = CellAddress(row: 0, column: 1)
+        #expect(workbook.sheets[0].phonetics[address]?.xml.contains("トウキョウ") == true)
+        let strings = try text(try ZipArchive.entries(in: try XLSXWriter.data(from: workbook)), "xl/sharedStrings.xml")
+        #expect(strings.contains("<t xml:space=\"preserve\">東京</t><rPh eb=\"2\" sb=\"0\"><t>トウキョウ</t></rPh><phoneticPr fontId=\"1\" type=\"noConversion\"/>"))
+
+        workbook.sheets[0][address].value = .text("大阪")
+        let edited = try text(try ZipArchive.entries(in: try XLSXWriter.data(from: workbook)), "xl/sharedStrings.xml")
+        #expect(!edited.contains("トウキョウ"))
     }
 }

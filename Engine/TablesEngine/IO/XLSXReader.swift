@@ -729,6 +729,9 @@ public enum XLSXReader {
                 let decoded = decodeValue(cellElement, sharedStrings: sharedStrings)
                 cell.value = decoded.value
                 cell.richText = decoded.richText
+                if let phonetic = decoded.phonetic, case .text(let text) = cell.value {
+                    sheet.phonetics[address] = PhoneticReading(text: text, xml: phonetic)
+                }
                 if usesMacEpoch, case .number(let serial) = cell.value,
                    CellFormatter.isDateFormat(cell.style.numberFormat) {
                     cell.value = .number(serial + macEpochOffset)
@@ -1549,18 +1552,18 @@ public enum XLSXReader {
     /// A cell's value, with the runs of text that has them.
     private static func decodeValue(
         _ element: XMLElement, sharedStrings: RichTextParts.StringTable
-    ) -> (value: CellValue, richText: RichText?) {
+    ) -> (value: CellValue, richText: RichText?, phonetic: String?) {
         switch element.attribute("t") {
         case "s":
             guard let raw = element.firstChild(named: "v")?.text.trimmed, let index = Int(raw),
-                  sharedStrings.texts.indices.contains(index) else { return (.empty, nil) }
-            return (.text(sharedStrings.texts[index]), sharedStrings.richTexts[index])
+                  sharedStrings.texts.indices.contains(index) else { return (.empty, nil, nil) }
+            return (.text(sharedStrings.texts[index]), sharedStrings.richTexts[index], sharedStrings.phonetics[index])
         case "inlineStr":
-            guard let inline = element.firstChild(named: "is") else { return (.empty, nil) }
+            guard let inline = element.firstChild(named: "is") else { return (.empty, nil, nil) }
             let string = RichTextParts.string(in: inline, colors: sharedStrings.colors)
-            return (.text(string.text), string.richText)
+            return (.text(string.text), string.richText, nil)
         default:
-            return (decodePlainValue(element), nil)
+            return (decodePlainValue(element), nil, nil)
         }
     }
 

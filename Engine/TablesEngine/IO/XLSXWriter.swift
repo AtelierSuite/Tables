@@ -718,7 +718,10 @@ public enum XLSXWriter {
             xml += "<row \(attributes)>"
             for (address, cell) in cells {
                 xml += cellPart(cell, at: address, strings: strings, styles: styles, formula: formulas[address],
-                                dataTable: cell.formula == nil ? sheet.dataTables[address] : nil)
+                                dataTable: cell.formula == nil ? sheet.dataTables[address] : nil,
+                                phonetic: sheet.phonetics[address].flatMap { reading in
+                                    cell.value == .text(reading.text) ? reading.xml : nil
+                                })
             }
             xml += "</row>"
         }
@@ -835,7 +838,7 @@ public enum XLSXWriter {
 
     private static func cellPart(
         _ cell: Cell, at address: CellAddress, strings: SharedStringTable, styles: StyleTable,
-        formula form: FormulaPlan.Form? = nil, dataTable: [String: String]? = nil
+        formula form: FormulaPlan.Form? = nil, dataTable: [String: String]? = nil, phonetic: String? = nil
     ) -> String {
         var attributes = "r=\"\(address.a1)\""
         let styleIndex = styles.index(for: cell.style)
@@ -879,7 +882,7 @@ public enum XLSXWriter {
                 body += "<v>\(XMLLite.escape(text))</v>"
             } else {
                 attributes += " t=\"s\""
-                body += "<v>\(strings.index(for: text, richText: cell.richText))</v>"
+                body += "<v>\(strings.index(for: text, richText: cell.richText, phonetic: phonetic))</v>"
             }
         }
 
@@ -910,6 +913,14 @@ public enum XLSXWriter {
         /// plain text. The same text plain and in runs are two strings.
         private var richTexts: [Int: RichText] = [:]
         private var richLookup: [RichText: Int] = [:]
+        private var phonetics: [Int: String] = [:]
+        private var phoneticLookup: [PhoneticKey: Int] = [:]
+
+        private struct PhoneticKey: Hashable {
+            var text: String
+            var richText: RichText?
+            var phonetic: String
+        }
         private var referenceCount = 0
 
         public init(workbook: Workbook) {
@@ -918,7 +929,8 @@ public enum XLSXWriter {
                 where address.row < sheet.rowCount && address.column < sheet.columnCount {
                     guard cell.formula == nil, case .text(let text) = cell.value else { continue }
                     referenceCount += 1
-                    _ = index(for: text, richText: cell.richText)
+                    let reading = sheet.phonetics[address].flatMap { $0.text == text ? $0.xml : nil }
+                    _ = index(for: text, richText: cell.richText, phonetic: reading)
                 }
             }
         }
@@ -935,7 +947,17 @@ public enum XLSXWriter {
         /// The index of `text` set in `richText`'s runs, or of the plain
         /// string when it has none.
         @discardableResult
-        public func index(for text: String, richText: RichText?) -> Int {
+        public func index(for text: String, richText: RichText?, phonetic: String? = nil) -> Int {
+            if let phonetic {
+                let key = PhoneticKey(text: text, richText: richText, phonetic: phonetic)
+                if let existing = phoneticLookup[key] { return existing }
+                let index = strings.count
+                strings.append(text)
+                richTexts[index] = richText
+                phonetics[index] = phonetic
+                phoneticLookup[key] = index
+                return index
+            }
             guard let richText else { return index(for: text) }
             if let existing = richLookup[richText] { return existing }
             let index = strings.count
@@ -950,9 +972,9 @@ public enum XLSXWriter {
             xml += "<sst xmlns=\"\(XLSXWriter.mainNamespace)\" count=\"\(referenceCount)\" uniqueCount=\"\(strings.count)\">"
             for (index, text) in strings.enumerated() {
                 if let richText = richTexts[index] {
-                    xml += "<si>\(RichTextParts.xml(for: richText))</si>"
+                    xml += "<si>\(RichTextParts.xml(for: richText))\(phonetics[index] ?? "")</si>"
                 } else {
-                    xml += "<si><t xml:space=\"preserve\">\(XMLLite.escape(text))</t></si>"
+                    xml += "<si><t xml:space=\"preserve\">\(XMLLite.escape(text))</t>\(phonetics[index] ?? "")</si>"
                 }
             }
             xml += "</sst>"
