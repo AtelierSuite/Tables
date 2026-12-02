@@ -24,8 +24,7 @@ let package = Package(
         .executableTarget(
             name: "TablesWasm",
             dependencies: [
-                .product(name: "TablesEngine", package: "Engine"),
-                .product(name: "TablesMacros", package: "Engine"),
+                .product(name: "TablesBridge", package: "Engine"),
             ],
             linkerSettings: [
                 // A reactor: no main entry point, just the exported functions.
