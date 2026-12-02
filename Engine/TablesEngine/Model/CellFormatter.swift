@@ -217,14 +217,17 @@ public enum CellFormatter {
         if trimmed == "@" { return CellValue.plainNumberString(number) }
 
         let sections = split(trimmed)
-        let section = sections[sectionIndex(for: number, count: sections.count)]
-
-        // A negative number falling back to the positive section keeps its sign.
-        let usesDedicatedNegativeSection = number < 0 && sections.count >= 2
-        let magnitude = usesDedicatedNegativeSection ? abs(number) : number
+        let chosen = sectionChoice(for: number, in: sections)
+        let section = sections[chosen.index]
+        let magnitude = chosen.dropsSign ? abs(number) : number
 
         if containsDateTokens(section) {
             return formatDateTime(serial: number, pattern: section)
+        }
+        if let general = section.range(of: "general", options: .caseInsensitive) {
+            let around = String(section[..<general.lowerBound]) + "0" + String(section[general.upperBound...])
+            let rendered = formatNumeric(0, pattern: around)
+            return rendered.replacingOccurrences(of: "0", with: CellValue.plainNumberString(magnitude))
         }
         return formatNumeric(magnitude, pattern: section)
     }
@@ -235,6 +238,40 @@ public enum CellFormatter {
         if number < 0, count >= 2 { return 1 }
         if number == 0, count >= 3 { return 2 }
         return 0
+    }
+
+    /// The section for `number`, honouring conditions like `[>=1000]`, and
+    /// whether its sign is left to the section: a plain negative section
+    /// writes its own, as `0;(0)` does.
+    private static func sectionChoice(for number: Double, in sections: [String]) -> (index: Int, dropsSign: Bool) {
+        let conditions = sections.map(condition(in:))
+        guard conditions.prefix(2).contains(where: { $0 != nil }) else {
+            let index = sectionIndex(for: number, count: sections.count)
+            return (index, index == 1 && number < 0)
+        }
+        if let first = conditions[0], first(number) { return (0, false) }
+        if sections.count >= 2 {
+            if let second = conditions[1] {
+                if second(number) { return (1, false) }
+                return (sections.count >= 3 ? 2 : 0, false)
+            }
+            return (1, conditions[0] == nil ? number < 0 : false)
+        }
+        return (0, false)
+    }
+
+    /// A section's `[<op>value]` test, if it has one.
+    private static func condition(in section: String) -> ((Double) -> Bool)? {
+        guard let match = section.firstMatch(of: /\[(<=|>=|<>|<|>|=)\s*(-?\d+(?:\.\d+)?)\]/),
+              let bound = Double(match.2) else { return nil }
+        switch match.1 {
+        case "<": return { $0 < bound }
+        case ">": return { $0 > bound }
+        case "<=": return { $0 <= bound }
+        case ">=": return { $0 >= bound }
+        case "=": return { $0 == bound }
+        default: return { $0 != bound }
+        }
     }
 
     // MARK: - Section colours
@@ -254,7 +291,7 @@ public enum CellFormatter {
         let sections = split(trimmed)
         switch value {
         case .number(let number):
-            return colorHex(inSection: sections[sectionIndex(for: number, count: sections.count)])
+            return colorHex(inSection: sections[sectionChoice(for: number, in: sections).index])
         case .text:
             return sections.count >= 4 ? colorHex(inSection: sections[3]) : nil
         case .empty, .error, .boolean:
