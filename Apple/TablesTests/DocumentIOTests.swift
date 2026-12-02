@@ -224,6 +224,15 @@ struct CSVTests {
         #expect(sheet[CellAddress(a1: "B2")!].value == .number(3))
     }
 
+    @Test("Hidden rows and columns are still written, so saving a CSV keeps them")
+    func hiddenRowsExported() {
+        var sheet = CSVCodec.workbook(from: Data("a,b\n1,2\n3,4\n".utf8), sheetName: "S").sheets[0]
+        sheet.hiddenRows.insert(1)
+        sheet.hiddenColumns.insert(0)
+        let lines = String(decoding: CSVCodec.data(from: sheet), as: UTF8.self).components(separatedBy: "\r\n")
+        #expect(lines.prefix(3).map { $0.prefix(3) } == ["a,b", "1,2", "3,4"])
+    }
+
     @Test("A UTF-8 byte order mark is not mistaken for content")
     func byteOrderMark() {
         let data = Data([0xEF, 0xBB, 0xBF]) + Data("name,qty\nApple,3\n".utf8)

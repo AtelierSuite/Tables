@@ -33,13 +33,14 @@ public enum CSVCodec {
     }
 
     /// Serializes one sheet. CSV has no concept of multiple sheets, so callers
-    /// choose which one to export.
+    /// choose which one to export. Hidden and filtered rows are written too:
+    /// saving a CSV that was opened here must not delete them.
     public static func data(from sheet: Worksheet, delimiter: Character = ",") -> Data {
         var lines: [String] = []
         lines.reserveCapacity(sheet.rowCount)
-        for row in 0..<sheet.rowCount where !sheet.hiddenRows.contains(row) {
+        for row in 0..<sheet.rowCount {
             var fields: [String] = []
-            for column in 0..<sheet.columnCount where !sheet.hiddenColumns.contains(column) {
+            for column in 0..<sheet.columnCount {
                 let cell = sheet[CellAddress(row: row, column: column)]
                 fields.append(escape(CellFormatter.displayText(for: cell), delimiter: delimiter))
             }
