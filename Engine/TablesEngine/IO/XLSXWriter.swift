@@ -851,8 +851,11 @@ public enum XLSXWriter {
         switch cell.value {
         case .empty:
             break
+        case .number(let number) where !number.isFinite:
+            attributes += " t=\"e\""
+            body += "<v>#NUM!</v>"
         case .number(let number):
-            body += "<v>\(format(number))</v>"
+            body += "<v>\(exact(number))</v>"
         case .boolean(let flag):
             attributes += " t=\"b\""
             body += "<v>\(flag ? 1 : 0)</v>"
@@ -879,6 +882,12 @@ public enum XLSXWriter {
     static func format(_ value: Double) -> String {
         if value == value.rounded(), abs(value) < 1e15 { return String(Int64(value)) }
         return String(format: "%.15g", value)
+    }
+
+    /// Cell values need all 17 significant digits to read back as the same double.
+    static func exact(_ value: Double) -> String {
+        if value == value.rounded(), abs(value) < 1e15 { return String(Int64(value)) }
+        return "\(value)"
     }
 
     // MARK: - Shared strings
