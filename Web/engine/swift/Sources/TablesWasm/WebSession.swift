@@ -88,6 +88,13 @@ final class WebSession {
         let previous = workbook
         body()
         guard workbook != previous else { return }
+        // Whatever a protected sheet or workbook doesn't allow is taken back out.
+        let (allowed, refusal) = ProtectionPolicy.reconcile(workbook, from: previous)
+        if let refusal {
+            message = refusal.localizedDescription
+            workbook = allowed
+            guard workbook != previous else { return }
+        }
         undoStack.append(before)
         if undoStack.count > Self.undoLimit { undoStack.removeFirst() }
         redoStack.removeAll()
