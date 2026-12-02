@@ -1575,14 +1575,35 @@ public enum XLSXReader {
             let raw = element.firstChild(named: "v")?.text.trimmed ?? ""
             return .error(CellError(rawValue: raw) ?? .valueError)
         case "d":
-            guard let text = element.firstChild(named: "v")?.text.trimmed,
-                  let date = ISO8601DateFormatter().date(from: text) else { return .empty }
-            return .number(CellFormatter.serial(fromDate: date))
+            guard let text = element.firstChild(named: "v")?.text.trimmed, !text.isEmpty else { return .empty }
+            return isoSerial(text).map(CellValue.number) ?? .text(text)
         default:
             guard let text = element.firstChild(named: "v")?.text.trimmed, !text.isEmpty else { return .empty }
             guard let number = Double(text) else { return .text(text) }
             return .number(number)
         }
+    }
+}
+
+extension XLSXReader {
+    /// An ISO 8601 date, date-time or time as a serial, taken as written:
+    /// `2024-01-15`, `2024-01-15T09:30:00.5Z`, `T09:30`. A zone suffix is
+    /// ignored, as Excel ignores it.
+    static func isoSerial(_ text: String) -> Double? {
+        let pattern = /^(?:(\d{4})-(\d{2})-(\d{2}))?(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?(?:Z|[+-]\d{2}:?\d{2})?$/
+        guard let match = text.wholeMatch(of: pattern), match.1 != nil || match.4 != nil else { return nil }
+        var serial = 0.0
+        if let year = match.1.flatMap({ Int($0) }), let month = match.2.flatMap({ Int($0) }),
+           let day = match.3.flatMap({ Int($0) }) {
+            guard (1...12).contains(month), (1...FormulaDates.daysInMonth(year, month)).contains(day) else { return nil }
+            serial = FormulaDates.serial(year: year, month: month, day: day)
+        }
+        if let hours = match.4.flatMap({ Double($0) }), let minutes = match.5.flatMap({ Double($0) }) {
+            let seconds = match.6.flatMap { Double($0) } ?? 0
+            let fraction = match.7.flatMap { Double("0." + $0) } ?? 0
+            serial += (hours * 3600 + minutes * 60 + seconds + fraction) / 86_400
+        }
+        return serial
     }
 }
 

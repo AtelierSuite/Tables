@@ -140,4 +140,20 @@ struct FilePartFidelityTests {
         let csv = String(repeating: "1\n", count: Worksheet.maximumRowCount + 1)
         #expect(CSVCodec.workbook(from: Data(csv.utf8), sheetName: "S").unsupportedFeatures.lost.contains(.cellsBeyondSheetLimits))
     }
+
+    @Test("ISO date cells load as dates, without a time zone shifting them")
+    func isoDateCells() throws {
+        let data = try package(sheetXML: { xml in
+            xml.replacingOccurrences(of: "</sheetData>", with: """
+            <row r="2"><c r="A2" t="d"><v>2024-01-15</v></c><c r="B2" t="d"><v>2024-01-15T18:00:00Z</v></c>\
+            <c r="C2" t="d"><v>T06:00:00</v></c><c r="D2" t="d"><v>soon</v></c></row></sheetData>
+            """)
+        })
+        let sheet = try XLSXReader.workbook(from: data).sheets[0]
+        let day = FormulaDates.serial(year: 2024, month: 1, day: 15)
+        #expect(sheet[CellAddress(row: 1, column: 0)].value == .number(day))
+        #expect(sheet[CellAddress(row: 1, column: 1)].value == .number(day + 0.75))
+        #expect(sheet[CellAddress(row: 1, column: 2)].value == .number(0.25))
+        #expect(sheet[CellAddress(row: 1, column: 3)].value == .text("soon"))
+    }
 }
