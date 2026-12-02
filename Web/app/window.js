@@ -304,8 +304,8 @@ export class WorkbookWindow {
       underline: { label: t("Toolbar.Underline"), shortcut: shortcut("U"), enabled: formatting.styles, checked: state?.style.underline, run: () => this.style({ toggle: "underline" }) },
       strike: { label: t("Mac.Toolbar.Strikethrough"), enabled: formatting.styles, checked: state?.style.strike, run: () => this.style({ toggle: "strike" }) },
       showFonts: { label: t("Mac.Menu.ShowFonts"), shortcut: shortcut("T"), enabled: Boolean(formatting.fonts), run: () => this.showFonts() },
-      bigger: { label: t("Mac.Menu.Bigger"), shortcut: shortcut("+"), enabled: formatting.styles, run: () => this.style({ fontSizeDelta: 1 }) },
-      smaller: { label: t("Mac.Menu.Smaller"), shortcut: shortcut("-"), enabled: formatting.styles, run: () => this.style({ fontSizeDelta: -1 }) },
+      bigger: { label: t("Mac.Menu.Bigger"), shortcut: shortcut("=", { alt: true }), enabled: formatting.styles, run: () => this.style({ fontSizeDelta: 1 }) },
+      smaller: { label: t("Mac.Menu.Smaller"), shortcut: shortcut("-", { alt: true }), enabled: formatting.styles, run: () => this.style({ fontSizeDelta: -1 }) },
       wrap: { label: t("Format.Alignment.WrapText"), enabled: formatting.styles, checked: state?.style.wrap, run: () => this.style({ toggle: "wrap" }) },
       indent: { label: t("Mac.Menu.IncreaseIndent"), enabled: formatting.indents, run: () => this.style({ indentDelta: 1 }) },
       outdent: { label: t("Mac.Menu.DecreaseIndent"), enabled: formatting.indents, run: () => this.style({ indentDelta: -1 }) },
@@ -340,7 +340,7 @@ export class WorkbookWindow {
       freezeSelection: { label: t("Mac.Menu.FreezeAtSelection"), enabled: canFreeze, run: () => this.engine.call("freezeSelection") },
       unfreeze: { label: t("Mac.Menu.Unfreeze"), enabled: canFreeze && (this.engine.layout?.frozenRows || this.engine.layout?.frozenColumns), run: () => this.engine.call("freeze", { rows: 0, columns: 0 }) },
       zoomIn: { label: t("Mac.Menu.ZoomIn"), shortcut: shortcut("="), enabled: hasDocument, run: () => this.stepZoom(1) },
-      zoomOut: { label: t("Mac.Menu.ZoomOut"), shortcut: shortcut("-", { alt: true }), enabled: hasDocument, run: () => this.stepZoom(-1) },
+      zoomOut: { label: t("Mac.Menu.ZoomOut"), shortcut: shortcut("-"), enabled: hasDocument, run: () => this.stepZoom(-1) },
       actualSize: { label: t("Mac.Menu.ActualSize"), shortcut: shortcut("0"), enabled: hasDocument, run: () => this.grid.setZoom(1) },
       toggleInspector: { label: t("Mac.Menu.ShowInspector"), checked: !this.inspector.hidden, run: () => this.setInspectorVisible(this.inspector.hidden) },
       about: { label: t("Mac.Menu.About", "Tables"), run: () => this.showAbout() },
@@ -1288,24 +1288,22 @@ export class WorkbookWindow {
   bindKeyboard() {
     window.addEventListener("keydown", (event) => {
       const mod = isApple ? event.metaKey : event.ctrlKey;
-      if (!mod || event.altKey && event.key !== "-") return;
+      // Option changes the character a key types on a Mac, so these go by the key itself.
+      const sizeKey = { Equal: event.altKey ? "bigger" : "zoomIn", Minus: event.altKey ? "smaller" : "zoomOut" }[event.code];
+      if (!mod || event.altKey && !sizeKey) return;
       const key = event.key.toLowerCase();
       const inField = event.target instanceof HTMLInputElement || (event.target instanceof HTMLTextAreaElement && event.target !== this.grid.editor)
         || (event.target === this.grid.editor && this.grid.isEditing);
       const map = {
         n: event.shiftKey ? "newSheet" : "new", o: "open", s: event.shiftKey ? "saveAs" : "save", w: "close",
         z: event.shiftKey ? "redo" : "undo", y: "redo", b: "bold", i: "italic", u: "underline", t: "showFonts",
-        "=": "zoomIn", "+": "zoomIn", "-": event.altKey ? "zoomOut" : "smaller", "0": "actualSize", a: "selectAll",
+        "=": "zoomIn", "+": "zoomIn", "-": "zoomOut", "0": "actualSize", a: "selectAll",
       };
-      const command = map[key];
+      const command = sizeKey ?? map[key];
       if (!command) return;
       // Text fields keep their own undo, select all and text styling.
       if (inField && ["undo", "redo", "selectAll", "bold", "italic", "underline"].includes(command)) return;
       event.preventDefault();
-      if (command === "smaller" && !event.shiftKey && key === "-") {
-        this.run("zoomOut");
-        return;
-      }
       this.run(command);
     });
   }
