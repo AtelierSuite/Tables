@@ -8,11 +8,14 @@ public enum CSVCodec {
         let delimiter = sniffDelimiter(in: text)
         let rows = parse(text, delimiter: delimiter)
 
+        var conventions = InputConventions.user
+        // Semicolons separate fields where the comma is the decimal mark.
+        if delimiter == ";" { conventions.decimalComma = true }
         var sheet = Worksheet(name: sheetName)
         for (rowIndex, row) in rows.enumerated() {
             for (columnIndex, field) in row.enumerated() where !field.isEmpty {
                 let address = CellAddress(row: rowIndex, column: columnIndex)
-                sheet[address] = CellInputParser.cell(from: field, inheriting: .default)
+                sheet[address] = CellInputParser.cell(from: field, inheriting: .default, conventions: conventions)
             }
         }
         sheet.rowCount = max(Worksheet.defaultRowCount, min(rows.count, Worksheet.maximumRowCount))
