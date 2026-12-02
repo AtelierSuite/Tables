@@ -16,7 +16,7 @@ struct CellMenuBuilder {
     /// Whether there is anything to paste — the app's own clipboard if the copy
     /// happened here, otherwise text sitting on the system pasteboard.
     private var canPaste: Bool {
-        if let clipboard = state.clipboard, !clipboard.isEmpty { return true }
+        if state.hasCurrentClipboard { return true }
         #if canImport(UIKit)
         return UIPasteboard.general.hasStrings
         #else

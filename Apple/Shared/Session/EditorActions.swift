@@ -474,9 +474,21 @@ extension EditorState {
         clipboardOrigin = box.start
         #if canImport(UIKit)
         UIPasteboard.general.string = plainText(for: box, in: sheet)
+        clipboardChangeCount = UIPasteboard.general.changeCount
         #else
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(plainText(for: box, in: sheet), forType: .string)
+        clipboardChangeCount = NSPasteboard.general.changeCount
+        #endif
+    }
+
+    /// Whether the cells last copied here are still what the pasteboard holds.
+    var hasCurrentClipboard: Bool {
+        guard let clipboard, !clipboard.isEmpty else { return false }
+        #if canImport(UIKit)
+        return clipboardChangeCount == UIPasteboard.general.changeCount
+        #else
+        return clipboardChangeCount == NSPasteboard.general.changeCount
         #endif
     }
 
@@ -490,7 +502,7 @@ extension EditorState {
     }
 
     func paste(in workbook: inout Workbook) {
-        if let clipboard, !clipboard.isEmpty {
+        if hasCurrentClipboard, let clipboard {
             paste(cells: clipboard, comments: clipboardComments, from: clipboardOrigin, in: &workbook)
             return
         }
