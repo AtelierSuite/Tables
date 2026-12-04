@@ -28,6 +28,7 @@ public sealed partial class MainWindow : Window
     int layoutVersion = -1;
     string layoutSheet = "";
     bool syncing;
+    bool prompting, closeConfirmed;
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern uint GetDpiForWindow(IntPtr window);
@@ -72,6 +73,12 @@ public sealed partial class MainWindow : Window
             if (syncing || SheetTabs.SelectedItem?.Tag is not string id) return;
             _ = engine.Call("selectSheet", new JsonObject { ["id"] = id });
             grid.FocusGrid();
+        };
+        AppWindow.Closing += (_, e) =>
+        {
+            if (closeConfirmed) return;
+            e.Cancel = true;
+            RequestClose();
         };
         _ = Start(openPath);
     }
@@ -541,11 +548,11 @@ public sealed partial class MainWindow : Window
         if (grid.IsEditing && command is not ("zoomIn" or "zoomOut" or "actualSize")) grid.CommitEditing(null);
         switch (command)
         {
-            case "new": _ = NewDocument(); break;
-            case "open": _ = PickAndOpen(); break;
+            case "new": _ = Replacing(NewDocument); break;
+            case "open": _ = Replacing(PickAndOpen); break;
             case "save": _ = Save(false); break;
             case "saveAs": _ = Save(true); break;
-            case "close": Close(); return;
+            case "close": RequestClose(); return;
             case "unsupported": _ = ShowUnsupported(); return;
             case "toggleInspector":
                 InspectorHost.Visibility = InspectorHost.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
@@ -612,6 +619,51 @@ public sealed partial class MainWindow : Window
         ("csv", "Web.FileType.CSV"), ("tsv", "Web.FileType.TSV"),
     ];
 
+    /// Whether the document can go: it has no changes, they were saved, or the user chose to lose them.
+    async Task<bool> ConfirmDiscard()
+    {
+        if (prompting) return false;
+        if (grid.IsEditing) grid.CommitEditing(null);
+        await engine.Call("state");
+        if (engine.State?.Dirty != true) return true;
+        prompting = true;
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Root.XamlRoot, Title = Loc.T("Windows.Unsaved.Title", fileName), Content = Loc.T("Windows.Unsaved.Message"),
+                PrimaryButtonText = Loc.T("Web.Menu.Save"), SecondaryButtonText = Loc.T("Windows.Unsaved.DontSave"),
+                CloseButtonText = Loc.T("Common.Cancel"), DefaultButton = ContentDialogButton.Primary,
+            };
+            return await dialog.ShowAsync() switch
+            {
+                ContentDialogResult.Primary => await Save(false),
+                ContentDialogResult.Secondary => true,
+                _ => false,
+            };
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            prompting = false;
+        }
+    }
+
+    async Task Replacing(Func<Task> action)
+    {
+        if (await ConfirmDiscard()) await action();
+    }
+
+    async void RequestClose()
+    {
+        if (!await ConfirmDiscard()) return;
+        closeConfirmed = true;
+        Close();
+    }
+
     async Task NewDocument()
     {
         documentPath = null;
@@ -651,9 +703,9 @@ public sealed partial class MainWindow : Window
         await RefreshLayout();
     }
 
-    async Task Save(bool choose)
+    async Task<bool> Save(bool choose)
     {
-        if (info.ValueKind != JsonValueKind.Object) return;
+        if (info.ValueKind != JsonValueKind.Object) return false;
         var format = info.GetProperty("defaultSaveFormat").GetString() ?? "xlsx";
         var path = documentPath;
         if (choose || path == null || !path.EndsWith("." + format, StringComparison.OrdinalIgnoreCase))
@@ -667,7 +719,7 @@ public sealed partial class MainWindow : Window
                 picker.FileTypeChoices.Add(Loc.T(key), new List<string> { "." + entry });
             }
             var file = await picker.PickSaveFileAsync();
-            if (file == null) return;
+            if (file == null) return false;
             path = file.Path;
             format = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
         }
@@ -675,7 +727,7 @@ public sealed partial class MainWindow : Window
         if (!result.Ok || result.Payload == null)
         {
             await ShowMessage(result.Error ?? "");
-            return;
+            return false;
         }
         try
         {
@@ -684,10 +736,11 @@ public sealed partial class MainWindow : Window
         catch (Exception error)
         {
             await ShowMessage(error.Message);
-            return;
+            return false;
         }
         documentPath = path;
         await engine.Call("rename", new JsonObject { ["name"] = Path.GetFileName(path) });
         await RefreshInfo();
+        return true;
     }
 }
