@@ -14,6 +14,7 @@ public enum RichTextParts {
     public struct StringTable {
         public var texts: [String] = []
         public var richTexts: [Int: RichText] = [:]
+        public var phonetics: [Int: String] = [:]
         let colors: ColorSource
     }
 
@@ -49,6 +50,11 @@ public enum RichTextParts {
             let (text, richText) = string(in: item, colors: table.colors)
             table.texts.append(text)
             if let richText { table.richTexts[index] = richText }
+            let readings = item.children.filter { $0.name == "rPh" || $0.name == "phoneticPr" }
+            if readings.contains(where: { $0.name == "rPh" }) {
+                let xml = readings.compactMap { XMLLite.serialize($0, inheritedNamespaces: ["": mainNamespace]) }
+                if xml.count == readings.count { table.phonetics[index] = xml.joined() }
+            }
         }
         return table
     }

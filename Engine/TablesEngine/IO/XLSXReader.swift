@@ -214,6 +214,7 @@ public enum XLSXReader {
             droppedSheetRelationshipIDs: commentRelationshipIDs, report: &report
         )
         preserved.styleSheetElements = styleSheetElements
+        keepExternalLinks(workbookXML: workbookXML, entries: entries, into: &preserved, report: &report)
 
         // An anchor whose picture or chart part did not survive goes too.
         var keptAnchor = false
@@ -241,6 +242,9 @@ public enum XLSXReader {
                 workbook.sheets[index].preservedElements = workbook.sheets[index].preservedElements
                     .compactMap(\.withoutSheetRelationships)
             }
+            if workbook.sheets[index].hasCellsBeyondLimits {
+                report.record(.cellsBeyondSheetLimits, isPreserved: false)
+            }
             let kept = Set(workbook.sheets[index].preservedElements.map(\.name))
             // A filter read into the model is shown and applied, not merely kept.
             for finding in sheetFindings[index]
@@ -267,6 +271,35 @@ public enum XLSXReader {
         return workbook
     }
 
+    /// Keeps the workbook's links to other files only when every one survived:
+    /// formulas name them by position, so losing one renumbers the rest.
+    private static func keepExternalLinks(
+        workbookXML: XMLElement, entries: [String: Data], into preserved: inout PreservedPackage,
+        report: inout UnsupportedFeatureReport
+    ) {
+        let relationships = PackagePreservation.relationships(in: entries["xl/_rels/workbook.xml.rels"])
+        let ids = workbookXML.firstChild(named: "externalReferences")?.children(named: "externalReference")
+            .compactMap { $0.attribute("id") } ?? []
+        let paths = ids.map { id in
+            relationships.first { $0.id == id }
+                .flatMap { PackagePreservation.packagePath(of: $0, relativeTo: "xl") }
+        }
+        let linkParts = Set(entries.keys.filter { $0.hasPrefix("xl/externalLinks/") && !PackagePreservation.isRelationshipsPart($0) })
+        guard !paths.isEmpty || !linkParts.isEmpty else { return }
+        let resolved = paths.compactMap { $0 }
+        if resolved.count == paths.count, !resolved.isEmpty, resolved.allSatisfy({ preserved.parts[$0] != nil }) {
+            preserved.externalLinkPaths = resolved
+            report.record(.externalLinks, isPreserved: true)
+            return
+        }
+        for path in preserved.parts.keys where path.hasPrefix("xl/externalLinks/") {
+            preserved.parts[path] = nil
+            preserved.contentTypeOverrides["/" + path] = nil
+        }
+        preserved.workbookRelationships.removeAll { $0.target.hasPrefix("externalLinks/") }
+        report.record(.externalLinks, isPreserved: false)
+    }
+
     /// The unmodelled children of one worksheet that are worth telling the user
     /// about. `<pageMargins>` is left out deliberately: near every generator
     /// writes one, and naming it would make the notice appear for files that
@@ -287,6 +320,7 @@ public enum XLSXReader {
                 // header are only kept.
                 feature = .printSetup
             case "protectedRanges": feature = .sheetProtection
+            case "scenarios", "dataConsolidate", "cellWatches": feature = .whatIfAnalysis
             case "customSheetViews": feature = .customViews
             case "oleObjects": feature = .embeddedObjects
             case "sheetViews":
@@ -675,7 +709,9 @@ public enum XLSXReader {
                    styles.indices.contains(styleIndex) {
                     cell.style = styles[styleIndex]
                 }
-                if let element = cellElement.firstChild(named: "f") {
+                if let element = cellElement.firstChild(named: "f"), element.attribute("t") == "dataTable" {
+                    sheet.dataTables[address] = element.attributes.filter { $0.key != "t" }
+                } else if let element = cellElement.firstChild(named: "f") {
                     cell.formula = formula(from: element, at: address, shared: &sharedFormulas)
                         .map(FormulaDialect.fromFile)
                     // An array formula names the block it fills. Excel marks the
@@ -693,6 +729,9 @@ public enum XLSXReader {
                 let decoded = decodeValue(cellElement, sharedStrings: sharedStrings)
                 cell.value = decoded.value
                 cell.richText = decoded.richText
+                if let phonetic = decoded.phonetic, case .text(let text) = cell.value {
+                    sheet.phonetics[address] = PhoneticReading(text: text, xml: phonetic)
+                }
                 if usesMacEpoch, case .number(let serial) = cell.value,
                    CellFormatter.isDateFormat(cell.style.numberFormat) {
                     cell.value = .number(serial + macEpochOffset)
@@ -958,6 +997,7 @@ public enum XLSXReader {
         "phoneticPr", "conditionalFormatting", "hyperlinks",
         "printOptions", "pageMargins", "pageSetup", "headerFooter", "rowBreaks", "colBreaks",
         "ignoredErrors", "drawing", "legacyDrawing", "legacyDrawingHF", "controls", "tableParts", "extLst",
+        "scenarios", "dataConsolidate", "cellWatches", "picture",
     ]
 
     /// The workbook part's settings beside its sheets, with each window's
@@ -1089,6 +1129,7 @@ public enum XLSXReader {
             "xl/charts/", "xl/media/", "xl/printerSettings/", "docProps/",
             "xl/vbaProject", "xl/ctrlProps/", "xl/activeX/",
             "xl/pivotCache/", "xl/pivotTables/", "xl/slicers/", "xl/slicerCaches/",
+            "xl/externalLinks/", "xl/connections.xml", "xl/queryTables/", "customXml/", "xl/webextensions/",
         ]
 
         /// PivotTables and their caches. A cache is bound to the workbook by
@@ -1248,6 +1289,10 @@ public enum XLSXReader {
             // rest, such as custom properties, is merely carried through.
             note(.documentProperties) { $0.hasPrefix("docProps/") && !DocumentPropertiesParts.isModelled($0) }
             note(.macros) { $0.hasPrefix("xl/vbaProject") }
+            note(.dataConnections) { $0.hasPrefix("xl/connections.xml") || $0.hasPrefix("xl/queryTables/") }
+            note(.addIns) { $0.hasPrefix("xl/webextensions/") }
+            note(.dataModel) { $0.hasPrefix("xl/model/") }
+            note(.cellPictures) { $0.hasPrefix("xl/richData/") }
         }
 
         // MARK: Package graph
@@ -1507,18 +1552,18 @@ public enum XLSXReader {
     /// A cell's value, with the runs of text that has them.
     private static func decodeValue(
         _ element: XMLElement, sharedStrings: RichTextParts.StringTable
-    ) -> (value: CellValue, richText: RichText?) {
+    ) -> (value: CellValue, richText: RichText?, phonetic: String?) {
         switch element.attribute("t") {
         case "s":
             guard let raw = element.firstChild(named: "v")?.text.trimmed, let index = Int(raw),
-                  sharedStrings.texts.indices.contains(index) else { return (.empty, nil) }
-            return (.text(sharedStrings.texts[index]), sharedStrings.richTexts[index])
+                  sharedStrings.texts.indices.contains(index) else { return (.empty, nil, nil) }
+            return (.text(sharedStrings.texts[index]), sharedStrings.richTexts[index], sharedStrings.phonetics[index])
         case "inlineStr":
-            guard let inline = element.firstChild(named: "is") else { return (.empty, nil) }
+            guard let inline = element.firstChild(named: "is") else { return (.empty, nil, nil) }
             let string = RichTextParts.string(in: inline, colors: sharedStrings.colors)
-            return (.text(string.text), string.richText)
+            return (.text(string.text), string.richText, nil)
         default:
-            return (decodePlainValue(element), nil)
+            return (decodePlainValue(element), nil, nil)
         }
     }
 
@@ -1533,14 +1578,35 @@ public enum XLSXReader {
             let raw = element.firstChild(named: "v")?.text.trimmed ?? ""
             return .error(CellError(rawValue: raw) ?? .valueError)
         case "d":
-            guard let text = element.firstChild(named: "v")?.text.trimmed,
-                  let date = ISO8601DateFormatter().date(from: text) else { return .empty }
-            return .number(CellFormatter.serial(fromDate: date))
+            guard let text = element.firstChild(named: "v")?.text.trimmed, !text.isEmpty else { return .empty }
+            return isoSerial(text).map(CellValue.number) ?? .text(text)
         default:
             guard let text = element.firstChild(named: "v")?.text.trimmed, !text.isEmpty else { return .empty }
             guard let number = Double(text) else { return .text(text) }
             return .number(number)
         }
+    }
+}
+
+extension XLSXReader {
+    /// An ISO 8601 date, date-time or time as a serial, taken as written:
+    /// `2024-01-15`, `2024-01-15T09:30:00.5Z`, `T09:30`. A zone suffix is
+    /// ignored, as Excel ignores it.
+    static func isoSerial(_ text: String) -> Double? {
+        let pattern = /^(?:(\d{4})-(\d{2})-(\d{2}))?(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?(?:Z|[+-]\d{2}:?\d{2})?$/
+        guard let match = text.wholeMatch(of: pattern), match.1 != nil || match.4 != nil else { return nil }
+        var serial = 0.0
+        if let year = match.1.flatMap({ Int($0) }), let month = match.2.flatMap({ Int($0) }),
+           let day = match.3.flatMap({ Int($0) }) {
+            guard (1...12).contains(month), (1...FormulaDates.daysInMonth(year, month)).contains(day) else { return nil }
+            serial = FormulaDates.serial(year: year, month: month, day: day)
+        }
+        if let hours = match.4.flatMap({ Double($0) }), let minutes = match.5.flatMap({ Double($0) }) {
+            let seconds = match.6.flatMap { Double($0) } ?? 0
+            let fraction = match.7.flatMap { Double("0." + $0) } ?? 0
+            serial += (hours * 3600 + minutes * 60 + seconds + fraction) / 86_400
+        }
+        return serial
     }
 }
 

@@ -83,6 +83,7 @@ extension Worksheet {
         cells.merge(movedCells) { _, new in new }
         comments.merge(movedComments) { _, new in new }
         spills = [:]
+        dataTables = [:]
         rememberSort(SortState(range: body, keys: keys))
         // The rows a filter hides are the ones its criteria turn away, wherever
         // the sort put them.

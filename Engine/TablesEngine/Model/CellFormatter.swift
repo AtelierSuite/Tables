@@ -217,14 +217,17 @@ public enum CellFormatter {
         if trimmed == "@" { return CellValue.plainNumberString(number) }
 
         let sections = split(trimmed)
-        let section = sections[sectionIndex(for: number, count: sections.count)]
-
-        // A negative number falling back to the positive section keeps its sign.
-        let usesDedicatedNegativeSection = number < 0 && sections.count >= 2
-        let magnitude = usesDedicatedNegativeSection ? abs(number) : number
+        let chosen = sectionChoice(for: number, in: sections)
+        let section = sections[chosen.index]
+        let magnitude = chosen.dropsSign ? abs(number) : number
 
         if containsDateTokens(section) {
             return formatDateTime(serial: number, pattern: section)
+        }
+        if let general = section.range(of: "general", options: .caseInsensitive) {
+            let around = String(section[..<general.lowerBound]) + "0" + String(section[general.upperBound...])
+            let rendered = formatNumeric(0, pattern: around)
+            return rendered.replacingOccurrences(of: "0", with: CellValue.plainNumberString(magnitude))
         }
         return formatNumeric(magnitude, pattern: section)
     }
@@ -235,6 +238,40 @@ public enum CellFormatter {
         if number < 0, count >= 2 { return 1 }
         if number == 0, count >= 3 { return 2 }
         return 0
+    }
+
+    /// The section for `number`, honouring conditions like `[>=1000]`, and
+    /// whether its sign is left to the section: a plain negative section
+    /// writes its own, as `0;(0)` does.
+    private static func sectionChoice(for number: Double, in sections: [String]) -> (index: Int, dropsSign: Bool) {
+        let conditions = sections.map(condition(in:))
+        guard conditions.prefix(2).contains(where: { $0 != nil }) else {
+            let index = sectionIndex(for: number, count: sections.count)
+            return (index, index == 1 && number < 0)
+        }
+        if let first = conditions[0], first(number) { return (0, false) }
+        if sections.count >= 2 {
+            if let second = conditions[1] {
+                if second(number) { return (1, false) }
+                return (sections.count >= 3 ? 2 : 0, false)
+            }
+            return (1, conditions[0] == nil ? number < 0 : false)
+        }
+        return (0, false)
+    }
+
+    /// A section's `[<op>value]` test, if it has one.
+    private static func condition(in section: String) -> ((Double) -> Bool)? {
+        guard let match = section.firstMatch(of: /\[(<=|>=|<>|<|>|=)\s*(-?\d+(?:\.\d+)?)\]/),
+              let bound = Double(match.2) else { return nil }
+        switch match.1 {
+        case "<": return { $0 < bound }
+        case ">": return { $0 > bound }
+        case "<=": return { $0 <= bound }
+        case ">=": return { $0 >= bound }
+        case "=": return { $0 == bound }
+        default: return { $0 != bound }
+        }
     }
 
     // MARK: - Section colours
@@ -254,7 +291,7 @@ public enum CellFormatter {
         let sections = split(trimmed)
         switch value {
         case .number(let number):
-            return colorHex(inSection: sections[sectionIndex(for: number, count: sections.count)])
+            return colorHex(inSection: sections[sectionChoice(for: number, in: sections).index])
         case .text:
             return sections.count >= 4 ? colorHex(inSection: sections[3]) : nil
         case .empty, .error, .boolean:
@@ -370,9 +407,13 @@ public enum CellFormatter {
         var inQuotes = false
         var previous: Character?
         var bracket: String?
-        for character in pattern {
+        var escaped = false
+        let characters = Array(pattern.replacingOccurrences(of: "general", with: "", options: .caseInsensitive))
+        for (offset, character) in characters.enumerated() {
+            if escaped { escaped = false; continue }
             if character == "\"" { inQuotes.toggle(); continue }
             if inQuotes { continue }
+            if character == "\\" { escaped = true; continue }
             // Bracketed sections are colours (`[Red]`, `[Color10]`), conditions
             // (`[>100]`) or locales (`[$-409]`), none of which make a date. Only
             // the elapsed-time tokens `[h]`, `[mm]`, `[ss]` and the like do.
@@ -380,6 +421,7 @@ public enum CellFormatter {
                 if character == "]" {
                     bracket = nil
                     if isElapsedTimeToken(section) { return true }
+                    if ["$-F800", "$-F400"].contains(section.uppercased()) { return true }
                 } else {
                     section.append(character)
                     bracket = section
@@ -393,8 +435,12 @@ public enum CellFormatter {
             case "m", "M":
                 // `m` is minutes or months; either way it means date/time.
                 return true
+            case "g", "G":
+                return true
             case "e":
-                if previous == "0" || previous == "#" { return false }
+                let next = offset + 1 < characters.count ? characters[offset + 1] : " "
+                if previous == "0" || previous == "#" || previous == "?" || next == "+" || next == "-" { return false }
+                return true
             default:
                 break
             }
@@ -424,6 +470,10 @@ public enum CellFormatter {
         var percentScale = 0
         var isScientific = false
         var exponentDigits = 0
+        /// Trailing commas, each dividing by a thousand.
+        var thousandsScale = 0
+        /// `# ?/?` and the like: the digits of the denominator, or a fixed one.
+        var fraction: (numeratorDigits: Int, denominatorDigits: Int, fixedDenominator: Int?)?
     }
 
     private static func parse(pattern: String) -> NumericPattern {
@@ -461,7 +511,15 @@ public enum CellFormatter {
             case ".":
                 if stage == 0 { stage = 1 } else if seenDigit { result.suffix.append(character) }
             case ",":
-                if seenDigit && stage == 0 { result.usesThousandsSeparator = true }
+                // A comma between digit placeholders groups thousands; one
+                // after the last of them scales by a thousand.
+                let rest = characters[(index + 1)...].prefix { $0 != ";" }
+                let moreDigits = rest.prefix { $0 != "." && $0 != "E" && $0 != "e" }.contains { "0#?".contains($0) }
+                if seenDigit && stage == 0 && moreDigits {
+                    result.usesThousandsSeparator = true
+                } else if seenDigit && !moreDigits && stage < 2 {
+                    result.thousandsScale += 1
+                }
             case "%":
                 result.percentScale += 1
                 if seenDigit { result.suffix.append(character) } else { result.prefix.append(character) }
@@ -491,7 +549,11 @@ public enum CellFormatter {
                 index += 1  // Fill token: marked, for the renderer to spread.
                 if seenDigit { result.suffix.append(fillMark) } else { result.prefix.append(fillMark) }
             case "[":
-                while index < characters.count, characters[index] != "]" { index += 1 }
+                var tag = ""
+                index += 1
+                while index < characters.count, characters[index] != "]" { tag.append(characters[index]); index += 1 }
+                let symbol = currencySymbol(inTag: tag)
+                if seenDigit { result.suffix += symbol } else { result.prefix += symbol }
             default:
                 if seenDigit { result.suffix.append(character) } else { result.prefix.append(character) }
             }
@@ -500,10 +562,80 @@ public enum CellFormatter {
         return result
     }
 
+    /// The symbol a `[$€-407]` tag writes; nothing for a bare locale like `[$-409]`.
+    private static func currencySymbol(inTag tag: String) -> String {
+        guard tag.hasPrefix("$") else { return "" }
+        return String(tag.dropFirst().prefix { $0 != "-" })
+    }
+
+    /// `# ?/?`, `# ??/??`, `?/8` or `0 ?/100`: a fraction format, read as
+    /// its whole-number part, if any, and its fraction.
+    private static func fractionPattern(_ pattern: String) -> (whole: String, numerator: Int, denominator: String, prefix: String, suffix: String)? {
+        var plain = ""
+        var inQuotes = false
+        for character in pattern {
+            if character == "\"" { inQuotes.toggle(); continue }
+            if !inQuotes { plain.append(character) }
+        }
+        plain = plain.replacingOccurrences(of: #"\[[^\]]*\]"#, with: "", options: .regularExpression)
+        guard let match = plain.firstMatch(of: /^([^0#?]*?)(?:([0#?,]+)\s+)?([0#?]+)\/([0#?]+|\d+)(.*)$/) else { return nil }
+        return (String(match.2 ?? ""), match.3.count, String(match.4), String(match.1), String(match.5))
+    }
+
+    private static func formatFraction(
+        _ value: Double, whole wholePattern: String, numerator numeratorDigits: Int, denominator: String,
+        prefix: String, suffix: String
+    ) -> String {
+        let negative = value < 0
+        let magnitude = abs(value)
+        let hasWhole = !wholePattern.isEmpty
+        var whole = hasWhole ? magnitude.rounded(.down) : 0
+        let part = magnitude - whole
+        var numerator: Int
+        var bestDenominator: Int
+        if let fixed = Int(denominator), fixed > 0 {
+            bestDenominator = fixed
+            numerator = Int((part * Double(fixed)).rounded())
+        } else {
+            let limit = Int(pow(10, Double(min(denominator.count, 4)))) - 1
+            bestDenominator = 1
+            numerator = Int(part.rounded())
+            var bestError = abs(part - Double(numerator))
+            for candidate in 2...max(2, limit) {
+                let top = (part * Double(candidate)).rounded()
+                let error = abs(part - top / Double(candidate))
+                if error < bestError - 1e-12 {
+                    bestError = error
+                    bestDenominator = candidate
+                    numerator = Int(top)
+                }
+            }
+        }
+        if hasWhole, numerator == bestDenominator, Int(denominator) == nil {
+            whole += 1
+            numerator = 0
+        }
+        var text = ""
+        if hasWhole, whole > 0 || numerator == 0 { text = String(Int(whole)) }
+        if numerator != 0 || !hasWhole {
+            if !text.isEmpty { text += " " }
+            text += "\(numerator)/\(bestDenominator)"
+        }
+        if text.isEmpty { text = "0" }
+        if negative, magnitude > 0, text != "0" { text = "-" + text }
+        _ = numeratorDigits
+        return prefix + text + suffix
+    }
+
     private static func formatNumeric(_ value: Double, pattern patternText: String) -> String {
+        if let fraction = fractionPattern(patternText) {
+            return formatFraction(value, whole: fraction.whole, numerator: fraction.numerator,
+                                  denominator: fraction.denominator, prefix: fraction.prefix, suffix: fraction.suffix)
+        }
         let pattern = parse(pattern: patternText)
         var working = value
         for _ in 0..<pattern.percentScale { working *= 100 }
+        for _ in 0..<pattern.thousandsScale { working /= 1000 }
 
         if pattern.integerPlaceholders == 0 && pattern.integerOptional == 0
             && pattern.fractionPlaceholders == 0 && pattern.fractionOptional == 0 {
@@ -590,7 +722,13 @@ public enum CellFormatter {
         return days >= 59 ? days + 1 : days
     }
 
-    private static func formatDateTime(serial: Double, pattern: String) -> String {
+    private static func formatDateTime(serial: Double, pattern original: String) -> String {
+        // The system's long date and time, which Excel writes as locale codes.
+        var pattern = original
+        if pattern.contains("[$-F800]") { pattern = "dddd, mmmm d, yyyy" }
+        if pattern.contains("[$-F400]") { pattern = "h:mm:ss AM/PM" }
+        let usesEras = pattern.contains("[$-411]") || pattern.lowercased().contains("g")
+            || pattern.contains("[$-ja-JP]")
         let date = date(fromSerial: serial)
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
@@ -610,7 +748,52 @@ public enum CellFormatter {
             if character == "\"" { inQuotes.toggle(); index += 1; continue }
             if inQuotes { result.append(character); index += 1; continue }
 
+            if character == "[", let close = characters[index...].firstIndex(of: "]") {
+                let tag = String(characters[(index + 1)..<close])
+                if isElapsedTimeToken(tag) {
+                    let seconds = (serial * 86_400).rounded()
+                    let total: Double
+                    switch Character(tag.lowercased().prefix(1).description) {
+                    case "h": total = (seconds / 3600).rounded(.towardZero)
+                    case "m": total = (seconds / 60).rounded(.towardZero)
+                    default: total = seconds
+                    }
+                    result += (total < 0 ? "-" : "") + pad(Int(abs(total)), tag.count)
+                    previousWasHour = tag.lowercased().hasPrefix("h")
+                } else {
+                    result += currencySymbol(inTag: tag)
+                    previousWasHour = false
+                }
+                index = close + 1
+                continue
+            }
+            if character == "\\" {
+                if index + 1 < characters.count { result.append(characters[index + 1]) }
+                index += 2
+                continue
+            }
+            if character == "_" {
+                if index + 1 < characters.count { result += [reserveMark, characters[index + 1]] }
+                index += 2
+                continue
+            }
+
             let lower = Character(character.lowercased())
+            if lower == "g" || lower == "e" {
+                var run = 0
+                while index + run < characters.count, Character(characters[index + run].lowercased()) == lower { run += 1 }
+                let era = JapaneseEra.of(year: parts.year ?? 1900, month: parts.month ?? 1, day: parts.day ?? 1)
+                if lower == "g" {
+                    result += run == 1 ? era.letter : run == 2 ? era.initial : era.name
+                } else if usesEras {
+                    result += pad(era.year, run >= 2 ? 2 : 1)
+                } else {
+                    result += pad(parts.year ?? 1900, 4)
+                }
+                previousWasHour = false
+                index += run
+                continue
+            }
             if lower == "a", matches(characters, at: index, "am/pm") {
                 let hour = parts.hour ?? 0
                 result += hour < 12 ? "AM" : "PM"
@@ -650,6 +833,19 @@ public enum CellFormatter {
                 continue
             case "s":
                 result += pad(parts.second ?? 0, run)
+                // `ss.000`: tenths, hundredths or thousandths of a second.
+                if index + run < characters.count, characters[index + run] == "." {
+                    var places = 0
+                    while index + run + 1 + places < characters.count, characters[index + run + 1 + places] == "0" { places += 1 }
+                    if places > 0 {
+                        let fraction = (serial * 86_400 - (serial * 86_400).rounded(.down))
+                        let scaled = Int((fraction * pow(10, Double(places))).rounded(.down))
+                        result += "." + pad(scaled, places)
+                        index += run + 1 + places
+                        previousWasHour = false
+                        continue
+                    }
+                }
             case "m":
                 // `m` right after an hour token (or before seconds) means minutes.
                 let followedBySeconds = nextMeaningfulToken(characters, after: index + run) == "s"
@@ -670,6 +866,24 @@ public enum CellFormatter {
             index += run
         }
         return result
+    }
+
+    private struct JapaneseEra {
+        var name: String
+        var initial: String
+        var letter: String
+        var year: Int
+
+        static func of(year: Int, month: Int, day: Int) -> JapaneseEra {
+            let key = year * 10_000 + month * 100 + day
+            let eras: [(start: Int, name: String, initial: String, letter: String, first: Int)] = [
+                (20190501, "令和", "令", "R", 2019), (19890108, "平成", "平", "H", 1989),
+                (19261225, "昭和", "昭", "S", 1926), (19120730, "大正", "大", "T", 1912),
+                (18680908, "明治", "明", "M", 1868),
+            ]
+            let era = eras.first { key >= $0.start } ?? eras[eras.count - 1]
+            return JapaneseEra(name: era.name, initial: era.initial, letter: era.letter, year: year - era.first + 1)
+        }
     }
 
     private static func matches(_ characters: [Character], at index: Int, _ token: String) -> Bool {

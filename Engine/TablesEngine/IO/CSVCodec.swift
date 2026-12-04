@@ -8,11 +8,14 @@ public enum CSVCodec {
         let delimiter = sniffDelimiter(in: text)
         let rows = parse(text, delimiter: delimiter)
 
+        var conventions = InputConventions.user
+        // Semicolons separate fields where the comma is the decimal mark.
+        if delimiter == ";" { conventions.decimalComma = true }
         var sheet = Worksheet(name: sheetName)
         for (rowIndex, row) in rows.enumerated() {
             for (columnIndex, field) in row.enumerated() where !field.isEmpty {
                 let address = CellAddress(row: rowIndex, column: columnIndex)
-                sheet[address] = CellInputParser.cell(from: field, inheriting: .default)
+                sheet[address] = CellInputParser.cell(from: field, inheriting: .default, conventions: conventions)
             }
         }
         sheet.rowCount = max(Worksheet.defaultRowCount, min(rows.count, Worksheet.maximumRowCount))
@@ -22,18 +25,22 @@ public enum CSVCodec {
         )
 
         var workbook = Workbook(sheets: [sheet])
+        if rows.count > Worksheet.maximumRowCount || rows.contains(where: { $0.count > Worksheet.maximumColumnCount }) {
+            workbook.unsupportedFeatures.record(.cellsBeyondSheetLimits, isPreserved: false)
+        }
         workbook.recalculate()
         return workbook
     }
 
     /// Serializes one sheet. CSV has no concept of multiple sheets, so callers
-    /// choose which one to export.
+    /// choose which one to export. Hidden and filtered rows are written too:
+    /// saving a CSV that was opened here must not delete them.
     public static func data(from sheet: Worksheet, delimiter: Character = ",") -> Data {
         var lines: [String] = []
         lines.reserveCapacity(sheet.rowCount)
-        for row in 0..<sheet.rowCount where !sheet.hiddenRows.contains(row) {
+        for row in 0..<sheet.rowCount {
             var fields: [String] = []
-            for column in 0..<sheet.columnCount where !sheet.hiddenColumns.contains(column) {
+            for column in 0..<sheet.columnCount {
                 let cell = sheet[CellAddress(row: row, column: column)]
                 fields.append(escape(CellFormatter.displayText(for: cell), delimiter: delimiter))
             }
@@ -43,7 +50,15 @@ public enum CSVCodec {
         while let last = lines.last, last.allSatisfy({ $0 == delimiter }) || last.isEmpty {
             lines.removeLast()
         }
-        return Data((lines.joined(separator: "\r\n") + "\r\n").utf8)
+        let text = lines.joined(separator: "\r\n") + "\r\n"
+        // Without the mark, Excel reads UTF-8 as the system's legacy encoding.
+        let mark = text.unicodeScalars.contains { !$0.isASCII } ? Data([0xEF, 0xBB, 0xBF]) : Data()
+        return mark + Data(text.utf8)
+    }
+
+    /// The text of exported data, without the byte order mark.
+    public static func text(of data: Data) -> String {
+        String(decoding: data.starts(with: [0xEF, 0xBB, 0xBF]) ? data.dropFirst(3) : data, as: UTF8.self)
     }
 
     // MARK: - Decoding
@@ -57,8 +72,20 @@ public enum CSVCodec {
         // UTF-16 text full of them decodes "successfully" into mojibake.
         if let wide = decodeUTF16WithoutMark(data) { return wide }
         if let utf8 = String(data: data, encoding: .utf8) { return utf8 }
+        if let japanese = decodeShiftJIS(data) { return japanese }
         if let latin = String(data: data, encoding: .isoLatin1) { return latin }
         return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Japanese Excel saves CSV in Shift_JIS. Latin-1 text can decode as
+    /// Shift_JIS too, so it counts only when kana or kanji come out.
+    private static func decodeShiftJIS(_ data: Data) -> String? {
+        guard let text = String(data: data, encoding: .shiftJIS) else { return nil }
+        let isJapanese = text.unicodeScalars.contains { scalar in
+            (0x3040...0x30FF).contains(scalar.value) || (0x4E00...0x9FFF).contains(scalar.value)
+                || (0xFF01...0xFF5E).contains(scalar.value)
+        }
+        return isJapanese ? text : nil
     }
 
     /// Longest marks first, so UTF-32's leading `FF FE` is not read as UTF-16.

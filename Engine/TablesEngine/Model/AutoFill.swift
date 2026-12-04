@@ -93,6 +93,9 @@ public enum AutoFill {
         case arithmetic(first: Double, step: Double)
         /// One date, stepping a day at a time.
         case days(start: Double)
+        /// Dates the same day of each month apart, or each the last day of its
+        /// month, going on by that many months: Jan 1, Feb 1 on to Mar 1.
+        case months(year: Int, month: Int, day: Int?, step: Int)
         /// Names from a list that wraps, such as the days of the week.
         case list(names: [String], first: Int, step: Int)
         /// Text around a number that counts on, like "Week 1".
@@ -109,6 +112,11 @@ public enum AutoFill {
                 if numbers.count == 1 {
                     guard CellFormatter.isDateFormat(lane[0].style.numberFormat) else { return nil }
                     self = .days(start: numbers[0])
+                    return
+                }
+                if lane.allSatisfy({ CellFormatter.isDateFormat($0.style.numberFormat) }),
+                   let months = Self.monthSeries(numbers) {
+                    self = months
                     return
                 }
                 // Numbers with no even step between them — 1, 1, 2, 3, 5, 8 —
@@ -147,6 +155,11 @@ public enum AutoFill {
                 return .number(Self.tidied(first + step * Double(offset)))
             case .days(let start):
                 return .number(start + Double(offset))
+            case .months(let year, let month, let day, let step):
+                let total = year * 12 + (month - 1) + step * offset
+                let (y, m) = (Int((Double(total) / 12).rounded(.down)), ((total % 12) + 12) % 12 + 1)
+                let last = FormulaDates.daysInMonth(y, m)
+                return .number(FormulaDates.serial(year: y, month: m, day: min(day ?? last, last)))
             case .list(let names, let first, let step):
                 let count = names.count
                 return .text(names[(((first + step * offset) % count) + count) % count])
@@ -158,6 +171,21 @@ public enum AutoFill {
                 let padded = String(repeating: "0", count: max(0, width - magnitude.count)) + magnitude
                 return .text(prefix + padded + suffix)
             }
+        }
+
+        /// Whole dates that step by a fixed number of months, keeping their day
+        /// of the month, or each falling on the last day of its month.
+        private static func monthSeries(_ serials: [Double]) -> Series? {
+            guard serials.count >= 2, serials.allSatisfy({ $0 >= 1 && $0 == $0.rounded() }) else { return nil }
+            let dates = serials.map { FormulaDates.components(fromSerial: $0) }
+            let indices = dates.map { $0.year * 12 + $0.month - 1 }
+            guard let step = commonStep(indices), step != 0 else { return nil }
+            let first = dates[0]
+            if dates.allSatisfy({ $0.day == FormulaDates.daysInMonth($0.year, $0.month) }), first.day >= 28 {
+                return .months(year: first.year, month: first.month, day: nil, step: step)
+            }
+            guard dates.allSatisfy({ $0.day == first.day }) else { return nil }
+            return .months(year: first.year, month: first.month, day: first.day, step: step)
         }
 
         /// The one difference between each number and the next, allowing for

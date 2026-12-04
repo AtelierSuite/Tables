@@ -173,6 +173,38 @@ public enum FormulaComparison {
 /// Parses text the way Excel does when text meets arithmetic: plain numbers,
 /// grouped thousands, currency, percentages, accounting negatives, fractions,
 /// dates and times.
+/// How typed text is read where regions differ: the decimal mark, and the
+/// order of day and month in numeric dates.
+public struct InputConventions: Hashable, Sendable {
+    /// `,` is the decimal mark and `.` groups thousands, as in a `;`-separated file.
+    public var decimalComma: Bool
+    /// Numbers are read with `.` first, as the app shows them, and only text
+    /// that can't be read that way, like `1,5` or `1.234,5`, with `,`.
+    public var acceptsDecimalComma: Bool
+    public var dayFirst: Bool
+
+    public init(decimalComma: Bool = false, acceptsDecimalComma: Bool = false, dayFirst: Bool = false) {
+        self.decimalComma = decimalComma
+        self.acceptsDecimalComma = acceptsDecimalComma
+        self.dayFirst = dayFirst
+    }
+
+    public static let monthFirst = InputConventions()
+
+    public static var user: InputConventions {
+        let locale = Locale.user
+        let region = locale.region?.identifier ?? ""
+        return InputConventions(
+            acceptsDecimalComma: locale.decimalSeparator == ",",
+            dayFirst: !region.isEmpty && !monthFirstRegions.contains(region) && !yearFirstRegions.contains(region)
+        )
+    }
+
+    private static let monthFirstRegions: Set<String> = ["US", "PH", "FM", "MH", "PW", "AS", "GU", "MP", "PR", "UM", "VI", "BZ"]
+    /// Year-first regions write two-part dates month first, as `3/4`.
+    private static let yearFirstRegions: Set<String> = ["JP", "CN", "KR", "KP", "TW", "HK", "MO", "MN", "HU", "LT", "IR", "BT"]
+}
+
 public enum FormulaValueParser {
     public static func number(from raw: String) -> Double? {
         let text = raw.trimmingCharacters(in: .whitespaces)
@@ -256,7 +288,7 @@ public enum FormulaValueParser {
     }()
 
     /// A date, a time, or both, as a serial number.
-    public static func dateTime(from raw: String) -> Double? {
+    public static func dateTime(from raw: String, conventions: InputConventions = .user) -> Double? {
         let text = raw.trimmingCharacters(in: .whitespaces).lowercased()
         guard !text.isEmpty else { return nil }
         // Split off a trailing time, which may follow a date after a space or a `T`.
@@ -286,7 +318,7 @@ public enum FormulaValueParser {
                 break
             }
         }
-        guard let day = date(from: datePart) else { return nil }
+        guard let day = date(from: datePart, conventions: conventions) else { return nil }
         return day + (timeValue ?? 0)
     }
 
@@ -318,7 +350,7 @@ public enum FormulaValueParser {
     }
 
     /// `2024-01-15`, `1/15/2024`, `15-Jan-2024`, `Jan 15, 2024`, `15 January 2024`, `1/15`.
-    public static func date(from raw: String) -> Double? {
+    public static func date(from raw: String, conventions: InputConventions = .user) -> Double? {
         let text = raw.trimmingCharacters(in: .whitespaces).lowercased()
             .replacingOccurrences(of: ",", with: " ")
         let tokens = text.split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "/" || $0 == "." })
@@ -341,11 +373,14 @@ public enum FormulaValueParser {
                 if only > 31 { year = only; day = 1 } else { day = only; year = currentYear }
             }
         } else {
-            guard numbers.allSatisfy({ $0 != nil }) else { return nil }
+            // Commas belong only to dates with a month name, as in `Jan 15, 2024`.
+            guard !raw.contains(","), numbers.allSatisfy({ $0 != nil }) else { return nil }
             let values = numbers.compactMap { $0 }
             if values.count == 3 {
                 if tokens[0].count == 4 {
                     (year, month, day) = (values[0], values[1], values[2])
+                } else if conventions.dayFirst {
+                    (day, month, year) = (values[0], values[1], values[2])
                 } else {
                     (month, day, year) = (values[0], values[1], values[2])
                 }
@@ -353,6 +388,8 @@ public enum FormulaValueParser {
                 (year, month, day) = (values[0], values[1], 1)
             } else if values[1] > 31 || tokens[1].count == 4 {
                 (month, year, day) = (values[0], values[1], 1)
+            } else if conventions.dayFirst {
+                (day, month, year) = (values[0], values[1], currentYear)
             } else {
                 (month, day, year) = (values[0], values[1], currentYear)
             }
