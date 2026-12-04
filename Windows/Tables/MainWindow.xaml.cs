@@ -105,56 +105,92 @@ public sealed partial class MainWindow : Window
 
     MenuFlyoutItem Command(string key, string command, string? shortcut = null) => Item(Loc.T(key), () => Run(command), shortcut);
 
+    readonly MenuFlyoutSubItem numberFormatsItem = new(), hiddenSheetsItem = new();
+
     void BuildMenus()
     {
-        var file = new MenuBarItem { Title = Loc.T("Mac.Menu.File") };
-        file.Items.Add(Command("Mac.Menu.New", "new", "Ctrl+N"));
-        file.Items.Add(Command("Mac.Menu.Open", "open", "Ctrl+O"));
-        file.Items.Add(new MenuFlyoutSeparator());
-        file.Items.Add(Command("Web.Menu.Save", "save", "Ctrl+S"));
-        file.Items.Add(Command("Web.Menu.SaveAs", "saveAs", "Ctrl+Shift+S"));
-        file.Items.Add(new MenuFlyoutSeparator());
-        file.Items.Add(Command("Mac.Menu.Close", "close", "Alt+F4"));
+        static MenuFlyoutSeparator Line() => new();
+        MenuFlyoutSubItem Sub(string key, params MenuFlyoutItemBase[] items)
+        {
+            var sub = new MenuFlyoutSubItem { Text = Loc.T(key) };
+            foreach (var item in items) sub.Items.Add(item);
+            return sub;
+        }
+        MenuBarItem Bar(string key, params MenuFlyoutItemBase[] items)
+        {
+            var bar = new MenuBarItem { Title = Loc.T(key) };
+            foreach (var item in items) bar.Items.Add(item);
+            return bar;
+        }
 
-        var edit = new MenuBarItem { Title = Loc.T("Mac.Menu.Edit") };
-        edit.Items.Add(Command("Toolbar.Undo", "undo", "Ctrl+Z"));
-        edit.Items.Add(Command("Toolbar.Redo", "redo", "Ctrl+Y"));
-        edit.Items.Add(new MenuFlyoutSeparator());
-        edit.Items.Add(Command("Mac.Menu.SelectAll", "selectAll", "Ctrl+A"));
-        edit.Items.Add(Command("Mac.Menu.ClearContents", "clear", "Del"));
+        var file = Bar("Mac.Menu.File",
+            Command("Mac.Menu.New", "new", "Ctrl+N"), Command("Mac.Menu.Open", "open", "Ctrl+O"), Line(),
+            Command("Web.Menu.Save", "save", "Ctrl+S"), Command("Web.Menu.SaveAs", "saveAs", "Ctrl+Shift+S"),
+            Sub("Mac.Menu.ExportTo", Command("Mac.Menu.Export.Workbook", "export:xlsx"), Command("Mac.Menu.Export.CSV", "export:csv"), Command("Mac.Menu.Export.TSV", "export:tsv")),
+            Line(), Command("Mac.Menu.Close", "close", "Alt+F4"));
 
-        var insert = new MenuBarItem { Title = Loc.T("Mac.Menu.Insert") };
-        insert.Items.Add(Command("Mac.Menu.NewSheet", "addSheet"));
+        var edit = Bar("Mac.Menu.Edit",
+            Command("Toolbar.Undo", "undo", "Ctrl+Z"), Command("Toolbar.Redo", "redo", "Ctrl+Y"), Line(),
+            Command("CellMenu.Cut", "cut", "Ctrl+X"), Command("CellMenu.Copy", "copy", "Ctrl+C"), Command("CellMenu.Paste", "paste", "Ctrl+V"), Line(),
+            Command("Mac.Menu.SelectAll", "selectAll", "Ctrl+A"), Command("Mac.Menu.ClearContents", "clear", "Del"));
 
-        var format = new MenuBarItem { Title = Loc.T("Mac.Menu.Format") };
-        format.Items.Add(Command("Toolbar.Bold", "bold", "Ctrl+B"));
-        format.Items.Add(Command("Toolbar.Italic", "italic", "Ctrl+I"));
-        format.Items.Add(Command("Toolbar.Underline", "underline", "Ctrl+U"));
-        format.Items.Add(Command("Toolbar.Strikethrough", "strike"));
-        format.Items.Add(new MenuFlyoutSeparator());
-        format.Items.Add(Command("Mac.Menu.Bigger", "bigger"));
-        format.Items.Add(Command("Mac.Menu.Smaller", "smaller"));
+        var functions = Sub("Toolbar.InsertFunction");
+        foreach (var name in Aggregates) functions.Items.Add(Item(name, () => Aggregate(name)));
+        var insert = Bar("Mac.Menu.Insert",
+            Command("HeaderMenu.Row.InsertAbove", "insertRowAbove"), Command("HeaderMenu.Row.InsertBelow", "insertRowBelow"), Command("HeaderMenu.Row.AddAtEnd", "addRow"), Line(),
+            Command("HeaderMenu.Column.InsertBefore", "insertColumnBefore"), Command("HeaderMenu.Column.InsertAfter", "insertColumnAfter"), Command("HeaderMenu.Column.AddAtEnd", "addColumn"), Line(),
+            Command("Mac.Menu.NewSheet", "addSheet"), functions);
 
-        var view = new MenuBarItem { Title = Loc.T("Mac.Menu.View") };
-        view.Items.Add(Command("Mac.Menu.ZoomIn", "zoomIn", "Ctrl++"));
-        view.Items.Add(Command("Mac.Menu.ZoomOut", "zoomOut", "Ctrl+-"));
-        view.Items.Add(Command("Mac.Menu.ActualSize", "actualSize"));
-        view.Items.Add(new MenuFlyoutSeparator());
-        var freeze = new MenuFlyoutSubItem { Text = Loc.T("Mac.Menu.FreezePanes") };
-        freeze.Items.Add(Command("Mac.Menu.FreezeTopRow", "freezeTopRow"));
-        freeze.Items.Add(Command("Mac.Menu.FreezeFirstColumn", "freezeFirstColumn"));
-        freeze.Items.Add(Command("Mac.Menu.FreezeAtSelection", "freezeSelection"));
-        freeze.Items.Add(Command("Mac.Menu.Unfreeze", "unfreeze"));
-        view.Items.Add(freeze);
-        view.Items.Add(Command("Mac.Menu.ShowInspector", "toggleInspector"));
-        var appearance = new MenuFlyoutSubItem { Text = Loc.T("Web.Menu.Appearance") };
+        var borders = Sub("Mac.Menu.Borders");
+        foreach (var (preset, key) in BorderPresets) borders.Items.Add(Item(Loc.T(key), () => Border(preset)));
+        numberFormatsItem.Text = Loc.T("Toolbar.NumberFormat");
+        var format = Bar("Mac.Menu.Format",
+            Command("Toolbar.Bold", "bold", "Ctrl+B"), Command("Toolbar.Italic", "italic", "Ctrl+I"), Command("Toolbar.Underline", "underline", "Ctrl+U"),
+            Command("Toolbar.Strikethrough", "strike"), Line(),
+            Command("Mac.Menu.Bigger", "bigger"), Command("Mac.Menu.Smaller", "smaller"), Line(),
+            Sub("Mac.Menu.Alignment",
+                Command("Alignment.Horizontal.Left", "align:leading"), Command("Alignment.Horizontal.Center", "align:center"),
+                Command("Alignment.Horizontal.Right", "align:trailing"), Command("Alignment.Horizontal.Automatic", "align:automatic"), Line(),
+                Command("Alignment.Vertical.Top", "valign:top"), Command("Alignment.Vertical.Middle", "valign:middle"), Command("Alignment.Vertical.Bottom", "valign:bottom"), Line(),
+                Command("Format.Alignment.WrapText", "wrap"), Command("Mac.Menu.IncreaseIndent", "indent"), Command("Mac.Menu.DecreaseIndent", "outdent")),
+            numberFormatsItem, borders, Command("Mac.Menu.NoFill", "noFill"), Line(),
+            Command("Format.Merge.Merge", "merge"), Command("Format.Merge.Unmerge", "unmerge"), Line(),
+            Command("CellMenu.ResetFormatting", "clearFormatting"));
+
+        hiddenSheetsItem.Text = Loc.T("SheetTabBar.ShowHiddenSheet");
+        var table = Bar("Mac.Menu.Table",
+            Command("HeaderMenu.Row.Delete", "deleteRows"), Command("HeaderMenu.Column.Delete", "deleteColumns"), Line(),
+            Command("HeaderMenu.Row.Hide", "hideRows"), Command("HeaderMenu.Column.Hide", "hideColumns"), Command("Mac.Menu.UnhideAll", "unhideAll"), Line(),
+            Command("HeaderMenu.Column.FitToContents", "fitColumns"), Line(),
+            Command("SheetTabBar.Menu.Rename", "renameSheet"), Command("SheetTabBar.Menu.Duplicate", "duplicateSheet"),
+            Command("SheetTabBar.Menu.Hide", "hideSheet"), Command("SheetTabBar.Menu.Delete", "deleteSheet"), hiddenSheetsItem, Line(),
+            Command("Mac.Menu.PreviousSheet", "previousSheet", "Ctrl+PgUp"), Command("Mac.Menu.NextSheet", "nextSheet", "Ctrl+PgDn"));
+
+        var appearance = Sub("Web.Menu.Appearance");
         foreach (var (key, theme) in new[] { ("Web.Appearance.System", ElementTheme.Default), ("Web.Appearance.Light", ElementTheme.Light), ("Web.Appearance.Dark", ElementTheme.Dark) })
         {
             appearance.Items.Add(Item(Loc.T(key), () => Root.RequestedTheme = theme));
         }
-        view.Items.Add(appearance);
+        var view = Bar("Mac.Menu.View",
+            Command("Mac.Menu.ZoomIn", "zoomIn", "Ctrl++"), Command("Mac.Menu.ZoomOut", "zoomOut", "Ctrl+-"), Command("Mac.Menu.ActualSize", "actualSize"), Line(),
+            Sub("Mac.Menu.FreezePanes",
+                Command("Mac.Menu.FreezeTopRow", "freezeTopRow"), Command("Mac.Menu.FreezeFirstColumn", "freezeFirstColumn"),
+                Command("Mac.Menu.FreezeAtSelection", "freezeSelection"), Command("Mac.Menu.Unfreeze", "unfreeze")),
+            Command("Mac.Menu.ShowInspector", "toggleInspector"), appearance);
 
-        foreach (var item in new[] { file, edit, insert, format, view }) Menu.Items.Add(item);
+        foreach (var item in new[] { file, edit, insert, format, table, view }) Menu.Items.Add(item);
+    }
+
+    static readonly (string Preset, string Key)[] BorderPresets =
+    [
+        ("all", "Mac.Border.All"), ("outside", "Mac.Border.Outline"), ("top", "Mac.Border.Top"), ("bottom", "Mac.Border.Bottom"),
+        ("left", "Mac.Border.Left"), ("right", "Mac.Border.Right"), ("none", "Mac.Border.None"),
+    ];
+
+    void Border(string preset)
+    {
+        _ = engine.Call("border", new JsonObject { ["preset"] = preset });
+        grid.FocusGrid();
     }
 
     void BuildToolbar()
@@ -183,18 +219,10 @@ public sealed partial class MainWindow : Window
         Label(InspectorButton, "Mac.Inspector.Title");
         FillButton.Flyout = ColorWell.Flyout(Loc.T("Mac.Menu.NoFill"), () => engine.State?.Fill, hex => Style("fill", hex));
         TextColorButton.Flyout = ColorWell.Flyout(Loc.T("Mac.Inspector.Color.None"), () => engine.State?.TextColor, hex => Style("textColor", hex));
-        foreach (var (preset, key) in new[]
-        {
-            ("all", "Mac.Border.All"), ("outside", "Mac.Border.Outline"), ("top", "Mac.Border.Top"), ("bottom", "Mac.Border.Bottom"),
-            ("left", "Mac.Border.Left"), ("right", "Mac.Border.Right"), ("none", "Mac.Border.None"),
-        })
+        foreach (var (preset, key) in BorderPresets)
         {
             if (preset == "none") BordersMenu.Items.Add(new MenuFlyoutSeparator());
-            BordersMenu.Items.Add(Item(Loc.T(key), () =>
-            {
-                _ = engine.Call("border", new JsonObject { ["preset"] = preset });
-                grid.FocusGrid();
-            }));
+            BordersMenu.Items.Add(Item(Loc.T(key), () => Border(preset)));
         }
         Label(FunctionButton, "Toolbar.InsertFunction");
         Label(AddSheetButton, "Mac.Menu.NewSheet");
@@ -339,15 +367,70 @@ public sealed partial class MainWindow : Window
         ShowFormatting();
         syncing = true;
         SheetTabs.Items.Clear();
+        hiddenSheetsItem.Items.Clear();
         foreach (var sheet in info.GetProperty("sheets").EnumerateArray())
         {
-            if (sheet.GetProperty("hidden").GetBoolean()) continue;
             var id = sheet.GetProperty("id").GetString() ?? "";
             var name = sheet.GetProperty("name").GetString() ?? "";
+            if (sheet.GetProperty("hidden").GetBoolean())
+            {
+                hiddenSheetsItem.Items.Add(Item(name, () => _ = ShowSheet(id)));
+                continue;
+            }
             SheetTabs.Items.Add(new SelectorBarItem { Text = name, Tag = id, ContextFlyout = SheetMenu(id, name) });
         }
+        hiddenSheetsItem.IsEnabled = hiddenSheetsItem.Items.Count > 0;
         syncing = false;
         SelectTab(engine.State?.Sheet ?? "");
+    }
+
+    async Task ShowSheet(string id)
+    {
+        await engine.Call("hideSheet", new JsonObject { ["id"] = id, ["hidden"] = false });
+        await RefreshInfo();
+        grid.FocusGrid();
+    }
+
+    /// The sheets with tabs, in order, as (id, name, place among all the workbook's sheets).
+    List<(string Id, string Name, int Index)> VisibleSheets()
+    {
+        var sheets = new List<(string, string, int)>();
+        if (info.ValueKind != JsonValueKind.Object) return sheets;
+        var index = 0;
+        foreach (var sheet in info.GetProperty("sheets").EnumerateArray())
+        {
+            if (!sheet.GetProperty("hidden").GetBoolean()) sheets.Add((sheet.GetProperty("id").GetString() ?? "", sheet.GetProperty("name").GetString() ?? "", index));
+            index++;
+        }
+        return sheets;
+    }
+
+    async Task MoveSheet(string id, int by)
+    {
+        var sheets = VisibleSheets();
+        var at = sheets.FindIndex(sheet => sheet.Id == id) + by;
+        if (at < 0 || at >= sheets.Count) return;
+        await engine.Call("moveSheet", new JsonObject { ["id"] = id, ["index"] = sheets[at].Index });
+        await RefreshInfo();
+        grid.FocusGrid();
+    }
+
+    async Task SheetCommand(string command, JsonObject? arguments = null)
+    {
+        if (engine.State is not { } current) return;
+        var request = arguments ?? new JsonObject();
+        request["id"] = current.Sheet;
+        await engine.Call(command, request);
+        await RefreshInfo();
+    }
+
+    void FitColumns()
+    {
+        if (engine.State is not { } current) return;
+        for (var column = current.Selection.Left; column <= current.Selection.Right; column++)
+        {
+            _ = engine.Call("fitColumn", new JsonObject { ["column"] = column });
+        }
     }
 
     /// Tools for formatting the document has nowhere to keep are left out, as on the Mac.
@@ -363,11 +446,15 @@ public sealed partial class MainWindow : Window
         NumberFormatButton.Visibility = Shown("numberFormats");
         BordersButton.Visibility = Shown("borders");
         NumberFormatMenu.Items.Clear();
+        numberFormatsItem.Items.Clear();
         foreach (var preset in info.GetProperty("numberFormats").EnumerateArray())
         {
             var code = preset.GetProperty("code").GetString();
-            NumberFormatMenu.Items.Add(Item(preset.GetProperty("label").GetString() ?? "", () => Style("numberFormat", code)));
+            var label = preset.GetProperty("label").GetString() ?? "";
+            NumberFormatMenu.Items.Add(Item(label, () => Style("numberFormat", code)));
+            numberFormatsItem.Items.Add(Item(label, () => Style("numberFormat", code)));
         }
+        numberFormatsItem.IsEnabled = formatting.GetProperty("numberFormats").GetBoolean();
         var unsupported = info.GetProperty("unsupported");
         var any = unsupported.GetProperty("preserved").GetArrayLength() + unsupported.GetProperty("lost").GetArrayLength() > 0;
         UnsupportedButton.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
@@ -464,14 +551,7 @@ public sealed partial class MainWindow : Window
                 Call("HeaderMenu.Column.Hide", "hideColumns", new JsonObject { ["hidden"] = true });
                 Call("Mac.Menu.UnhideAll", "unhideAll");
                 Separator();
-                Add("HeaderMenu.Column.FitToContents", () =>
-                {
-                    if (engine.State is not { } current) return;
-                    for (var column = current.Selection.Left; column <= current.Selection.Right; column++)
-                    {
-                        _ = engine.Call("fitColumn", new JsonObject { ["column"] = column });
-                    }
-                });
+                Add("HeaderMenu.Column.FitToContents", FitColumns);
                 break;
             default:
                 Call("HeaderMenu.Row.Hide", "hideRows", new JsonObject { ["hidden"] = true });
@@ -503,6 +583,9 @@ public sealed partial class MainWindow : Window
         menu.Items.Add(new MenuFlyoutSeparator());
         Add("SheetTabBar.Menu.Duplicate", "duplicateSheet");
         Add("SheetTabBar.Menu.Hide", "hideSheet", new JsonObject { ["hidden"] = true });
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(Item(Loc.T("Windows.Sheet.MoveLeft"), () => _ = MoveSheet(id, -1)));
+        menu.Items.Add(Item(Loc.T("Windows.Sheet.MoveRight"), () => _ = MoveSheet(id, 1)));
         var colors = new MenuFlyoutSubItem { Text = Loc.T("Web.Inspector.TabColour") };
         colors.Items.Add(Item(Loc.T("Mac.Inspector.Color.None"), () => _ = SheetColor(id, null)));
         colors.Items.Add(new MenuFlyoutSeparator());
@@ -559,8 +642,40 @@ public sealed partial class MainWindow : Window
                 InspectorButton.IsChecked = InspectorHost.Visibility == Visibility.Visible;
                 break;
             case "undo": case "redo": case "selectAll": case "clear": case "addSheet": case "freezeSelection":
+            case "merge": case "unmerge": case "clearFormatting": case "deleteRows": case "deleteColumns": case "unhideAll":
                 _ = engine.Call(command);
                 break;
+            case "cut": grid.Copy(true); break;
+            case "copy": grid.Copy(false); break;
+            case "paste": grid.Paste(); break;
+            case "insertRowAbove": _ = engine.Call("insertRows", new JsonObject { ["above"] = true }); break;
+            case "insertRowBelow": _ = engine.Call("insertRows", new JsonObject { ["above"] = false }); break;
+            case "insertColumnBefore": _ = engine.Call("insertColumns", new JsonObject { ["before"] = true }); break;
+            case "insertColumnAfter": _ = engine.Call("insertColumns", new JsonObject { ["before"] = false }); break;
+            case "addRow": _ = engine.Call("addRows"); break;
+            case "addColumn": _ = engine.Call("addColumns"); break;
+            case "hideRows": _ = engine.Call("hideRows", new JsonObject { ["hidden"] = true }); break;
+            case "hideColumns": _ = engine.Call("hideColumns", new JsonObject { ["hidden"] = true }); break;
+            case "fitColumns": FitColumns(); break;
+            case "wrap": _ = engine.Call("style", new JsonObject { ["toggle"] = "wrap" }); break;
+            case "indent": _ = engine.Call("style", new JsonObject { ["indentDelta"] = 1 }); break;
+            case "outdent": _ = engine.Call("style", new JsonObject { ["indentDelta"] = -1 }); break;
+            case "noFill": _ = engine.Call("style", new JsonObject { ["fill"] = null }); break;
+            case "renameSheet":
+            {
+                var sheet = VisibleSheets().FirstOrDefault(entry => entry.Id == state?.Sheet);
+                if (sheet.Id != null) _ = RenameSheet(sheet.Id, sheet.Name);
+                return;
+            }
+            case "duplicateSheet": case "deleteSheet": _ = SheetCommand(command); break;
+            case "hideSheet": _ = SheetCommand(command, new JsonObject { ["hidden"] = true }); break;
+            case "previousSheet": case "nextSheet":
+            {
+                var sheets = VisibleSheets();
+                var at = sheets.FindIndex(sheet => sheet.Id == state?.Sheet) + (command == "nextSheet" ? 1 : -1);
+                if (sheets.Count > 0) _ = engine.Call("selectSheet", new JsonObject { ["id"] = sheets[(at + sheets.Count) % sheets.Count].Id });
+                break;
+            }
             case "bold": case "italic": case "underline": case "strike":
                 _ = engine.Call("style", new JsonObject { ["toggle"] = command });
                 break;
@@ -577,6 +692,15 @@ public sealed partial class MainWindow : Window
                 {
                     var alignment = command["align:".Length..];
                     _ = engine.Call("style", new JsonObject { ["h"] = state?.HorizontalAlignment == alignment ? "automatic" : alignment });
+                }
+                else if (command.StartsWith("valign:"))
+                {
+                    _ = engine.Call("style", new JsonObject { ["v"] = command["valign:".Length..] });
+                }
+                else if (command.StartsWith("export:"))
+                {
+                    _ = Export(command["export:".Length..]);
+                    return;
                 }
                 break;
         }
@@ -701,6 +825,31 @@ public sealed partial class MainWindow : Window
         }
         documentPath = path;
         await RefreshLayout();
+    }
+
+    /// Writes a copy in another format, leaving the document and what it is saved as alone.
+    async Task Export(string format)
+    {
+        var picker = new FileSavePicker { SuggestedFileName = Path.GetFileNameWithoutExtension(fileName) };
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        picker.FileTypeChoices.Add(Loc.T(FileTypes.First(type => type.Format == format).Key), new List<string> { "." + format });
+        var file = await picker.PickSaveFileAsync();
+        grid.FocusGrid();
+        if (file == null) return;
+        var result = await engine.Call("save", new JsonObject { ["format"] = format, ["keep"] = true });
+        if (!result.Ok || result.Payload == null)
+        {
+            await ShowMessage(result.Error ?? "");
+            return;
+        }
+        try
+        {
+            await File.WriteAllBytesAsync(file.Path, result.Payload);
+        }
+        catch (Exception error)
+        {
+            await ShowMessage(error.Message);
+        }
     }
 
     async Task<bool> Save(bool choose)

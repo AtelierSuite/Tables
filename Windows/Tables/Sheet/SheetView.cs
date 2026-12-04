@@ -673,6 +673,11 @@ public sealed class SheetView : UserControl
                 _ = engine.Call("toggleCheckbox", new JsonObject { ["row"] = state.ActiveRow, ["column"] = state.ActiveColumn });
                 e.Handled = true;
                 return;
+            case VirtualKey.PageDown when control:
+            case VirtualKey.PageUp when control:
+                CommandRequested?.Invoke(e.Key == VirtualKey.PageDown ? "nextSheet" : "previousSheet");
+                e.Handled = true;
+                return;
             case VirtualKey.PageDown:
             case VirtualKey.PageUp:
             {
