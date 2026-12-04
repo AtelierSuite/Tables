@@ -174,6 +174,12 @@ public enum NumbersEditPolicy {
                 if !keepsEdges(sheet, table: table) { return .movingCells }
             } else {
                 guard sheet.rowCount >= previous.rowCount, sheet.columnCount >= previous.columnCount else { return .structure }
+                // Nothing writes these into a Numbers document, so a change to them would be lost on save.
+                guard sheet.hyperlinks == previous.hyperlinks,
+                      sheet.dataValidations == previous.dataValidations, sheet.autoFilter == previous.autoFilter,
+                      sheet.rowOutline == previous.rowOutline, sheet.columnOutline == previous.columnOutline,
+                      sheet.frozenRows == previous.frozenRows, sheet.frozenColumns == previous.frozenColumns
+                else { return .structure }
             }
             guard sheet.mergedRanges == previous.mergedRanges else { return .structure }
             if sheet.hiddenRows != previous.hiddenRows || sheet.hiddenColumns != previous.hiddenColumns {

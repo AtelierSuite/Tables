@@ -295,6 +295,12 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
     /// address of the formula. Recalculation starts from this so that cells
     /// reading a spilled range see it on the first pass.
     public var spills: [CellAddress: CellRange] = [:]
+    /// What-If data tables, by the cell their `<f t="dataTable">` sits on:
+    /// its attributes, written back as read. Their results stay as the file had them.
+    public var dataTables: [CellAddress: [String: String]] = [:]
+    /// Furigana read with a cell's text: its `<rPh>` and `<phoneticPr>`.
+    /// Written back only while the cell still holds that text.
+    public var phonetics: [CellAddress: PhoneticReading] = [:]
     /// The sheet's filter, if it has one: the header row with its buttons
     /// and what each column shows.
     public var autoFilter: AutoFilter?
@@ -343,6 +349,13 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
     }
 
     // MARK: - Cell access
+
+    /// Whether the file put content where this grid can't reach, which saving drops.
+    var hasCellsBeyondLimits: Bool {
+        cells.contains { address, cell in
+            (address.row >= Self.maximumRowCount || address.column >= Self.maximumColumnCount) && !cell.isBlank
+        }
+    }
 
     public subscript(address: CellAddress) -> Cell {
         get { cells[address] ?? Cell(style: inheritedStyle(at: address)) }
@@ -720,8 +733,13 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
         var movedLinks: [CellAddress: CellHyperlink] = [:]
         for (address, link) in hyperlinks { movedLinks[transform(address)] = link }
         hyperlinks = movedLinks
+        var movedReadings: [CellAddress: PhoneticReading] = [:]
+        for (address, reading) in phonetics { movedReadings[transform(address)] = reading }
+        phonetics = movedReadings
         // Where arrays spilled is worked out again on the next recalculation.
         spills = [:]
+        // A data table's inputs are cell references that would no longer match.
+        dataTables = [:]
     }
 
     private static func shift<Value>(_ values: [Int: Value], from index: Int, by delta: Int) -> [Int: Value] {
@@ -851,5 +869,15 @@ extension CellRange {
                 column: max(box.end.column, candidate.end.column)
             )
         )
+    }
+}
+
+public struct PhoneticReading: Hashable, Sendable {
+    public var text: String
+    public var xml: String
+
+    public init(text: String, xml: String) {
+        self.text = text
+        self.xml = xml
     }
 }

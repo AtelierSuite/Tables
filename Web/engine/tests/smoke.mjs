@@ -113,6 +113,25 @@ test("saves and reads CSV", () => {
   assert.deepEqual(texts().map((op) => op.t), ["a", "b", "1", "2"]);
 });
 
+test("reorders sheets", () => {
+  call("new", { name: "Order" });
+  call("addSheet");
+  call("addSheet");
+  const before = call("info").result.sheets.map((sheet) => sheet.id);
+  call("moveSheet", { id: before[2], index: 0 });
+  assert.deepEqual(call("info").result.sheets.map((sheet) => sheet.id), [before[2], before[0], before[1]]);
+});
+
+test("jumps to the edge of the data", () => {
+  call("new", { name: "Edge" });
+  for (const row of [0, 1, 2, 6]) call("commit", { row, column: 0, text: String(row) });
+  call("select", { row: 0, column: 0 });
+  call("move", { dir: "down", edge: true });
+  assert.equal(call("state").state.selection[0], 2);
+  call("move", { dir: "down", edge: true });
+  assert.equal(call("state").state.selection[0], 6);
+});
+
 test("lays tables out together on a canvas", () => {
   const { result: opened } = call("new", { name: "Canvas" });
   const first = opened.sheets[0].id;

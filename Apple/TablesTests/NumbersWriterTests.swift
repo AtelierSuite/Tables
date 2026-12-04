@@ -348,7 +348,7 @@ struct NumbersEditPolicyTests {
     }
 
     @Test("Structural changes are refused whole", arguments: [
-        "hideSheet", "shrink", "merge", "addSheet", "hideRow",
+        "hideSheet", "shrink", "merge", "addSheet", "hideRow", "link", "freeze", "group",
     ])
     func structure(_ change: String) throws {
         let (workbook, source) = try document()
@@ -358,6 +358,9 @@ struct NumbersEditPolicyTests {
         case "shrink": edited.sheets[0].columnCount -= 1
         case "merge": edited.sheets[0].mergedRanges = [CellRange(start: CellAddress(row: 0, column: 0), end: CellAddress(row: 1, column: 0))]
         case "addSheet": _ = edited.addSheet()
+        case "link": edited.sheets[0].hyperlinks[CellAddress(row: 0, column: 0)] = CellHyperlink(address: "https://example.com")
+        case "freeze": edited.sheets[0].frozenRows = 1
+        case "group": edited.sheets[0].rowOutline.setLevel(1, of: 0)
         default: edited.sheets[0].hiddenRows = [0]
         }
         let (result, violation) = NumbersEditPolicy.reconcile(edited, from: workbook, source: source)

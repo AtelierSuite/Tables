@@ -141,6 +141,9 @@ final class EditorState {
     /// Where the copied cells came from, so pasted formulas can move their
     /// relative references by the distance travelled.
     var clipboardOrigin: CellAddress?
+    /// The system pasteboard's change count right after that copy: once it
+    /// moves on, something else was copied and the cells are stale.
+    var clipboardChangeCount: Int?
     /// Whether the toolbar's popover about parts of the file we cannot edit is up.
     var isShowingUnsupportedFeatureNotice = false
     /// The protection question waiting on a password, where the editor asks
@@ -363,6 +366,22 @@ final class EditorState {
         if !extending, let merge = sheet.mergedRange(containing: target) {
             target = merge.normalized.start
         }
+        select(target, extending: extending, in: sheet)
+        scrollTarget = target
+    }
+
+    /// Jumps to the edge of the data, as Command- or Control-arrow does.
+    func moveToEdge(_ direction: MoveDirection, extending: Bool = false, in sheet: Worksheet) {
+        let origin = extending ? selection.end : stepOrigin(for: direction, in: sheet)
+        let step: (Int, Int)
+        switch direction {
+        case .up: step = (-1, 0)
+        case .down: step = (1, 0)
+        case .left: step = (0, -1)
+        case .right: step = (0, 1)
+        }
+        var target = sheet.dataEdge(from: origin, rowStep: step.0, columnStep: step.1)
+        if !extending, let merge = sheet.mergedRange(containing: target) { target = merge.normalized.start }
         select(target, extending: extending, in: sheet)
         scrollTarget = target
     }

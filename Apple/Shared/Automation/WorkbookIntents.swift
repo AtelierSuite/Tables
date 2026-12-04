@@ -327,7 +327,7 @@ struct GetRangeIntent: AppIntent {
             }
             sheet.rowCount = max(1, rows.count)
             sheet.columnCount = max(1, rows.first?.count ?? 1)
-            return .result(value: [String(decoding: CSVCodec.data(from: sheet), as: UTF8.self)])
+            return .result(value: [CSVCodec.text(of: CSVCodec.data(from: sheet))])
         }
     }
 }

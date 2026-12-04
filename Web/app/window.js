@@ -304,8 +304,8 @@ export class WorkbookWindow {
       underline: { label: t("Toolbar.Underline"), shortcut: shortcut("U"), enabled: formatting.styles, checked: state?.style.underline, run: () => this.style({ toggle: "underline" }) },
       strike: { label: t("Mac.Toolbar.Strikethrough"), enabled: formatting.styles, checked: state?.style.strike, run: () => this.style({ toggle: "strike" }) },
       showFonts: { label: t("Mac.Menu.ShowFonts"), shortcut: shortcut("T"), enabled: Boolean(formatting.fonts), run: () => this.showFonts() },
-      bigger: { label: t("Mac.Menu.Bigger"), shortcut: shortcut("+"), enabled: formatting.styles, run: () => this.style({ fontSizeDelta: 1 }) },
-      smaller: { label: t("Mac.Menu.Smaller"), shortcut: shortcut("-"), enabled: formatting.styles, run: () => this.style({ fontSizeDelta: -1 }) },
+      bigger: { label: t("Mac.Menu.Bigger"), shortcut: shortcut("=", { alt: true }), enabled: formatting.styles, run: () => this.style({ fontSizeDelta: 1 }) },
+      smaller: { label: t("Mac.Menu.Smaller"), shortcut: shortcut("-", { alt: true }), enabled: formatting.styles, run: () => this.style({ fontSizeDelta: -1 }) },
       wrap: { label: t("Format.Alignment.WrapText"), enabled: formatting.styles, checked: state?.style.wrap, run: () => this.style({ toggle: "wrap" }) },
       indent: { label: t("Mac.Menu.IncreaseIndent"), enabled: formatting.indents, run: () => this.style({ indentDelta: 1 }) },
       outdent: { label: t("Mac.Menu.DecreaseIndent"), enabled: formatting.indents, run: () => this.style({ indentDelta: -1 }) },
@@ -340,7 +340,7 @@ export class WorkbookWindow {
       freezeSelection: { label: t("Mac.Menu.FreezeAtSelection"), enabled: canFreeze, run: () => this.engine.call("freezeSelection") },
       unfreeze: { label: t("Mac.Menu.Unfreeze"), enabled: canFreeze && (this.engine.layout?.frozenRows || this.engine.layout?.frozenColumns), run: () => this.engine.call("freeze", { rows: 0, columns: 0 }) },
       zoomIn: { label: t("Mac.Menu.ZoomIn"), shortcut: shortcut("="), enabled: hasDocument, run: () => this.stepZoom(1) },
-      zoomOut: { label: t("Mac.Menu.ZoomOut"), shortcut: shortcut("-", { alt: true }), enabled: hasDocument, run: () => this.stepZoom(-1) },
+      zoomOut: { label: t("Mac.Menu.ZoomOut"), shortcut: shortcut("-"), enabled: hasDocument, run: () => this.stepZoom(-1) },
       actualSize: { label: t("Mac.Menu.ActualSize"), shortcut: shortcut("0"), enabled: hasDocument, run: () => this.grid.setZoom(1) },
       toggleInspector: { label: t("Mac.Menu.ShowInspector"), checked: !this.inspector.hidden, run: () => this.setInspectorVisible(this.inspector.hidden) },
       about: { label: t("Mac.Menu.About", "Tables"), run: () => this.showAbout() },
@@ -880,7 +880,7 @@ export class WorkbookWindow {
     this.tabs.innerHTML = `
       <div class="ds-sheet-tabs__strip" role="tablist" aria-label="${escapeHTML(t("Web.SheetTabs.AllSheets"))}">
         ${this.tabEntriesShown.map((entry, index) => `
-          <button class="ds-sheet-tabs__tab" role="tab" data-id="${entry.id}" data-index="${index}" aria-selected="${entry.ids.includes(state?.sheet)}" title="${escapeHTML(entry.name)}"
+          <button class="ds-sheet-tabs__tab" role="tab" draggable="${!entry.canvas}" data-id="${entry.id}" data-index="${index}" aria-selected="${entry.ids.includes(state?.sheet)}" title="${escapeHTML(entry.name)}"
             ${entry.color ? `style="--ds-tab-tint: ${escapeHTML(entry.color)}"` : ""}>${escapeHTML(entry.name)}</button>`).join("")}
       </div>
       <div class="ds-sheet-tabs__actions">
@@ -901,6 +901,7 @@ export class WorkbookWindow {
         openMenu(this.sheetMenu(tab), { x: event.clientX, y: event.clientY }, { placement: "point" });
       });
     }
+    this.bindTabDragging(strip);
     // A mouse wheel scrolls the tabs sideways; trackpads already scroll them.
     strip.addEventListener("wheel", (event) => {
       if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
@@ -911,6 +912,42 @@ export class WorkbookWindow {
     const allSheets = this.tabs.querySelector(".app__all-sheets");
     allSheets.addEventListener("click", () => openMenu(this.allSheetsMenu(), allSheets, { opener: allSheets, placement: "below" }));
     this.revealActiveTab();
+  }
+
+  /** Dragging a tab onto another moves its sheet to that tab's place. */
+  bindTabDragging(strip) {
+    let dragged = null;
+    const clear = () => strip.querySelectorAll(".app__tab--drop-target")
+      .forEach((tab) => tab.classList.remove("app__tab--drop-target"));
+    for (const tab of strip.querySelectorAll(".ds-sheet-tabs__tab")) {
+      const entry = this.tabEntriesShown[Number(tab.dataset.index)];
+      tab.addEventListener("dragstart", (event) => {
+        dragged = entry;
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", entry.name);
+      });
+      tab.addEventListener("dragend", () => { dragged = null; clear(); });
+      tab.addEventListener("dragover", (event) => {
+        if (!dragged || dragged === entry) return;
+        event.preventDefault();
+        clear();
+        tab.classList.add("app__tab--drop-target");
+      });
+      tab.addEventListener("dragleave", clear);
+      tab.addEventListener("drop", (event) => {
+        event.preventDefault();
+        clear();
+        if (!dragged || dragged === entry) return;
+        // The dropped sheet takes the place of the tab it lands on.
+        const order = this.engine.info.sheets.map((sheet) => sheet.id);
+        const from = order.indexOf(dragged.id);
+        const first = order.indexOf(entry.ids[0]);
+        const to = from < first ? order.indexOf(entry.ids[entry.ids.length - 1]) : first;
+        const id = dragged.id;
+        dragged = null;
+        this.engine.call("moveSheet", { id, index: to }).catch((error) => this.showMessage(error.message, "error"));
+      });
+    }
   }
 
   /** Every sheet, the hidden ones last: choosing a hidden one shows it again. */
@@ -1288,24 +1325,22 @@ export class WorkbookWindow {
   bindKeyboard() {
     window.addEventListener("keydown", (event) => {
       const mod = isApple ? event.metaKey : event.ctrlKey;
-      if (!mod || event.altKey && event.key !== "-") return;
+      // Option changes the character a key types on a Mac, so these go by the key itself.
+      const sizeKey = { Equal: event.altKey ? "bigger" : "zoomIn", Minus: event.altKey ? "smaller" : "zoomOut" }[event.code];
+      if (!mod || event.altKey && !sizeKey) return;
       const key = event.key.toLowerCase();
       const inField = event.target instanceof HTMLInputElement || (event.target instanceof HTMLTextAreaElement && event.target !== this.grid.editor)
         || (event.target === this.grid.editor && this.grid.isEditing);
       const map = {
         n: event.shiftKey ? "newSheet" : "new", o: "open", s: event.shiftKey ? "saveAs" : "save", w: "close",
         z: event.shiftKey ? "redo" : "undo", y: "redo", b: "bold", i: "italic", u: "underline", t: "showFonts",
-        "=": "zoomIn", "+": "zoomIn", "-": event.altKey ? "zoomOut" : "smaller", "0": "actualSize", a: "selectAll",
+        "=": "zoomIn", "+": "zoomIn", "-": "zoomOut", "0": "actualSize", a: "selectAll",
       };
-      const command = map[key];
+      const command = sizeKey ?? map[key];
       if (!command) return;
       // Text fields keep their own undo, select all and text styling.
       if (inField && ["undo", "redo", "selectAll", "bold", "italic", "underline"].includes(command)) return;
       event.preventDefault();
-      if (command === "smaller" && !event.shiftKey && key === "-") {
-        this.run("zoomOut");
-        return;
-      }
       this.run(command);
     });
   }

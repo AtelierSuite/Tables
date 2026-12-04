@@ -88,6 +88,13 @@ final class WebSession {
         let previous = workbook
         body()
         guard workbook != previous else { return }
+        // Whatever a protected sheet or workbook doesn't allow is taken back out.
+        let (allowed, refusal) = ProtectionPolicy.reconcile(workbook, from: previous)
+        if let refusal {
+            message = refusal.localizedDescription
+            workbook = allowed
+            guard workbook != previous else { return }
+        }
         undoStack.append(before)
         if undoStack.count > Self.undoLimit { undoStack.removeFirst() }
         redoStack.removeAll()
@@ -254,27 +261,9 @@ final class WebSession {
         case .left: step = (0, -1)
         case .right: step = (0, 1)
         }
-        func filled(_ address: CellAddress) -> Bool { !sheet[address].isBlank }
-        func inside(_ address: CellAddress) -> Bool {
-            address.row >= 0 && address.column >= 0 && address.row < sheet.rowCount && address.column < sheet.columnCount
-        }
-        var current = origin
-        var next = CellAddress(row: current.row + step.0, column: current.column + step.1)
-        guard inside(next) else { return }
-        if filled(current) && filled(next) {
-            while inside(next), filled(next) {
-                current = next
-                next = CellAddress(row: current.row + step.0, column: current.column + step.1)
-            }
-        } else {
-            current = next
-            while inside(current), !filled(current) {
-                let ahead = CellAddress(row: current.row + step.0, column: current.column + step.1)
-                guard inside(ahead) else { break }
-                current = ahead
-            }
-        }
-        select(current, extending: extending)
+        let target = sheet.dataEdge(from: origin, rowStep: step.0, columnStep: step.1)
+        guard target != origin else { return }
+        select(target, extending: extending)
     }
 
     private func stepOrigin(for direction: MoveDirection) -> CellAddress {
@@ -323,9 +312,18 @@ final class WebSession {
         let sheet = workbook.sheets[index]
         guard sheet.contains(address) else { return }
         let target = sheet.mergedRange(containing: address)?.normalized.start ?? address
+        let entry = CellInputParser.cell(from: text, replacing: sheet[target])
+        if !document.isPlainText, let rule = workbook.dataValidationFailure(entering: entry, at: target, sheetIndex: index) {
+            let custom = rule.errorMessage ?? ""
+            message = custom.isEmpty ? String(localized: "Web.Validation.DefaultMessage", bundle: nil) : custom
+            // A stop turns the entry away; a warning or a note only says so.
+            if rule.alertStyle == .stop {
+                select(target)
+                return
+            }
+        }
         change {
-            let existing = workbook.sheets[index][target]
-            workbook.sheets[index][target] = CellInputParser.cell(from: text, replacing: existing)
+            workbook.sheets[index][target] = entry
             workbook.recalculate()
         }
         select(target)

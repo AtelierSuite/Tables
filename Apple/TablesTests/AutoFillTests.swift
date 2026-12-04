@@ -87,6 +87,30 @@ struct AutoFillTests {
         #expect(sheet[address("A3")].style.numberFormat == "yyyy-mm-dd")
     }
 
+    @Test("Dates a month or a year apart go on by months, keeping the day or the month's end")
+    func monthSeries() {
+        func dated(_ pairs: [(String, Int, Int, Int)]) -> Worksheet {
+            var sheet = sheet([:])
+            for (key, year, month, day) in pairs {
+                var cell = Cell(value: .number(FormulaDates.serial(year: year, month: month, day: day)))
+                cell.style.numberFormat = "yyyy-mm-dd"
+                sheet[address(key)] = cell
+            }
+            return sheet
+        }
+        var monthly = dated([("A1", 2024, 1, 15), ("A2", 2024, 2, 15), ("B1", 2024, 1, 31), ("B2", 2024, 2, 29),
+                             ("C1", 2023, 6, 1), ("C2", 2024, 6, 1)])
+        monthly.autoFill(from: range("A1:C2"), to: range("A1:C4"))
+        #expect(monthly[address("A4")].value == .number(FormulaDates.serial(year: 2024, month: 4, day: 15)))
+        #expect(monthly[address("B3")].value == .number(FormulaDates.serial(year: 2024, month: 3, day: 31)))
+        #expect(monthly[address("B4")].value == .number(FormulaDates.serial(year: 2024, month: 4, day: 30)))
+        #expect(monthly[address("C4")].value == .number(FormulaDates.serial(year: 2026, month: 6, day: 1)))
+
+        var weekly = dated([("A1", 2024, 1, 1), ("A2", 2024, 1, 8)])
+        weekly.autoFill(from: range("A1:A2"), to: range("A1:A3"))
+        #expect(weekly[address("A3")].value == .number(FormulaDates.serial(year: 2024, month: 1, day: 15)))
+    }
+
     @Test("Day and month names count on, wrapping and keeping their case")
     func namedLists() {
         var sheet = self.sheet(["A1": .text("Friday"), "B1": .text("NOV")])

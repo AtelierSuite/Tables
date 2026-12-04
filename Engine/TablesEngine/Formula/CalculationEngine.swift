@@ -805,7 +805,7 @@ public enum CellInputParser {
 
     /// Interprets raw text typed into a cell: formulas, numbers, percentages,
     /// booleans, and everything else as text.
-    public static func cell(from input: String, inheriting style: CellStyle) -> Cell {
+    public static func cell(from input: String, inheriting style: CellStyle, conventions: InputConventions = .user) -> Cell {
         var cell = Cell(value: .empty, formula: nil, style: style)
         cell.style.hasQuotePrefix = false
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -845,14 +845,14 @@ public enum CellInputParser {
             cell.value = .error(error)
             return cell
         }
-        if let number = number(from: trimmed) {
+        if let number = number(from: trimmed, conventions: conventions) {
             cell.value = .number(number.value)
             if let format = number.impliedFormat, cell.style.numberFormat == NumberFormatPreset.general.code {
                 cell.style.numberFormat = format
             }
             return cell
         }
-        if let dateTime = dateTime(from: trimmed) {
+        if let dateTime = dateTime(from: trimmed, conventions: conventions) {
             cell.value = .number(dateTime.serial)
             if !CellFormatter.isDateFormat(cell.style.numberFormat) {
                 cell.style.numberFormat = dateTime.format.code
@@ -863,12 +863,12 @@ public enum CellInputParser {
         return cell
     }
 
-    private static func dateTime(from text: String) -> (serial: Double, format: NumberFormatPreset)? {
+    private static func dateTime(from text: String, conventions: InputConventions) -> (serial: Double, format: NumberFormatPreset)? {
         // Dotted text like `1.2.3` is a version number far more often than a date.
         guard !text.contains(".") || text.contains(":") else { return nil }
         if let time = FormulaValueParser.time(from: text) { return (time, .time) }
-        if let date = FormulaValueParser.date(from: text) { return (date, .date) }
-        if let both = FormulaValueParser.dateTime(from: text) { return (both, .dateTime) }
+        if let date = FormulaValueParser.date(from: text, conventions: conventions) { return (date, .date) }
+        if let both = FormulaValueParser.dateTime(from: text, conventions: conventions) { return (both, .dateTime) }
         return nil
     }
 
@@ -877,30 +877,70 @@ public enum CellInputParser {
         var impliedFormat: String?
     }
 
-    private static func number(from text: String) -> ParsedNumber? {
-        if let plain = Double(text) { return ParsedNumber(value: plain, impliedFormat: nil) }
-
-        var working = text
+    private static func number(from text: String, conventions: InputConventions) -> ParsedNumber? {
+        var working = Substring(text)
         var impliedFormat: String?
-
-        if working.hasSuffix("%") {
-            working.removeLast()
-            guard let value = Double(working.replacingOccurrences(of: ",", with: "")) else { return nil }
-            return ParsedNumber(value: value / 100, impliedFormat: NumberFormatPreset.percent.code)
+        var sign = ""
+        if let first = working.first, first == "-" || first == "+" {
+            sign = first == "-" ? "-" : ""
+            working = working.dropFirst()
         }
-
-        // A leading currency symbol implies currency formatting.
-        if let first = working.first, "$€£¥".contains(first) {
-            working.removeFirst()
+        if working.hasSuffix("%") {
+            working = working.dropLast()
+            impliedFormat = NumberFormatPreset.percent.code
+        } else if let first = working.first, "$€£¥".contains(first) {
+            // A leading currency symbol implies currency formatting.
+            working = working.dropFirst()
             impliedFormat = NumberFormatPreset.currency.code
         }
-
-        let stripped = working.replacingOccurrences(of: ",", with: "")
-        guard stripped.rangeOfCharacter(from: CharacterSet(charactersIn: "0123456789")) != nil,
-              let value = Double(stripped) else { return nil }
-        if impliedFormat == nil, working.contains(",") {
-            impliedFormat = NumberFormatPreset.thousands.code
+        let reading = plainDecimal(working, decimalComma: conventions.decimalComma)
+            ?? (conventions.acceptsDecimalComma ? plainDecimal(working, decimalComma: true) : nil)
+        guard let (digits, grouped) = reading,
+              let value = Double(sign + digits), value.isFinite else { return nil }
+        if impliedFormat == NumberFormatPreset.percent.code {
+            return ParsedNumber(value: value / 100, impliedFormat: impliedFormat)
         }
+        if impliedFormat == nil, grouped { impliedFormat = NumberFormatPreset.thousands.code }
         return ParsedNumber(value: value, impliedFormat: impliedFormat)
     }
+
+    /// Accepts only plain decimal notation, so `inf`, `nan` and `0x10` stay
+    /// text, and reads a group separator only between groups of three digits.
+    /// Returns the number in `.` notation, and whether it had group separators.
+    private static func plainDecimal(_ text: Substring, decimalComma: Bool) -> (String, Bool)? {
+        let decimalMark: Character = decimalComma ? "," : "."
+        let groupMark: Character = decimalComma ? "." : ","
+        var mantissa = text
+        var exponent = ""
+        if let e = text.firstIndex(where: { $0 == "e" || $0 == "E" }) {
+            mantissa = text[..<e]
+            let tail = text[text.index(after: e)...]
+            let unsigned = tail.first == "+" || tail.first == "-" ? tail.dropFirst() : tail
+            guard !unsigned.isEmpty, unsigned.allSatisfy(\.isPlainDigit) else { return nil }
+            exponent = "e" + tail
+        }
+        let parts = mantissa.split(separator: decimalMark, maxSplits: 1, omittingEmptySubsequences: false)
+        let whole = parts[0]
+        let fraction = parts.count > 1 ? parts[1] : ""
+        guard fraction.allSatisfy(\.isPlainDigit), !(whole.isEmpty && fraction.isEmpty) else { return nil }
+        var grouped = false
+        var wholeDigits = String(whole)
+        if whole.contains(groupMark) {
+            guard exponent.isEmpty else { return nil }
+            let groups = whole.split(separator: groupMark, omittingEmptySubsequences: false)
+            guard (1...3).contains(groups[0].count),
+                  groups.dropFirst().allSatisfy({ $0.count == 3 }),
+                  groups.allSatisfy({ $0.allSatisfy(\.isPlainDigit) }) else { return nil }
+            grouped = true
+            wholeDigits = groups.joined()
+        } else {
+            guard whole.allSatisfy(\.isPlainDigit) else { return nil }
+        }
+        if wholeDigits.isEmpty { wholeDigits = "0" }
+        return (wholeDigits + (fraction.isEmpty ? "" : "." + fraction) + exponent, grouped)
+    }
+}
+
+private extension Character {
+    var isPlainDigit: Bool { ("0"..."9").contains(self) }
 }

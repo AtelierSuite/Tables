@@ -7000,6 +7000,41 @@
           }
         }
       }
+    },
+    "Web.Validation.DefaultMessage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This value doesn’t match the data validation rule set for this cell."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この値は、このセルに設定されたデータの入力規則に一致しません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 값은 이 셀에 설정된 데이터 유효성 검사 규칙과 일치하지 않습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此值与为该单元格设置的数据验证规则不匹配。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此值不符合為此儲存格設定的資料驗證規則。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
