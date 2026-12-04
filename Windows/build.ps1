@@ -11,15 +11,15 @@ param(
     [ValidateSet("arm64", "x64")][string[]]$Architecture = @("arm64", "x64"),
     [ValidateSet("Debug", "Release")][string]$Configuration = "Release",
     # After changing only the app's own files.
-    [switch]$SkipEngine
+    [switch]$SkipEngine,
+    [switch]$SkipStrings
 )
 $ErrorActionPreference = "Stop"
 
 $windows = $PSScriptRoot
 $root = Split-Path $windows
 $build = Join-Path $windows "build"
-$swiftRoot = if ($env:SWIFT_ROOT) { $env:SWIFT_ROOT } else { Join-Path $env:LOCALAPPDATA "Programs\Swift" }
-$swiftVersion = (Get-ChildItem (Join-Path $swiftRoot "Runtimes") | Sort-Object Name | Select-Object -Last 1).Name
+$stringsDir = Join-Path $build "strings"
 $hostArchitecture = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
 
 function Invoke-Checked([string]$command, [string[]]$arguments) {
@@ -27,7 +27,7 @@ function Invoke-Checked([string]$command, [string[]]$arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$command failed ($LASTEXITCODE)." }
 }
 
-if (-not $SkipEngine) {
+if (-not $SkipStrings -and (-not $SkipEngine -or -not (Test-Path $stringsDir))) {
     Write-Host "Converting strings..."
     $catalogues = @(
         (Join-Path $root "Web\strings\Localizable.xcstrings"),
@@ -37,8 +37,13 @@ if (-not $SkipEngine) {
     ) -join ","
     Invoke-Checked "swift" @(
         "run", "--package-path", (Join-Path $root "Web\engine\swift"), "--scratch-path", (Join-Path $build "swift-tools"),
-        "-c", "release", "strings-tool", (Join-Path $build "strings"), "app=$catalogues"
+        "strings-tool", $stringsDir, "app=$catalogues"
     )
+}
+
+if (-not $SkipEngine) {
+    $swiftRoot = if ($env:SWIFT_ROOT) { $env:SWIFT_ROOT } else { Join-Path $env:LOCALAPPDATA "Programs\Swift" }
+    $swiftVersion = (Get-ChildItem (Join-Path $swiftRoot "Runtimes") | Sort-Object Name | Select-Object -Last 1).Name
 }
 
 foreach ($architecture in $Architecture) {
