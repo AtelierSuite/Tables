@@ -1,0 +1,151 @@
+<Window
+    x:Class="Tables.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+    <Grid x:Name="Root">
+        <Grid.Resources>
+            <Style x:Key="ToolButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Width" Value="36" />
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Padding" Value="0" />
+            </Style>
+            <Style x:Key="ToolToggle" TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Width" Value="36" />
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Padding" Value="0" />
+            </Style>
+            <Style x:Key="ToolSeparator" TargetType="Border">
+                <Setter Property="Width" Value="1" />
+                <Setter Property="Height" Value="18" />
+                <Setter Property="Margin" Value="6,0,6,0" />
+                <Setter Property="Background" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
+            </Style>
+        </Grid.Resources>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <Grid x:Name="TitleBarArea" Grid.ColumnSpan="2" Height="48">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="140" />
+            </Grid.ColumnDefinitions>
+            <Image Source="Assets/Tables.png" Width="18" Height="18" Margin="14,0,6,0" VerticalAlignment="Center" />
+            <MenuBar x:Name="Menu" Grid.Column="1" VerticalAlignment="Center" />
+            <Grid x:Name="DragRegion" Grid.Column="2" Grid.ColumnSpan="2" Background="Transparent" />
+            <StackPanel x:Name="TitleStack" Grid.ColumnSpan="4" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Spacing="6" Margin="12,0,12,0">
+                <TextBlock x:Name="TitleText" Style="{StaticResource CaptionTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="SubtitleText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="1" Grid.ColumnSpan="2" Padding="8,0,8,4">
+            <Grid.Resources>
+                <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="SubtleFillColorTransparentBrush" />
+                <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="SubtleFillColorSecondaryBrush" />
+                <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="SubtleFillColorTertiaryBrush" />
+                <StaticResource x:Key="ToggleButtonBackgroundDisabled" ResourceKey="SubtleFillColorTransparentBrush" />
+                <StaticResource x:Key="ToggleButtonBackgroundPointerOver" ResourceKey="SubtleFillColorSecondaryBrush" />
+                <StaticResource x:Key="ToggleButtonBackgroundPressed" ResourceKey="SubtleFillColorTertiaryBrush" />
+            </Grid.Resources>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="2">
+            <Button x:Name="UndoButton" Style="{StaticResource ToolButton}" Click="OnCommand" Tag="undo"><FontIcon Glyph="&#xE7A7;" FontSize="16" /></Button>
+            <Button x:Name="RedoButton" Style="{StaticResource ToolButton}" Click="OnCommand" Tag="redo"><FontIcon Glyph="&#xE7A6;" FontSize="16" /></Button>
+            <Border Style="{StaticResource ToolSeparator}" />
+            <ToggleButton x:Name="BoldButton" Style="{StaticResource ToolToggle}" Click="OnCommand" Tag="bold"><FontIcon Glyph="&#xE8DD;" FontSize="16" /></ToggleButton>
+            <ToggleButton x:Name="ItalicButton" Style="{StaticResource ToolToggle}" Click="OnCommand" Tag="italic"><FontIcon Glyph="&#xE8DB;" FontSize="16" /></ToggleButton>
+            <ToggleButton x:Name="UnderlineButton" Style="{StaticResource ToolToggle}" Click="OnCommand" Tag="underline"><FontIcon Glyph="&#xE8DC;" FontSize="16" /></ToggleButton>
+            <ToggleButton x:Name="StrikeButton" Style="{StaticResource ToolToggle}" Click="OnCommand" Tag="strike"><FontIcon Glyph="&#xEDE0;" FontSize="16" /></ToggleButton>
+            <Border Style="{StaticResource ToolSeparator}" />
+            <ToggleButton x:Name="AlignLeftButton" Style="{StaticResource ToolToggle}" Click="OnCommand" Tag="align:leading"><FontIcon Glyph="&#xE8E4;" FontSize="16" /></ToggleButton>
+            <ToggleButton x:Name="AlignCenterButton" Style="{StaticResource ToolToggle}" Click="OnCommand" Tag="align:center"><FontIcon Glyph="&#xE8E3;" FontSize="16" /></ToggleButton>
+            <ToggleButton x:Name="AlignRightButton" Style="{StaticResource ToolToggle}" Click="OnCommand" Tag="align:trailing"><FontIcon Glyph="&#xE8E2;" FontSize="16" /></ToggleButton>
+            <Border Style="{StaticResource ToolSeparator}" />
+            <Button x:Name="FillButton" Style="{StaticResource ToolButton}"><FontIcon Glyph="&#xE790;" FontSize="16" /></Button>
+            <Button x:Name="TextColorButton" Style="{StaticResource ToolButton}"><FontIcon Glyph="&#xE8D3;" FontSize="16" /></Button>
+            <Button x:Name="NumberFormatButton" Style="{StaticResource ToolButton}">
+                <TextBlock Text="123" FontSize="13" FontWeight="SemiBold" />
+                <Button.Flyout>
+                    <MenuFlyout x:Name="NumberFormatMenu" Placement="Bottom" />
+                </Button.Flyout>
+            </Button>
+            <Button x:Name="BordersButton" Style="{StaticResource ToolButton}">
+                <Viewbox Width="16" Height="16"><PathIcon x:Name="BordersIcon" /></Viewbox>
+                <Button.Flyout>
+                    <MenuFlyout x:Name="BordersMenu" Placement="Bottom" />
+                </Button.Flyout>
+            </Button>
+            <Border Style="{StaticResource ToolSeparator}" />
+            <Button x:Name="SumButton" Style="{StaticResource ToolButton}">
+                <TextBlock Text="&#x03A3;" FontSize="17" Margin="0,-3,0,0" />
+                <Button.Flyout>
+                    <MenuFlyout x:Name="SumMenu" Placement="Bottom" />
+                </Button.Flyout>
+            </Button>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+                <Button x:Name="UnsupportedButton" Style="{StaticResource ToolButton}" Click="OnCommand" Tag="unsupported" Visibility="Collapsed"><FontIcon Glyph="&#xE7BA;" FontSize="16" /></Button>
+                <ToggleButton x:Name="InspectorButton" Style="{StaticResource ToolToggle}" Click="OnCommand" Tag="toggleInspector" IsChecked="True"><FontIcon Glyph="&#xE90D;" FontSize="16" /></ToggleButton>
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="2" Padding="10,2,10,8" ColumnSpacing="6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="96" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="NameBox" IsSpellCheckEnabled="False" TextAlignment="Center" />
+            <Button x:Name="FunctionButton" Grid.Column="1" Padding="8,5,8,6" Background="Transparent" BorderThickness="0">
+                <TextBlock Text="fx" FontFamily="Cambria Math, Segoe UI" FontStyle="Italic" FontSize="15" />
+                <Button.Flyout>
+                    <MenuFlyout x:Name="FunctionMenu" Placement="Bottom" />
+                </Button.Flyout>
+            </Button>
+            <TextBox x:Name="FormulaBox" Grid.Column="2" IsSpellCheckEnabled="False" />
+        </Grid>
+
+        <Border x:Name="GridHost" Grid.Row="3"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,1" />
+        <Border x:Name="InspectorHost" Grid.Row="2" Grid.RowSpan="3" Grid.Column="1"
+                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,1,0,0" />
+
+        <Grid Grid.Row="4" MinHeight="40" Padding="6,0,10,0" ColumnSpacing="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Button x:Name="AddSheetButton" Click="OnCommand" Tag="addSheet" Padding="7" Background="Transparent" BorderThickness="0" VerticalAlignment="Center">
+                <FontIcon Glyph="&#xE710;" FontSize="12" />
+            </Button>
+            <SelectorBar x:Name="SheetTabs" Grid.Column="1" VerticalAlignment="Center" />
+            <TextBlock x:Name="StatusText" Grid.Column="2" VerticalAlignment="Center" Margin="12,0,12,0"
+                       Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <ComboBox x:Name="ZoomBox" Grid.Column="3" VerticalAlignment="Center" MinWidth="86" Padding="10,3,0,4" MinHeight="26" />
+        </Grid>
+    </Grid>
+</Window>

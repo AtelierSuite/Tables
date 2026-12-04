@@ -1,0 +1,917 @@
+using System.Numerics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Geometry;
+using Microsoft.Graphics.Canvas.Text;
+using Microsoft.Graphics.Canvas.UI.Xaml;
+using Microsoft.UI;
+using Microsoft.UI.Input;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Tables.Engine;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
+using Windows.System;
+using Windows.UI;
+using Windows.UI.Core;
+
+namespace Tables.Sheet;
+
+/// The sheet: engine-rendered tiles under headers, frozen panes, the selection
+/// and the cell editor. The counterpart of Web/app/grid.js.
+public sealed class SheetView : UserControl
+{
+    const double TileSize = 256;
+    const double HeaderHeight = 24;
+    const double ResizeSlop = 4;
+    const double ExtraRoom = 64;
+    const int TileLimit = 240;
+
+    sealed class Tile
+    {
+        public CanvasRenderTarget? Bitmap;
+        public int Version = -1;
+        public double Zoom;
+        public bool Pending;
+        public long Used;
+    }
+
+    readonly record struct Pane(Rect Clip, double OriginX, double OriginY);
+
+    readonly EngineClient engine;
+    readonly CanvasControl canvas = new();
+    readonly ScrollBar vertical = new() { Orientation = Orientation.Vertical, IndicatorMode = ScrollingIndicatorMode.MouseIndicator };
+    readonly ScrollBar horizontal = new() { Orientation = Orientation.Horizontal, IndicatorMode = ScrollingIndicatorMode.MouseIndicator };
+    readonly Canvas overlay = new();
+    readonly TextBox editor = new();
+    readonly OpPainter painter = new();
+    readonly Dictionary<(int, int), Tile> tiles = new();
+
+    SheetMetrics? metrics;
+    EngineState? state;
+    Palette palette = Palette.For(false, Color.FromArgb(255, 0x2E, 0xA6, 0x66));
+    Color? sheetPaper;
+    bool dark;
+    double zoom = 1;
+    double scrollX, scrollY;
+    long frame;
+    bool editing;
+    bool syncingScroll;
+
+    enum DragKind { None, Cells, Columns, Rows, ResizeColumn, ResizeRow }
+    DragKind drag;
+    int dragIndex;
+    double dragStart, dragSize;
+    (int Row, int Column) lastDragCell = (-1, -1);
+
+    public event Action<string>? EditTextChanged;
+    public event Action<double>? ZoomChanged;
+    /// A shortcut the window carries out: "undo", "bold", "save" and so on.
+    public event Action<string>? CommandRequested;
+    /// A right-click on a "cell", "column" or "row", at a point of this view.
+    public event Action<string, Point>? ContextMenuRequested;
+    public bool IsEditing => editing;
+    public double Zoom => zoom;
+
+    public SheetView(EngineClient engine)
+    {
+        this.engine = engine;
+        IsTabStop = false;
+
+        var root = new Microsoft.UI.Xaml.Controls.Grid();
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.Children.Add(canvas);
+        root.Children.Add(overlay);
+        Microsoft.UI.Xaml.Controls.Grid.SetColumn(vertical, 1);
+        Microsoft.UI.Xaml.Controls.Grid.SetRow(horizontal, 1);
+        root.Children.Add(vertical);
+        root.Children.Add(horizontal);
+        Content = root;
+
+        // Always focused, so typing (through an input method too) starts an edit; shown only while editing.
+        editor.Style = (Style)Application.Current.Resources["CellEditorStyle"];
+        editor.MinHeight = 0;
+        editor.MinWidth = 0;
+        editor.AcceptsReturn = false;
+        editor.IsSpellCheckEnabled = false;
+        editor.TextWrapping = TextWrapping.NoWrap;
+        ShowEditor(false);
+        editor.TextChanged += (_, _) =>
+        {
+            if (syncingEditor) return;
+            if (!editing && editor.Text.Length > 0) BeginEditing(null);
+            if (editing) EditTextChanged?.Invoke(editor.Text);
+            PlaceEditor();
+        };
+        editor.TextCompositionStarted += (_, _) => { if (!editing) BeginEditing(null); };
+        editor.PreviewKeyDown += OnKeyDown;
+        overlay.Children.Add(editor);
+
+        canvas.Draw += OnDraw;
+        canvas.CreateResources += (_, _) => DropTiles();
+        canvas.SizeChanged += (_, _) => { UpdateScrollBars(); PlaceEditor(); canvas.Invalidate(); };
+        canvas.PointerPressed += OnPointerPressed;
+        canvas.PointerMoved += OnPointerMoved;
+        canvas.PointerReleased += OnPointerReleased;
+        canvas.PointerWheelChanged += OnWheel;
+        canvas.RightTapped += OnRightTapped;
+        canvas.DoubleTapped += (_, e) =>
+        {
+            var point = e.GetPosition(canvas);
+            if (point.X >= RowHeaderWidth && point.Y >= ColumnHeaderHeight) BeginEditing(state?.EditText ?? "");
+        };
+        vertical.ValueChanged += (_, e) => { if (!syncingScroll) { scrollY = e.NewValue; Scrolled(); } };
+        horizontal.ValueChanged += (_, e) => { if (!syncingScroll) { scrollX = e.NewValue; Scrolled(); } };
+
+        engine.StateChanged += OnState;
+        Unloaded += (_, _) => DropTiles();
+    }
+
+    // MARK: - Geometry
+
+    double RowHeaderWidth => metrics is { ShowsHeadings: false } ? 0 : Math.Max(40, 8 * (metrics?.Rows.Count ?? 1).ToString().Length + 18);
+    double ColumnHeaderHeight => metrics is { ShowsHeadings: false } ? 0 : HeaderHeight;
+    double ViewWidth => Math.Max(canvas.ActualWidth, 0);
+    double ViewHeight => Math.Max(canvas.ActualHeight, 0);
+
+    double Snap(double value)
+    {
+        var scale = canvas.Dpi / 96.0;
+        return Math.Round(value * scale) / scale;
+    }
+
+    IEnumerable<Pane> Panes()
+    {
+        if (metrics == null) yield break;
+        double ox = RowHeaderWidth, oy = ColumnHeaderHeight;
+        double fw = Snap(metrics.FrozenWidth * zoom), fh = Snap(metrics.FrozenHeight * zoom);
+        double w = Math.Max(ViewWidth - ox - fw, 0), h = Math.Max(ViewHeight - oy - fh, 0);
+        double sx = metrics.FrozenWidth + scrollX, sy = metrics.FrozenHeight + scrollY;
+        yield return new Pane(new Rect(ox + fw, oy + fh, w, h), sx, sy);
+        if (fh > 0) yield return new Pane(new Rect(ox + fw, oy, w, fh), sx, 0);
+        if (fw > 0) yield return new Pane(new Rect(ox, oy + fh, fw, h), 0, sy);
+        if (fw > 0 && fh > 0) yield return new Pane(new Rect(ox, oy, fw, fh), 0, 0);
+    }
+
+    Rect ToScreen(Pane pane, Rect sheet) => new(
+        Snap(pane.Clip.X + (sheet.X - pane.OriginX) * zoom), Snap(pane.Clip.Y + (sheet.Y - pane.OriginY) * zoom),
+        sheet.Width * zoom, sheet.Height * zoom);
+
+    /// The sheet point under a point of the view, through whichever pane it is over.
+    (double X, double Y) ToSheet(Point point)
+    {
+        if (metrics == null) return (0, 0);
+        double fw = metrics.FrozenWidth * zoom, fh = metrics.FrozenHeight * zoom;
+        double x = point.X - RowHeaderWidth, y = point.Y - ColumnHeaderHeight;
+        return (x < fw ? x / zoom : metrics.FrozenWidth + scrollX + (x - fw) / zoom,
+                y < fh ? y / zoom : metrics.FrozenHeight + scrollY + (y - fh) / zoom);
+    }
+
+    (int Row, int Column) CellAt(Point point)
+    {
+        var (x, y) = ToSheet(point);
+        return (metrics!.Rows.At(y), metrics.Columns.At(x));
+    }
+
+    // MARK: - State
+
+    public void SetDark(bool dark, Color accent)
+    {
+        this.dark = dark;
+        palette = Palette.For(dark, accent);
+        editor.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
+        DropTiles();
+        canvas.Invalidate();
+    }
+
+    public void SetLayout(JsonElement layout)
+    {
+        var previous = metrics?.Sheet;
+        metrics = new SheetMetrics(layout);
+        if (previous != metrics.Sheet)
+        {
+            scrollX = scrollY = 0;
+            sheetPaper = null;
+        }
+        DropTiles();
+        UpdateScrollBars();
+        PlaceEditor();
+        canvas.Invalidate();
+    }
+
+    public void SetZoom(double value)
+    {
+        value = Math.Clamp(value, 0.5, 3);
+        if (value == zoom) return;
+        zoom = value;
+        UpdateScrollBars();
+        PlaceEditor();
+        canvas.Invalidate();
+        ZoomChanged?.Invoke(zoom);
+    }
+
+    void OnState(EngineState next)
+    {
+        var moved = state == null || next.ActiveRow != state.ActiveRow || next.ActiveColumn != state.ActiveColumn
+            || next.Selection != state.Selection;
+        state = next;
+        if (moved && drag == DragKind.None) Reveal(next.Selection.Row2, next.Selection.Column2);
+        PlaceEditor();
+        canvas.Invalidate();
+    }
+
+    void DropTiles()
+    {
+        foreach (var tile in tiles.Values) tile.Bitmap?.Dispose();
+        tiles.Clear();
+    }
+
+    void Scrolled()
+    {
+        PlaceEditor();
+        canvas.Invalidate();
+    }
+
+    void UpdateScrollBars()
+    {
+        if (metrics == null) return;
+        double pageWidth = Math.Max((ViewWidth - RowHeaderWidth) / zoom - metrics.FrozenWidth, 1);
+        double pageHeight = Math.Max((ViewHeight - ColumnHeaderHeight) / zoom - metrics.FrozenHeight, 1);
+        double maxX = Math.Max(metrics.Columns.Total + ExtraRoom / zoom - metrics.FrozenWidth - pageWidth, 0);
+        double maxY = Math.Max(metrics.Rows.Total + ExtraRoom / zoom - metrics.FrozenHeight - pageHeight, 0);
+        scrollX = Math.Clamp(scrollX, 0, maxX);
+        scrollY = Math.Clamp(scrollY, 0, maxY);
+        syncingScroll = true;
+        horizontal.Maximum = maxX;
+        horizontal.ViewportSize = pageWidth;
+        horizontal.LargeChange = pageWidth;
+        horizontal.SmallChange = 64;
+        horizontal.Value = scrollX;
+        horizontal.Visibility = maxX > 0 ? Visibility.Visible : Visibility.Collapsed;
+        vertical.Maximum = maxY;
+        vertical.ViewportSize = pageHeight;
+        vertical.LargeChange = pageHeight;
+        vertical.SmallChange = 40;
+        vertical.Value = scrollY;
+        vertical.Visibility = maxY > 0 ? Visibility.Visible : Visibility.Collapsed;
+        syncingScroll = false;
+    }
+
+    void ScrollTo(double x, double y)
+    {
+        scrollX = x;
+        scrollY = y;
+        UpdateScrollBars();
+        Scrolled();
+    }
+
+    void Reveal(int row, int column)
+    {
+        if (metrics == null) return;
+        var cell = metrics.CellFrame(row, column);
+        double pageWidth = (ViewWidth - RowHeaderWidth) / zoom - metrics.FrozenWidth;
+        double pageHeight = (ViewHeight - ColumnHeaderHeight) / zoom - metrics.FrozenHeight;
+        double x = scrollX, y = scrollY;
+        if (column >= metrics.FrozenColumns)
+        {
+            var left = cell.X - metrics.FrozenWidth;
+            if (left < x) x = left;
+            else if (left + cell.Width > x + pageWidth) x = Math.Min(left, left + cell.Width - pageWidth);
+        }
+        if (row >= metrics.FrozenRows)
+        {
+            var top = cell.Y - metrics.FrozenHeight;
+            if (top < y) y = top;
+            else if (top + cell.Height > y + pageHeight) y = Math.Min(top, top + cell.Height - pageHeight);
+        }
+        if (x != scrollX || y != scrollY) ScrollTo(x, y);
+    }
+
+    // MARK: - Tiles
+
+    Tile TileAt(int tx, int ty)
+    {
+        if (!tiles.TryGetValue((tx, ty), out var tile))
+        {
+            tile = new Tile();
+            tiles[(tx, ty)] = tile;
+        }
+        tile.Used = frame;
+        var version = state?.ContentVersion ?? 0;
+        if (!tile.Pending && (tile.Bitmap == null || tile.Version != version || tile.Zoom != zoom)) Request(tile, tx, ty);
+        return tile;
+    }
+
+    async void Request(Tile tile, int tx, int ty)
+    {
+        tile.Pending = true;
+        var sheet = metrics!.Sheet;
+        var requestedZoom = zoom;
+        var result = await engine.Call("render", new JsonObject
+        {
+            ["x"] = tx * TileSize, ["y"] = ty * TileSize, ["w"] = TileSize, ["h"] = TileSize,
+            ["dark"] = dark, ["scale"] = requestedZoom * canvas.Dpi / 96.0,
+        }, quiet: true);
+        tile.Pending = false;
+        if (!result.Ok || metrics?.Sheet != sheet || !tiles.ContainsValue(tile) || !canvas.ReadyToDraw) return;
+        var paper = OpPainter.ParseColor(result.Result, "paper");
+        if (paper != sheetPaper) sheetPaper = paper;
+        var size = (float)(TileSize * requestedZoom);
+        var bitmap = new CanvasRenderTarget(canvas, size, size, canvas.Dpi);
+        using (var ds = bitmap.CreateDrawingSession())
+        {
+            ds.Clear(paper ?? palette.Paper);
+            ds.TextAntialiasing = CanvasTextAntialiasing.Grayscale;
+            ds.Transform = Matrix3x2.CreateTranslation((float)(-tx * TileSize), (float)(-ty * TileSize)) * Matrix3x2.CreateScale((float)requestedZoom);
+            painter.Paint(ds, result.Result.GetProperty("ops"), paper ?? palette.Paper, palette);
+        }
+        tile.Bitmap?.Dispose();
+        tile.Bitmap = bitmap;
+        tile.Version = result.State?.ContentVersion ?? 0;
+        tile.Zoom = requestedZoom;
+        canvas.Invalidate();
+    }
+
+    void TrimTiles()
+    {
+        if (tiles.Count <= TileLimit) return;
+        foreach (var (key, tile) in tiles.OrderBy(entry => entry.Value.Used).Take(tiles.Count - TileLimit).ToList())
+        {
+            if (tile.Pending) continue;
+            tile.Bitmap?.Dispose();
+            tiles.Remove(key);
+        }
+    }
+
+    // MARK: - Drawing
+
+    void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
+    {
+        var ds = args.DrawingSession;
+        frame++;
+        var paper = sheetPaper ?? palette.Paper;
+        ds.Clear(paper);
+        if (metrics == null) return;
+
+        foreach (var pane in Panes())
+        {
+            if (pane.Clip.Width <= 0 || pane.Clip.Height <= 0) continue;
+            using (ds.CreateLayer(1, pane.Clip))
+            {
+                double right = Math.Min(pane.OriginX + pane.Clip.Width / zoom, metrics.Columns.Total);
+                double bottom = Math.Min(pane.OriginY + pane.Clip.Height / zoom, metrics.Rows.Total);
+                for (var ty = (int)Math.Floor(pane.OriginY / TileSize); ty * TileSize < bottom; ty++)
+                {
+                    for (var tx = (int)Math.Floor(pane.OriginX / TileSize); tx * TileSize < right; tx++)
+                    {
+                        var tile = TileAt(tx, ty);
+                        if (tile.Bitmap == null) continue;
+                        var target = ToScreen(pane, new Rect(tx * TileSize, ty * TileSize, TileSize, TileSize));
+                        ds.DrawImage(tile.Bitmap, target, tile.Bitmap.Bounds);
+                    }
+                }
+                DrawSelection(ds, pane, paper);
+            }
+        }
+        DrawFrozenLines(ds);
+        DrawHeaders(ds);
+        TrimTiles();
+    }
+
+    void DrawSelection(CanvasDrawingSession ds, Pane pane, Color paper)
+    {
+        if (state == null || metrics == null || state.Sheet != metrics.Sheet) return;
+        var accent = palette.Accent;
+        var wash = Color.FromArgb(0x24, accent.R, accent.G, accent.B);
+        var active = ToScreen(pane, metrics.CellFrame(state.ActiveRow, state.ActiveColumn));
+        foreach (var range in state.Ranges)
+        {
+            var rect = ToScreen(pane, metrics.Frame(range));
+            using var whole = CanvasGeometry.CreateRectangle(ds, rect);
+            using var hole = CanvasGeometry.CreateRectangle(ds, active);
+            using var washed = whole.CombineWith(hole, Matrix3x2.Identity, CanvasGeometryCombine.Exclude);
+            ds.FillGeometry(washed, wash);
+            ds.DrawRectangle(new Rect(rect.X - 0.5, rect.Y - 0.5, rect.Width, rect.Height), accent, range == state.Selection ? 2 : 1);
+        }
+        if (editing) return;
+        var selection = ToScreen(pane, metrics.Frame(state.Selection));
+        var handle = new Rect(selection.Right - 4.5, selection.Bottom - 4.5, 7, 7);
+        ds.FillRectangle(new Rect(handle.X - 1, handle.Y - 1, 9, 9), paper);
+        ds.FillRectangle(handle, accent);
+    }
+
+    void DrawFrozenLines(CanvasDrawingSession ds)
+    {
+        if (metrics == null) return;
+        double fw = Snap(metrics.FrozenWidth * zoom), fh = Snap(metrics.FrozenHeight * zoom);
+        var color = palette.SecondaryText;
+        if (fw > 0) ds.DrawLine((float)(RowHeaderWidth + fw) - 0.5f, (float)ColumnHeaderHeight, (float)(RowHeaderWidth + fw) - 0.5f, (float)ViewHeight, color, 1);
+        if (fh > 0) ds.DrawLine((float)RowHeaderWidth, (float)(ColumnHeaderHeight + fh) - 0.5f, (float)ViewWidth, (float)(ColumnHeaderHeight + fh) - 0.5f, color, 1);
+    }
+
+    void DrawHeaders(CanvasDrawingSession ds)
+    {
+        if (metrics == null || !metrics.ShowsHeadings) return;
+        double headerWidth = RowHeaderWidth, headerHeight = ColumnHeaderHeight;
+        using var format = new CanvasTextFormat
+        {
+            FontFamily = OpPainter.DefaultFamily, FontSize = 12,
+            HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center,
+            WordWrapping = CanvasWordWrapping.NoWrap,
+        };
+        using var selectedFormat = new CanvasTextFormat
+        {
+            FontFamily = OpPainter.DefaultFamily, FontSize = 12, FontWeight = FontWeights.SemiBold,
+            HorizontalAlignment = CanvasHorizontalAlignment.Center, VerticalAlignment = CanvasVerticalAlignment.Center,
+            WordWrapping = CanvasWordWrapping.NoWrap,
+        };
+        var ranges = state != null && state.Sheet == metrics.Sheet ? state.Ranges : new List<CellRange>();
+        bool ColumnSelected(int column) => ranges.Any(range => column >= range.Left && column <= range.Right);
+        bool RowSelected(int row) => ranges.Any(range => row >= range.Top && row <= range.Bottom);
+
+        ds.FillRectangle(0, 0, (float)ViewWidth, (float)headerHeight, palette.Header);
+        ds.FillRectangle(0, 0, (float)headerWidth, (float)ViewHeight, palette.Header);
+
+        foreach (var pane in Panes())
+        {
+            // Column headers above the panes along the top; row headers beside the panes down the side.
+            if (pane.Clip.Y <= headerHeight + Snap(metrics.FrozenHeight * zoom) && (pane.OriginY == 0 || metrics.FrozenRows == 0))
+            {
+                using (ds.CreateLayer(1, new Rect(pane.Clip.X, 0, pane.Clip.Width, headerHeight)))
+                {
+                    for (var column = metrics.Columns.At(pane.OriginX); column < metrics.Columns.Count; column++)
+                    {
+                        var width = metrics.Columns.Length(column) * zoom;
+                        var x = Snap(pane.Clip.X + (metrics.Columns.Start(column) - pane.OriginX) * zoom);
+                        if (x > pane.Clip.Right) break;
+                        if (width <= 0) continue;
+                        var selected = ColumnSelected(column);
+                        var cell = new Rect(x, 0, width, headerHeight);
+                        if (selected) ds.FillRectangle(cell, palette.HeaderSelected);
+                        ds.DrawLine((float)(x + width) - 0.5f, 0, (float)(x + width) - 0.5f, (float)headerHeight, palette.HeaderLine, 1);
+                        if (width > 14) ds.DrawText(SheetMetrics.ColumnName(column), cell, selected ? palette.Text : palette.SecondaryText, selected ? selectedFormat : format);
+                    }
+                }
+            }
+            if (pane.Clip.X <= headerWidth + Snap(metrics.FrozenWidth * zoom) && (pane.OriginX == 0 || metrics.FrozenColumns == 0))
+            {
+                using (ds.CreateLayer(1, new Rect(0, pane.Clip.Y, headerWidth, pane.Clip.Height)))
+                {
+                    for (var row = metrics.Rows.At(pane.OriginY); row < metrics.Rows.Count; row++)
+                    {
+                        var height = metrics.Rows.Length(row) * zoom;
+                        var y = Snap(pane.Clip.Y + (metrics.Rows.Start(row) - pane.OriginY) * zoom);
+                        if (y > pane.Clip.Bottom) break;
+                        if (height <= 0) continue;
+                        var selected = RowSelected(row);
+                        var cell = new Rect(0, y, headerWidth, height);
+                        if (selected) ds.FillRectangle(cell, palette.HeaderSelected);
+                        ds.DrawLine(0, (float)(y + height) - 0.5f, (float)headerWidth, (float)(y + height) - 0.5f, palette.HeaderLine, 1);
+                        if (height > 9) ds.DrawText((row + 1).ToString(), cell, selected ? palette.Text : palette.SecondaryText, selected ? selectedFormat : format);
+                    }
+                }
+            }
+        }
+        ds.FillRectangle(0, 0, (float)headerWidth, (float)headerHeight, palette.Header);
+        ds.DrawLine(0, (float)headerHeight - 0.5f, (float)ViewWidth, (float)headerHeight - 0.5f, palette.HeaderLine, 1);
+        ds.DrawLine((float)headerWidth - 0.5f, 0, (float)headerWidth - 0.5f, (float)ViewHeight, palette.HeaderLine, 1);
+
+        if (drag == DragKind.ResizeColumn)
+        {
+            var x = (float)Snap(dragStart + dragSize) - 0.5f;
+            ds.DrawLine(x, 0, x, (float)ViewHeight, palette.Accent, 1);
+        }
+        if (drag == DragKind.ResizeRow)
+        {
+            var y = (float)Snap(dragStart + dragSize) - 0.5f;
+            ds.DrawLine(0, y, (float)ViewWidth, y, palette.Accent, 1);
+        }
+    }
+
+    // MARK: - Editing
+
+    bool syncingEditor;
+
+    public void FocusGrid() => editor.Focus(FocusState.Programmatic);
+
+    /// Starts editing the active cell: with `text` in the editor, or, when null, whatever was just typed into it.
+    public void BeginEditing(string? text, bool focus = true)
+    {
+        if (state == null || metrics == null) return;
+        editing = true;
+        if (text != null)
+        {
+            syncingEditor = true;
+            editor.Text = text;
+            editor.SelectionStart = text.Length;
+            syncingEditor = false;
+        }
+        ShowEditor(true);
+        // Set as the cell sets its text, so starting an edit doesn't move it.
+        editor.FontFamily = new FontFamily(state.FontName ?? OpPainter.DefaultFamily);
+        editor.FontSize = Math.Max(state.FontSize * zoom, 6);
+        editor.FontWeight = state.Bold ? FontWeights.Bold : FontWeights.Normal;
+        editor.FontStyle = state.Italic ? Windows.UI.Text.FontStyle.Italic : Windows.UI.Text.FontStyle.Normal;
+        editor.VerticalContentAlignment = state.VerticalAlignment switch
+        {
+            "top" => VerticalAlignment.Top, "bottom" => VerticalAlignment.Bottom, _ => VerticalAlignment.Center,
+        };
+        editor.TextAlignment = state.HorizontalAlignment switch
+        {
+            "center" => TextAlignment.Center, "trailing" => TextAlignment.Right, _ => TextAlignment.Left,
+        };
+        var inset = Math.Max(6 * zoom - 0.5, 0);
+        editor.Padding = new Thickness(inset, 1.5 * zoom, inset, 1.5 * zoom);
+        Reveal(state.ActiveRow, state.ActiveColumn);
+        PlaceEditor();
+        if (focus) FocusGrid();
+        EditTextChanged?.Invoke(editor.Text);
+        canvas.Invalidate();
+    }
+
+    /// The formula bar's text while it is the one being typed into.
+    public void SetEditText(string text)
+    {
+        if (!editing) BeginEditing(text, focus: false);
+        syncingEditor = true;
+        editor.Text = text;
+        syncingEditor = false;
+        PlaceEditor();
+    }
+
+    public void CancelEditing()
+    {
+        if (!editing) { ClearEditor(); return; }
+        editing = false;
+        ClearEditor();
+        EditTextChanged?.Invoke(state?.EditText ?? "");
+        canvas.Invalidate();
+    }
+
+    public void CommitEditing(string? advance)
+    {
+        if (!editing || state == null) return;
+        var text = editor.Text;
+        editing = false;
+        ClearEditor();
+        var request = new JsonObject { ["text"] = text, ["row"] = state.ActiveRow, ["column"] = state.ActiveColumn };
+        if (advance != null) request["advance"] = advance;
+        _ = engine.Call("commit", request);
+    }
+
+    void ClearEditor()
+    {
+        syncingEditor = true;
+        editor.Text = "";
+        syncingEditor = false;
+        ShowEditor(false);
+        PlaceEditor();
+    }
+
+    /// Hidden, the editor stays focused at the cell's corner, a pixel across and
+    /// drawing nothing: one that can't be hit-tested is given no text input.
+    void ShowEditor(bool shown)
+    {
+        var clear = new SolidColorBrush(Colors.Transparent);
+        editor.BorderThickness = new Thickness(shown ? 2 : 0);
+        editor.Background = shown ? new SolidColorBrush(sheetPaper ?? palette.Paper) : clear;
+        editor.BorderBrush = shown ? new SolidColorBrush(palette.Accent) : clear;
+        editor.Foreground = shown ? new SolidColorBrush(palette.Text) : clear;
+        editor.SelectionHighlightColor = shown ? new SolidColorBrush(palette.Accent) : clear;
+    }
+
+    void PlaceEditor()
+    {
+        if (state == null || metrics == null) return;
+        var cell = metrics.CellFrame(state.ActiveRow, state.ActiveColumn);
+        var pane = Panes().FirstOrDefault(pane =>
+            (pane.OriginX == 0) == (state.ActiveColumn < metrics.FrozenColumns) &&
+            (pane.OriginY == 0) == (state.ActiveRow < metrics.FrozenRows));
+        if (metrics.FrozenColumns == 0 && metrics.FrozenRows == 0) pane = Panes().First();
+        var rect = ToScreen(pane, cell);
+        var width = rect.Width;
+        if (editing)
+        {
+            editor.Width = double.NaN;
+            editor.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            width = Math.Min(Math.Max(width, editor.DesiredSize.Width), Math.Max(ViewWidth - rect.X - 4, width));
+        }
+        Canvas.SetLeft(editor, rect.X - 1.5);
+        Canvas.SetTop(editor, rect.Y - 1.5);
+        editor.Width = editing ? Math.Max(width + 2, 4) : 1;
+        editor.Height = editing ? Math.Max(rect.Height + 2, 4) : 1;
+        var visible = rect.X >= RowHeaderWidth - 1 && rect.Y >= ColumnHeaderHeight - 1 && rect.X < ViewWidth && rect.Y < ViewHeight;
+        editor.Visibility = visible || !editing ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // MARK: - Keyboard
+
+    static bool IsDown(VirtualKey key) =>
+        InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
+
+    void OnKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (state == null) return;
+        bool control = IsDown(VirtualKey.Control), shift = IsDown(VirtualKey.Shift), alt = IsDown(VirtualKey.Menu);
+        if (alt) return;
+
+        if (editing)
+        {
+            switch (e.Key)
+            {
+                case VirtualKey.Enter: CommitEditing(shift ? "up" : "down"); e.Handled = true; break;
+                case VirtualKey.Tab: CommitEditing(shift ? "left" : "right"); e.Handled = true; break;
+                case VirtualKey.Escape: CancelEditing(); e.Handled = true; break;
+            }
+            return;
+        }
+
+        string? direction = e.Key switch
+        {
+            VirtualKey.Up => "up", VirtualKey.Down => "down", VirtualKey.Left => "left", VirtualKey.Right => "right",
+            VirtualKey.Enter => shift ? "up" : "down", VirtualKey.Tab => shift ? "left" : "right", _ => null,
+        };
+        if (direction != null)
+        {
+            var arrow = e.Key is VirtualKey.Up or VirtualKey.Down or VirtualKey.Left or VirtualKey.Right;
+            _ = engine.Call("move", new JsonObject { ["dir"] = direction, ["extend"] = arrow && shift, ["edge"] = arrow && control });
+            e.Handled = true;
+            return;
+        }
+        switch (e.Key)
+        {
+            case VirtualKey.F2:
+                BeginEditing(state.EditText);
+                e.Handled = true;
+                return;
+            case VirtualKey.Delete:
+                _ = engine.Call("clear");
+                e.Handled = true;
+                return;
+            case VirtualKey.Back:
+                BeginEditing("");
+                e.Handled = true;
+                return;
+            case VirtualKey.PageDown:
+            case VirtualKey.PageUp:
+            {
+                var page = Math.Max((ViewHeight - ColumnHeaderHeight) / zoom - (metrics?.FrozenHeight ?? 0), 40);
+                ScrollTo(scrollX, scrollY + (e.Key == VirtualKey.PageDown ? page : -page));
+                e.Handled = true;
+                return;
+            }
+        }
+        if (!control) return;
+        switch (e.Key)
+        {
+            case VirtualKey.C: Copy(false); break;
+            case VirtualKey.X: Copy(true); break;
+            case VirtualKey.V: Paste(); break;
+            case VirtualKey.A: _ = engine.Call("selectAll"); break;
+            case VirtualKey.Z: CommandRequested?.Invoke(shift ? "redo" : "undo"); break;
+            case VirtualKey.Y: CommandRequested?.Invoke("redo"); break;
+            case VirtualKey.B: CommandRequested?.Invoke("bold"); break;
+            case VirtualKey.I: CommandRequested?.Invoke("italic"); break;
+            case VirtualKey.U: CommandRequested?.Invoke("underline"); break;
+            case VirtualKey.S: CommandRequested?.Invoke(shift ? "saveAs" : "save"); break;
+            case VirtualKey.O: CommandRequested?.Invoke("open"); break;
+            case VirtualKey.N: CommandRequested?.Invoke("new"); break;
+            default: return;
+        }
+        e.Handled = true;
+    }
+
+    public async void Copy(bool cut)
+    {
+        var result = await engine.Call(cut ? "cut" : "copy");
+        if (!result.Ok || !result.Result.TryGetProperty("text", out var text)) return;
+        var package = new DataPackage();
+        package.SetText(text.GetString() ?? "");
+        Clipboard.SetContent(package);
+    }
+
+    public async void Paste()
+    {
+        var content = Clipboard.GetContent();
+        if (!content.Contains(StandardDataFormats.Text)) return;
+        var text = await content.GetTextAsync();
+        await engine.Call("paste", new JsonObject { ["text"] = text });
+    }
+
+    // MARK: - Pointer
+
+    enum Hit { None, Corner, ColumnHeader, RowHeader, ColumnEdge, RowEdge, Cell }
+
+    (Hit Kind, int Index) HitTest(Point point)
+    {
+        if (metrics == null) return (Hit.None, 0);
+        var (x, y) = ToSheet(point);
+        bool inColumns = point.Y < ColumnHeaderHeight, inRows = point.X < RowHeaderWidth;
+        if (inColumns && inRows) return (Hit.Corner, 0);
+        if (inColumns)
+        {
+            var edge = metrics.Columns.BoundaryNear(x, ResizeSlop / zoom);
+            return edge >= 0 ? (Hit.ColumnEdge, edge) : (Hit.ColumnHeader, metrics.Columns.At(x));
+        }
+        if (inRows)
+        {
+            var edge = metrics.Rows.BoundaryNear(y, ResizeSlop / zoom);
+            return edge >= 0 ? (Hit.RowEdge, edge) : (Hit.RowHeader, metrics.Rows.At(y));
+        }
+        return (Hit.Cell, 0);
+    }
+
+    void OnPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (metrics == null || state == null) return;
+        var pointer = e.GetCurrentPoint(canvas);
+        if (!pointer.Properties.IsLeftButtonPressed) return;
+        if (editing) CommitEditing(null);
+        FocusGrid();
+        var point = pointer.Position;
+        var (kind, index) = HitTest(point);
+        bool shift = IsDown(VirtualKey.Shift), control = IsDown(VirtualKey.Control);
+        switch (kind)
+        {
+            case Hit.Corner:
+                _ = engine.Call("selectAll");
+                return;
+            case Hit.ColumnHeader:
+                drag = DragKind.Columns;
+                dragIndex = shift ? state.AnchorColumn : index;
+                _ = engine.Call("selectColumns", new JsonObject { ["from"] = dragIndex, ["to"] = index });
+                break;
+            case Hit.RowHeader:
+                drag = DragKind.Rows;
+                dragIndex = shift ? state.AnchorRow : index;
+                _ = engine.Call("selectRows", new JsonObject { ["from"] = dragIndex, ["to"] = index });
+                break;
+            case Hit.ColumnEdge:
+                drag = DragKind.ResizeColumn;
+                dragIndex = index;
+                dragSize = metrics.Columns.Length(index) * zoom;
+                dragStart = point.X - dragSize;
+                break;
+            case Hit.RowEdge:
+                drag = DragKind.ResizeRow;
+                dragIndex = index;
+                dragSize = metrics.Rows.Length(index) * zoom;
+                dragStart = point.Y - dragSize;
+                break;
+            case Hit.Cell:
+            {
+                var (row, column) = CellAt(point);
+                drag = DragKind.Cells;
+                lastDragCell = (row, column);
+                _ = engine.Call("select", new JsonObject { ["row"] = row, ["column"] = column, ["extend"] = shift, ["add"] = control && !shift });
+                break;
+            }
+            default:
+                return;
+        }
+        canvas.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    void OnPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (metrics == null || state == null) return;
+        var point = e.GetCurrentPoint(canvas).Position;
+        switch (drag)
+        {
+            case DragKind.None:
+            {
+                var (kind, _) = HitTest(point);
+                ProtectedCursor = InputSystemCursor.Create(kind switch
+                {
+                    Hit.ColumnEdge => InputSystemCursorShape.SizeWestEast,
+                    Hit.RowEdge => InputSystemCursorShape.SizeNorthSouth,
+                    _ => InputSystemCursorShape.Arrow,
+                });
+                return;
+            }
+            case DragKind.Cells:
+            {
+                var cell = CellAt(new Point(Math.Max(point.X, RowHeaderWidth), Math.Max(point.Y, ColumnHeaderHeight)));
+                if (cell == lastDragCell) return;
+                lastDragCell = cell;
+                _ = engine.Call("selectRange", new JsonObject
+                {
+                    ["row"] = state.AnchorRow, ["column"] = state.AnchorColumn, ["endRow"] = cell.Row, ["endColumn"] = cell.Column,
+                });
+                return;
+            }
+            case DragKind.Columns:
+            {
+                var column = metrics.Columns.At(ToSheet(new Point(Math.Max(point.X, RowHeaderWidth), point.Y)).X);
+                if (column == lastDragCell.Column) return;
+                lastDragCell = (-1, column);
+                _ = engine.Call("selectColumns", new JsonObject { ["from"] = dragIndex, ["to"] = column });
+                return;
+            }
+            case DragKind.Rows:
+            {
+                var row = metrics.Rows.At(ToSheet(new Point(point.X, Math.Max(point.Y, ColumnHeaderHeight))).Y);
+                if (row == lastDragCell.Row) return;
+                lastDragCell = (row, -1);
+                _ = engine.Call("selectRows", new JsonObject { ["from"] = dragIndex, ["to"] = row });
+                return;
+            }
+            case DragKind.ResizeColumn:
+                dragSize = Math.Max(point.X - dragStart, 0);
+                canvas.Invalidate();
+                return;
+            case DragKind.ResizeRow:
+                dragSize = Math.Max(point.Y - dragStart, 0);
+                canvas.Invalidate();
+                return;
+        }
+    }
+
+    void OnPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        var finished = drag;
+        drag = DragKind.None;
+        lastDragCell = (-1, -1);
+        canvas.ReleasePointerCapture(e.Pointer);
+        if (finished == DragKind.ResizeColumn)
+        {
+            _ = engine.Call("resizeColumn", new JsonObject { ["column"] = dragIndex, ["width"] = Math.Max(dragSize / zoom, 0) });
+        }
+        else if (finished == DragKind.ResizeRow)
+        {
+            _ = engine.Call("resizeRow", new JsonObject { ["row"] = dragIndex, ["height"] = Math.Max(dragSize / zoom, 0) });
+        }
+        canvas.Invalidate();
+    }
+
+    void OnRightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (metrics == null || state == null) return;
+        if (editing) CommitEditing(null);
+        FocusGrid();
+        var point = e.GetPosition(canvas);
+        var (kind, index) = HitTest(point);
+        switch (kind)
+        {
+            case Hit.Cell:
+            {
+                var (row, column) = CellAt(point);
+                var inside = state.Ranges.Any(range => row >= range.Top && row <= range.Bottom && column >= range.Left && column <= range.Right);
+                if (!inside) _ = engine.Call("select", new JsonObject { ["row"] = row, ["column"] = column });
+                ContextMenuRequested?.Invoke("cell", point);
+                break;
+            }
+            case Hit.ColumnHeader:
+            case Hit.ColumnEdge:
+            {
+                var column = metrics.Columns.At(ToSheet(point).X);
+                // Only whole columns count: the menu's commands act on every row of them.
+                if (!state.Ranges.Any(range => column >= range.Left && column <= range.Right && range.Top == 0 && range.Bottom >= metrics.Rows.Count - 1))
+                {
+                    _ = engine.Call("selectColumns", new JsonObject { ["from"] = column, ["to"] = column });
+                }
+                ContextMenuRequested?.Invoke("column", point);
+                break;
+            }
+            case Hit.RowHeader:
+            case Hit.RowEdge:
+            {
+                var row = metrics.Rows.At(ToSheet(point).Y);
+                if (!state.Ranges.Any(range => row >= range.Top && row <= range.Bottom && range.Left == 0 && range.Right >= metrics.Columns.Count - 1))
+                {
+                    _ = engine.Call("selectRows", new JsonObject { ["from"] = row, ["to"] = row });
+                }
+                ContextMenuRequested?.Invoke("row", point);
+                break;
+            }
+        }
+        e.Handled = true;
+    }
+
+    void OnWheel(object sender, PointerRoutedEventArgs e)
+    {
+        var properties = e.GetCurrentPoint(canvas).Properties;
+        var delta = properties.MouseWheelDelta;
+        if (IsDown(VirtualKey.Control))
+        {
+            SetZoom(Math.Round((zoom + (delta > 0 ? 0.1 : -0.1)) * 10) / 10);
+        }
+        else
+        {
+            var distance = -delta / 120.0 * 60 / zoom;
+            if (properties.IsHorizontalMouseWheel) ScrollTo(scrollX - distance, scrollY);
+            else if (IsDown(VirtualKey.Shift)) ScrollTo(scrollX + distance, scrollY);
+            else ScrollTo(scrollX, scrollY + distance);
+        }
+        e.Handled = true;
+    }
+}
