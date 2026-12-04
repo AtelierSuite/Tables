@@ -63,11 +63,14 @@ public sealed class SheetView : UserControl
     bool editing;
     bool syncingScroll;
 
-    enum DragKind { None, Cells, Columns, Rows, ResizeColumn, ResizeRow }
+    enum DragKind { None, Cells, Columns, Rows, ResizeColumn, ResizeRow, Fill, Move }
     DragKind drag;
     int dragIndex;
     double dragStart, dragSize;
     (int Row, int Column) lastDragCell = (-1, -1);
+    (int Row, int Column) grab;
+    CellRange? preview;
+    bool toggles;
 
     public event Action<string>? EditTextChanged;
     public event Action<double>? ZoomChanged;
@@ -406,6 +409,12 @@ public sealed class SheetView : UserControl
         var handle = new Rect(selection.Right - 4.5, selection.Bottom - 4.5, 7, 7);
         ds.FillRectangle(new Rect(handle.X - 1, handle.Y - 1, 9, 9), paper);
         ds.FillRectangle(handle, accent);
+        if (preview is { } target)
+        {
+            var rect = ToScreen(pane, metrics.Frame(target));
+            using var dashed = new CanvasStrokeStyle { DashStyle = CanvasDashStyle.Dash };
+            ds.DrawRectangle(new Rect(rect.X - 0.5, rect.Y - 0.5, rect.Width, rect.Height), accent, 2, dashed);
+        }
     }
 
     void DrawFrozenLines(CanvasDrawingSession ds)
@@ -660,6 +669,10 @@ public sealed class SheetView : UserControl
                 BeginEditing("");
                 e.Handled = true;
                 return;
+            case VirtualKey.Space when state.Checkbox:
+                _ = engine.Call("toggleCheckbox", new JsonObject { ["row"] = state.ActiveRow, ["column"] = state.ActiveColumn });
+                e.Handled = true;
+                return;
             case VirtualKey.PageDown:
             case VirtualKey.PageUp:
             {
@@ -729,6 +742,27 @@ public sealed class SheetView : UserControl
         return (Hit.Cell, 0);
     }
 
+    enum SelectionPart { None, Handle, Border }
+
+    /// The fill handle at the selection's corner, or its outline, which carries the cells elsewhere.
+    SelectionPart SelectionHit(Point point)
+    {
+        if (state == null || metrics == null || state.Ranges.Count != 1 || state.Sheet != metrics.Sheet) return SelectionPart.None;
+        var selection = state.Selection;
+        foreach (var pane in Panes())
+        {
+            if (!pane.Clip.Contains(point)) continue;
+            var rect = ToScreen(pane, metrics.Frame(selection));
+            if (Math.Abs(point.X - rect.Right) <= 6 && Math.Abs(point.Y - rect.Bottom) <= 6) return SelectionPart.Handle;
+            var whole = selection.Top == 0 && selection.Bottom >= metrics.Rows.Count - 1 || selection.Left == 0 && selection.Right >= metrics.Columns.Count - 1;
+            if (whole) return SelectionPart.None;
+            var outer = new Rect(rect.X - 3, rect.Y - 3, rect.Width + 6, rect.Height + 6);
+            var inner = new Rect(rect.X + 3, rect.Y + 3, Math.Max(rect.Width - 6, 0), Math.Max(rect.Height - 6, 0));
+            return outer.Contains(point) && !inner.Contains(point) ? SelectionPart.Border : SelectionPart.None;
+        }
+        return SelectionPart.None;
+    }
+
     void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         if (metrics == null || state == null) return;
@@ -769,8 +803,24 @@ public sealed class SheetView : UserControl
             case Hit.Cell:
             {
                 var (row, column) = CellAt(point);
+                var part = shift || control ? SelectionPart.None : SelectionHit(point);
+                preview = null;
+                lastDragCell = (-1, -1);
+                if (part == SelectionPart.Handle)
+                {
+                    drag = DragKind.Fill;
+                    break;
+                }
+                if (part == SelectionPart.Border)
+                {
+                    var selection = state.Selection;
+                    drag = DragKind.Move;
+                    grab = (Math.Clamp(row, selection.Top, selection.Bottom) - selection.Top, Math.Clamp(column, selection.Left, selection.Right) - selection.Left);
+                    break;
+                }
                 drag = DragKind.Cells;
                 lastDragCell = (row, column);
+                toggles = state.Checkbox && !shift && !control && state.Ranges.Count == 1 && row == state.ActiveRow && column == state.ActiveColumn;
                 _ = engine.Call("select", new JsonObject { ["row"] = row, ["column"] = column, ["extend"] = shift, ["add"] = control && !shift });
                 break;
             }
@@ -790,12 +840,36 @@ public sealed class SheetView : UserControl
             case DragKind.None:
             {
                 var (kind, _) = HitTest(point);
+                var part = kind == Hit.Cell ? SelectionHit(point) : SelectionPart.None;
                 ProtectedCursor = InputSystemCursor.Create(kind switch
                 {
                     Hit.ColumnEdge => InputSystemCursorShape.SizeWestEast,
                     Hit.RowEdge => InputSystemCursorShape.SizeNorthSouth,
+                    _ when part == SelectionPart.Handle => InputSystemCursorShape.Cross,
+                    _ when part == SelectionPart.Border => InputSystemCursorShape.SizeAll,
                     _ => InputSystemCursorShape.Arrow,
                 });
+                return;
+            }
+            case DragKind.Fill:
+            {
+                var cell = CellAt(new Point(Math.Max(point.X, RowHeaderWidth), Math.Max(point.Y, ColumnHeaderHeight)));
+                if (cell == lastDragCell) return;
+                lastDragCell = cell;
+                ShowFillTarget(cell);
+                return;
+            }
+            case DragKind.Move:
+            {
+                var cell = CellAt(new Point(Math.Max(point.X, RowHeaderWidth), Math.Max(point.Y, ColumnHeaderHeight)));
+                if (cell == lastDragCell) return;
+                lastDragCell = cell;
+                var selection = state.Selection;
+                int rows = selection.Bottom - selection.Top, columns = selection.Right - selection.Left;
+                var row = Math.Clamp(cell.Row - grab.Row, 0, Math.Max(metrics.Rows.Count - 1 - rows, 0));
+                var column = Math.Clamp(cell.Column - grab.Column, 0, Math.Max(metrics.Columns.Count - 1 - columns, 0));
+                preview = new CellRange(row, column, row + rows, column + columns);
+                canvas.Invalidate();
                 return;
             }
             case DragKind.Cells:
@@ -803,6 +877,7 @@ public sealed class SheetView : UserControl
                 var cell = CellAt(new Point(Math.Max(point.X, RowHeaderWidth), Math.Max(point.Y, ColumnHeaderHeight)));
                 if (cell == lastDragCell) return;
                 lastDragCell = cell;
+                toggles = false;
                 _ = engine.Call("selectRange", new JsonObject
                 {
                     ["row"] = state.AnchorRow, ["column"] = state.AnchorColumn, ["endRow"] = cell.Row, ["endColumn"] = cell.Column,
@@ -836,12 +911,36 @@ public sealed class SheetView : UserControl
         }
     }
 
+    async void ShowFillTarget((int Row, int Column) cell)
+    {
+        var result = await engine.Call("fillTarget", new JsonObject { ["row"] = cell.Row, ["column"] = cell.Column }, quiet: true);
+        if (drag != DragKind.Fill || lastDragCell != cell || !result.Ok || result.Result.ValueKind != JsonValueKind.Array) return;
+        preview = CellRange.Parse(result.Result);
+        canvas.Invalidate();
+    }
+
     void OnPointerReleased(object sender, PointerRoutedEventArgs e)
     {
         var finished = drag;
+        var target = preview;
+        var toggle = toggles;
         drag = DragKind.None;
+        preview = null;
+        toggles = false;
         lastDragCell = (-1, -1);
         canvas.ReleasePointerCapture(e.Pointer);
+        if (finished == DragKind.Fill && target is { } fill)
+        {
+            _ = engine.Call("fill", new JsonObject { ["row"] = fill.Top, ["column"] = fill.Left, ["endRow"] = fill.Bottom, ["endColumn"] = fill.Right });
+        }
+        else if (finished == DragKind.Move && target is { } moved && state != null && (moved.Top != state.Selection.Top || moved.Left != state.Selection.Left))
+        {
+            _ = engine.Call("moveCells", new JsonObject { ["row"] = moved.Top, ["column"] = moved.Left, ["copy"] = IsDown(VirtualKey.Control) });
+        }
+        else if (finished == DragKind.Cells && toggle && state != null)
+        {
+            _ = engine.Call("toggleCheckbox", new JsonObject { ["row"] = state.ActiveRow, ["column"] = state.ActiveColumn });
+        }
         if (finished == DragKind.ResizeColumn)
         {
             _ = engine.Call("resizeColumn", new JsonObject { ["column"] = dragIndex, ["width"] = Math.Max(dragSize / zoom, 0) });

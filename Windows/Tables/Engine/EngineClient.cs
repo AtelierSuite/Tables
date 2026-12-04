@@ -122,7 +122,7 @@ public sealed class EngineState
     public int AnchorRow, AnchorColumn;
     public string Name = "";
     public string EditText = "";
-    public bool Bold, Italic, Underline, Strike, Wrap;
+    public bool Bold, Italic, Underline, Strike, Wrap, Checkbox;
     public string HorizontalAlignment = "automatic";
     public string VerticalAlignment = "bottom";
     public string? TextColor, Fill;
@@ -166,6 +166,7 @@ public sealed class EngineState
         state.HorizontalAlignment = style.GetProperty("h").GetString() ?? "automatic";
         state.VerticalAlignment = style.GetProperty("v").GetString() ?? "bottom";
         state.Indent = style.GetProperty("indent").GetInt32();
+        if (style.TryGetProperty("checkbox", out var checkbox)) state.Checkbox = checkbox.ValueKind == JsonValueKind.True;
         if (style.TryGetProperty("rotation", out var rotation)) state.Rotation = rotation.GetInt32();
         if (style.TryGetProperty("textColor", out var textColor) && textColor.ValueKind == JsonValueKind.String) state.TextColor = textColor.GetString();
         if (style.TryGetProperty("fill", out var fill) && fill.ValueKind == JsonValueKind.String) state.Fill = fill.GetString();
