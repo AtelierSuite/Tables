@@ -133,6 +133,7 @@ public sealed partial class MainWindow : Window
             Command("Mac.Menu.New", "new", "Ctrl+N"), Command("Windows.Menu.NewWindow", "newWindow", "Ctrl+Shift+N"), Command("Mac.Menu.Open", "open", "Ctrl+O"), recentItem, Line(),
             Command("Web.Menu.Save", "save", "Ctrl+S"), Command("Web.Menu.SaveAs", "saveAs", "Ctrl+Shift+S"),
             Sub("Mac.Menu.ExportTo", Command("Mac.Menu.Export.Workbook", "export:xlsx"), Command("Mac.Menu.Export.CSV", "export:csv"), Command("Mac.Menu.Export.TSV", "export:tsv")),
+            Line(), Command("Mac.Menu.PageSetup", "pageSetup"), Command("Mac.Menu.Print", "print", "Ctrl+P"),
             Line(), Command("Mac.Menu.Properties", "properties"),
             Line(), Command("Mac.Menu.Close", "close", "Alt+F4"));
 
@@ -742,6 +743,8 @@ public sealed partial class MainWindow : Window
                 if (Environment.ProcessPath is { } program) System.Diagnostics.Process.Start(program);
                 return;
             case "open": _ = Replacing(PickAndOpen); break;
+            case "print": _ = Print(); return;
+            case "pageSetup": _ = ShowPageSetup(); return;
             case "save": _ = Save(false); break;
             case "saveAs": _ = Save(true); break;
             case "close": RequestClose(); return;
