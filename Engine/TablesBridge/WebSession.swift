@@ -614,7 +614,7 @@ final class WebSession {
         paste(cells: cells)
     }
 
-    private func paste(cells: [[Cell]], comments: [[CellComment?]] = [], from source: CellAddress? = nil) {
+    func paste(cells: [[Cell]], comments: [[CellComment?]] = [], from source: CellAddress? = nil) {
         let index = activeIndex
         let origin = selection.normalized.start
         var lastRow = origin.row

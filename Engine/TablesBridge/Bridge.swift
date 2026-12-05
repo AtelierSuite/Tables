@@ -10,7 +10,7 @@ import TablesEngine
 final class Bridge {
     nonisolated(unsafe) static let shared = Bridge()
 
-    private var session = WebSession(document: WebDocument(fileName: "Untitled"))
+    var session = WebSession(document: WebDocument(fileName: "Untitled"))
 
     struct Failure: Error {
         var message: String
@@ -168,9 +168,11 @@ final class Bridge {
         case "freezeSelection": session.freezePanesAtSelection()
 
         // Clipboard
-        case "copy": return ["text": session.copySelection()]
-        case "cut": return ["text": session.cutSelection()]
-        case "paste": session.paste(text: r["text"] as? String)
+        case "copy", "cut":
+            let text = command == "cut" ? session.cutSelection() : session.copySelection()
+            if r["package"] as? Bool == true { output = session.clipboardPackage() }
+            return ["text": text]
+        case "paste": session.paste(text: r["text"] as? String, package: payload)
 
         // Fill and move
         case "fillTarget":
@@ -217,24 +219,24 @@ final class Bridge {
         case "state":
             return nil
         default:
-            throw Failure(message: "Unknown command \(command).")
+            return try performTool(command, r)
         }
         return nil
     }
 
     // MARK: - Arguments
 
-    private func number(_ value: Any?) -> Double? {
+    func number(_ value: Any?) -> Double? {
         (value as? Double) ?? (value as? Int).map(Double.init)
     }
 
-    private func address(_ r: [String: Any], _ rowKey: String = "row", _ columnKey: String = "column") throws -> CellAddress {
+    func address(_ r: [String: Any], _ rowKey: String = "row", _ columnKey: String = "column") throws -> CellAddress {
         guard let row = r[rowKey] as? Int, let column = r[columnKey] as? Int else { throw Failure(message: "No cell was given.") }
         return CellAddress(row: row, column: column)
     }
 
-    private func sheetID(_ r: [String: Any]) -> Worksheet.ID? {
-        (r["id"] as? String).flatMap(UUID.init(uuidString:))
+    func sheetID(_ r: [String: Any], _ key: String = "id") -> Worksheet.ID? {
+        (r[key] as? String).flatMap(UUID.init(uuidString:))
     }
 
     /// The sheet a request names, for drawing the other tables on a canvas;
@@ -243,7 +245,7 @@ final class Bridge {
         sheetID(r).flatMap { session.workbook[$0] } ?? session.activeSheet
     }
 
-    private func range(_ range: CellRange) -> [Int] {
+    func range(_ range: CellRange) -> [Int] {
         let box = range.normalized
         return [box.start.row, box.start.column, box.end.row, box.end.column]
     }
@@ -387,6 +389,16 @@ final class Bridge {
             "canUndo": session.canUndo,
             "canRedo": session.canRedo,
             "dirty": session.isDirty,
+            "flags": [
+                "link": sheet.hyperlinks[active] != nil,
+                "linked": session.workbook.hyperlink(at: active, onSheet: sheet.id) != nil,
+                "comment": sheet.comments[active].map { $0.kind == .note ? "note" : "thread" } ?? NSNull(),
+                "sheetProtected": sheet.isProtected, "workbookLocked": session.workbook.isStructureLocked,
+                "filter": sheet.autoFilter != nil, "filtering": sheet.autoFilter?.isFiltering == true,
+                "gridLines": sheet.showsGridLines, "headings": sheet.showsHeadings,
+                "zeros": sheet.showsZeros, "formulas": sheet.showsFormulas,
+                "dropDown": session.dropDownRule != nil, "validation": session.selectedDataValidation != nil,
+            ] as [String: Any],
             "versions": ["content": session.contentVersion, "layout": session.layoutVersion],
         ]
         if let message = session.message {
@@ -425,6 +437,8 @@ final class Bridge {
             "allowsFreeze": session.allowsFreezingPanes,
             "allowsInsertDelete": session.allowsInsertingAndDeleting,
             "allowsComments": session.allowsComments,
+            "allowsFiltering": session.allowsFiltering, "allowsValidation": session.allowsDataValidation,
+            "hasPivots": !document.workbook.pivotTables.isEmpty,
             "allowsLayingOutTables": session.allowsLayingOutTables,
             "allowsArrangingCanvases": session.allowsArrangingCanvases,
             "canvases": canvases(),
@@ -476,6 +490,8 @@ final class Bridge {
             "zoomScale": sheet.zoomScale,
             "chart": sheet.isChartSheet,
             "merges": sheet.mergedRanges.map(range),
+            "filter": filterLayout(of: sheet),
+            "outline": ["rows": outlineLayout(of: sheet, axis: .row), "columns": outlineLayout(of: sheet, axis: .column)],
         ]
     }
 
@@ -484,7 +500,11 @@ final class Bridge {
                           width: number(r["w"]) ?? 0, height: number(r["h"]) ?? 0)
         // The device pixels a sheet point comes to at the page's zoom, which
         // the tile's edges and lines are snapped to.
-        var renderer = Renderer(sheet: sheet(r), viewer: r["dark"] as? Bool == true ? .dark : .light,
+        var shown = sheet(r)
+        let prints = r["print"] as? Bool == true
+        // On paper the gridlines are the page setup's say, not the screen's.
+        if prints { shown.showsGridLines = session.workbook.printSetup(of: shown.id).page.printsGridlines }
+        var renderer = Renderer(sheet: shown, viewer: r["dark"] as? Bool == true && !prints ? .dark : .light,
                                 pixelScale: number(r["scale"]))
         var body: [String: Any] = ["ops": renderer.render(rect)]
         if let paper = renderer.paper { body["paper"] = paper }

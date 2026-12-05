@@ -33,11 +33,13 @@ if (-not $SkipStrings -and (-not $SkipEngine -or -not (Test-Path $stringsDir))) 
         (Join-Path $root "Web\strings\Localizable.xcstrings"),
         (Join-Path $root "Engine\TablesEngine\Localizable.xcstrings"),
         (Join-Path $root "Engine\TablesMacros\Localizable.xcstrings"),
-        (Join-Path $root "Apple\Shared\Resources\Localizable.xcstrings")
+        (Join-Path $root "Apple\Shared\Resources\Localizable.xcstrings"),
+        (Join-Path $windows "Tables\Localizable.xcstrings")
     ) -join ","
+    $functions = Join-Path $root "Apple\Shared\Resources\Functions.xcstrings"
     Invoke-Checked "swift" @(
         "run", "--package-path", (Join-Path $root "Web\engine\swift"), "--scratch-path", (Join-Path $build "swift-tools"),
-        "strings-tool", $stringsDir, "app=$catalogues"
+        "strings-tool", $stringsDir, "app=$catalogues", "functions=$functions"
     )
 }
 

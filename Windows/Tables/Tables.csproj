@@ -20,6 +20,12 @@
     <LangVersion>latest</LangVersion>
     <!-- Where build.ps1 puts TablesCore.dll and the Swift runtime for the architecture being built. -->
     <EngineDir Condition="'$(EngineDir)' == ''">$(MSBuildProjectDirectory)\..\build\engine\$(Platform)</EngineDir>
+    <!-- The version the Apple apps ship as, so every platform carries the same one. -->
+    <AppleProject>$(MSBuildProjectDirectory)\..\..\Apple\Tables.xcodeproj\project.pbxproj</AppleProject>
+    <Version Condition="'$(Version)' == '' and Exists('$(AppleProject)')">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(AppleProject)')), 'MARKETING_VERSION = ([0-9.]+);').Groups.get_Item(1).Value)</Version>
+    <Product>Tables</Product>
+    <AssemblyTitle>Tables</AssemblyTitle>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <StringsDir Condition="'$(StringsDir)' == ''">$(MSBuildProjectDirectory)\..\build\strings</StringsDir>
   </PropertyGroup>
   <ItemGroup>
@@ -32,5 +38,6 @@
     <Content Include="Assets\**\*.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(EngineDir)\*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(StringsDir)\*.json" Link="Strings\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\Apple\Shared\Resources\FunctionReference.json" Link="FunctionReference.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

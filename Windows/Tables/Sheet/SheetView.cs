@@ -49,6 +49,7 @@ public sealed class SheetView : UserControl
     readonly ScrollBar horizontal = new() { Orientation = Orientation.Horizontal, IndicatorMode = ScrollingIndicatorMode.MouseIndicator };
     readonly Canvas overlay = new();
     readonly TextBox editor = new();
+    readonly FormulaAssist assist;
     readonly OpPainter painter = new();
     readonly Dictionary<(int, int), Tile> tiles = new();
 
@@ -63,11 +64,14 @@ public sealed class SheetView : UserControl
     bool editing;
     bool syncingScroll;
 
-    enum DragKind { None, Cells, Columns, Rows, ResizeColumn, ResizeRow }
+    enum DragKind { None, Cells, Columns, Rows, ResizeColumn, ResizeRow, Fill, Move }
     DragKind drag;
     int dragIndex;
     double dragStart, dragSize;
     (int Row, int Column) lastDragCell = (-1, -1);
+    (int Row, int Column) grab;
+    CellRange? preview;
+    bool toggles;
 
     public event Action<string>? EditTextChanged;
     public event Action<double>? ZoomChanged;
@@ -75,6 +79,9 @@ public sealed class SheetView : UserControl
     public event Action<string>? CommandRequested;
     /// A right-click on a "cell", "column" or "row", at a point of this view.
     public event Action<string, Point>? ContextMenuRequested;
+    /// A click on the filter button of a column.
+    public event Action<int>? FilterRequested;
+    public event Action<Rect>? DropDownRequested;
     public bool IsEditing => editing;
     public double Zoom => zoom;
 
@@ -112,6 +119,7 @@ public sealed class SheetView : UserControl
             PlaceEditor();
         };
         editor.TextCompositionStarted += (_, _) => { if (!editing) BeginEditing(null); };
+        assist = new FormulaAssist(editor);
         editor.PreviewKeyDown += OnKeyDown;
         overlay.Children.Add(editor);
 
@@ -378,6 +386,7 @@ public sealed class SheetView : UserControl
                         ds.DrawImage(tile.Bitmap, target, tile.Bitmap.Bounds);
                     }
                 }
+                DrawFilterButtons(ds, pane);
                 DrawSelection(ds, pane, paper);
             }
         }
@@ -406,6 +415,131 @@ public sealed class SheetView : UserControl
         var handle = new Rect(selection.Right - 4.5, selection.Bottom - 4.5, 7, 7);
         ds.FillRectangle(new Rect(handle.X - 1, handle.Y - 1, 9, 9), paper);
         ds.FillRectangle(handle, accent);
+        if (state.DropDown)
+        {
+            var button = DropDownButton(pane);
+            ds.FillRoundedRectangle(button, 3, 3, palette.Header);
+            ds.DrawRoundedRectangle(button, 3, 3, palette.HeaderLine, 1);
+            DrawArrow(ds, button, palette.SecondaryText);
+        }
+        if (preview is { } target)
+        {
+            var rect = ToScreen(pane, metrics.Frame(target));
+            using var dashed = new CanvasStrokeStyle { DashStyle = CanvasDashStyle.Dash };
+            ds.DrawRectangle(new Rect(rect.X - 0.5, rect.Y - 0.5, rect.Width, rect.Height), accent, 2, dashed);
+        }
+    }
+
+    Rect DropDownButton(Pane pane)
+    {
+        var cell = ToScreen(pane, metrics!.Frame(state!.Selection));
+        var size = Math.Min(15 * zoom, Math.Max(cell.Height - 4, 4));
+        return new Rect(cell.Right - size - 3, cell.Y + (cell.Height - size) / 2, size, size);
+    }
+
+    bool DropDownVisible() => metrics != null && state is { DropDown: true } && state.Sheet == metrics.Sheet;
+
+    bool DropDownAt(Point point)
+    {
+        if (!DropDownVisible()) return false;
+        return Panes().Any(pane => pane.Clip.Contains(point) && DropDownButton(pane).Contains(point));
+    }
+
+    void DrawArrow(CanvasDrawingSession ds, Rect button, Color color)
+    {
+        var x = (float)(button.X + button.Width / 2);
+        var y = (float)(button.Y + button.Height / 2);
+        var size = (float)(3 * zoom);
+        using var path = new CanvasPathBuilder(ds);
+        path.BeginFigure(x - size, y - size / 2);
+        path.AddLine(x + size, y - size / 2);
+        path.AddLine(x, y + size * 0.8f);
+        path.EndFigure(CanvasFigureLoop.Closed);
+        using var arrow = CanvasGeometry.CreatePath(path);
+        ds.FillGeometry(arrow, color);
+    }
+
+    const double OutlineButtonSize = 11;
+
+    /// The fold buttons of the outline groups, each on its summary line's header.
+    IEnumerable<(Rect Button, bool Rows, SheetMetrics.OutlineGroup Group)> OutlineButtons()
+    {
+        if (metrics == null || !metrics.ShowsHeadings) yield break;
+        foreach (var rows in new[] { true, false })
+        {
+            var axis = rows ? metrics.Rows : metrics.Columns;
+            var seen = new HashSet<int>();
+            foreach (var group in rows ? metrics.RowGroups : metrics.ColumnGroups)
+            {
+                var line = Math.Clamp(group.Summary, 0, axis.Count - 1);
+                if (axis.Length(line) <= 0 || !seen.Add(line)) continue;
+                var frame = rows ? metrics.CellFrame(line, 0) : metrics.CellFrame(0, line);
+                foreach (var pane in Panes())
+                {
+                    var cell = ToScreen(pane, frame);
+                    if (rows)
+                    {
+                        if (pane.Clip.X > RowHeaderWidth + 1 || cell.Bottom < pane.Clip.Y || cell.Y > pane.Clip.Bottom) continue;
+                        if (cell.Y + (cell.Height - OutlineButtonSize) / 2 < pane.Clip.Y) continue;
+                        yield return (new Rect(2, cell.Y + (cell.Height - OutlineButtonSize) / 2, OutlineButtonSize, OutlineButtonSize), true, group);
+                    }
+                    else
+                    {
+                        if (pane.Clip.Y > ColumnHeaderHeight + 1 || cell.Right < pane.Clip.X || cell.X > pane.Clip.Right) continue;
+                        if (cell.X + 2 < pane.Clip.X) continue;
+                        yield return (new Rect(cell.X + 2, (ColumnHeaderHeight - OutlineButtonSize) / 2, OutlineButtonSize, OutlineButtonSize), false, group);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    void DrawOutlineButtons(CanvasDrawingSession ds)
+    {
+        foreach (var (button, _, group) in OutlineButtons())
+        {
+            ds.FillRectangle(button, palette.Header);
+            ds.DrawRectangle(new Rect(button.X + 0.5, button.Y + 0.5, button.Width - 1, button.Height - 1), palette.SecondaryText, 1);
+            float x = (float)(button.X + button.Width / 2), y = (float)(button.Y + button.Height / 2);
+            ds.DrawLine(x - 3, y, x + 3, y, palette.SecondaryText, 1);
+            if (group.Collapsed) ds.DrawLine(x, y - 3, x, y + 3, palette.SecondaryText, 1);
+        }
+    }
+
+    Rect FilterButton(Pane pane, int column)
+    {
+        var cell = ToScreen(pane, metrics!.CellFrame(metrics.FilterRow, column));
+        var size = Math.Min(15 * zoom, Math.Max(cell.Height - 4, 4));
+        return new Rect(cell.Right - size - 3, cell.Y + (cell.Height - size) / 2, size, size);
+    }
+
+    void DrawFilterButtons(CanvasDrawingSession ds, Pane pane)
+    {
+        if (metrics == null || metrics.FilterRow < 0) return;
+        foreach (var column in metrics.FilterButtons)
+        {
+            if (metrics.Columns.Length(column) <= 0 || metrics.Rows.Length(metrics.FilterRow) <= 0) continue;
+            var button = FilterButton(pane, column);
+            var active = metrics.FilterActive.Contains(column);
+            ds.FillRoundedRectangle(button, 3, 3, active ? palette.Accent : palette.Header);
+            ds.DrawRoundedRectangle(button, 3, 3, active ? palette.Accent : palette.HeaderLine, 1);
+            DrawArrow(ds, button, active ? palette.OnAccent : palette.SecondaryText);
+        }
+    }
+
+    int FilterColumnAt(Point point)
+    {
+        if (metrics == null || metrics.FilterRow < 0) return -1;
+        foreach (var pane in Panes())
+        {
+            if (!pane.Clip.Contains(point)) continue;
+            foreach (var column in metrics.FilterButtons)
+            {
+                if (FilterButton(pane, column).Contains(point)) return column;
+            }
+        }
+        return -1;
     }
 
     void DrawFrozenLines(CanvasDrawingSession ds)
@@ -480,6 +614,7 @@ public sealed class SheetView : UserControl
                 }
             }
         }
+        DrawOutlineButtons(ds);
         ds.FillRectangle(0, 0, (float)headerWidth, (float)headerHeight, palette.Header);
         ds.DrawLine(0, (float)headerHeight - 0.5f, (float)ViewWidth, (float)headerHeight - 0.5f, palette.HeaderLine, 1);
         ds.DrawLine((float)headerWidth - 0.5f, 0, (float)headerWidth - 0.5f, (float)ViewHeight, palette.HeaderLine, 1);
@@ -621,10 +756,29 @@ public sealed class SheetView : UserControl
     {
         if (state == null) return;
         bool control = IsDown(VirtualKey.Control), shift = IsDown(VirtualKey.Shift), alt = IsDown(VirtualKey.Menu);
-        if (alt) return;
+        if (alt)
+        {
+            if (e.Key == VirtualKey.Down && !editing && DropDownVisible())
+            {
+                DropDownRequested?.Invoke(ToScreen(Panes().First(), metrics!.Frame(state.Selection)));
+                e.Handled = true;
+            }
+            else if (shift && e.Key is VirtualKey.Right or VirtualKey.Left && metrics != null && !editing)
+            {
+                var columns = state.Selection.Top == 0 && state.Selection.Bottom >= metrics.Rows.Count - 1;
+                _ = engine.Call(e.Key == VirtualKey.Right ? "group" : "ungroup", new JsonObject { ["axis"] = columns ? "column" : "row" });
+                e.Handled = true;
+            }
+            return;
+        }
 
         if (editing)
         {
+            if (assist.HandleKey(e.Key))
+            {
+                e.Handled = true;
+                return;
+            }
             switch (e.Key)
             {
                 case VirtualKey.Enter: CommitEditing(shift ? "up" : "down"); e.Handled = true; break;
@@ -652,12 +806,25 @@ public sealed class SheetView : UserControl
                 BeginEditing(state.EditText);
                 e.Handled = true;
                 return;
+            case VirtualKey.F3 when shift:
+                CommandRequested?.Invoke("functions");
+                e.Handled = true;
+                return;
             case VirtualKey.Delete:
                 _ = engine.Call("clear");
                 e.Handled = true;
                 return;
             case VirtualKey.Back:
                 BeginEditing("");
+                e.Handled = true;
+                return;
+            case VirtualKey.Space when state.Checkbox:
+                _ = engine.Call("toggleCheckbox", new JsonObject { ["row"] = state.ActiveRow, ["column"] = state.ActiveColumn });
+                e.Handled = true;
+                return;
+            case VirtualKey.PageDown when control:
+            case VirtualKey.PageUp when control:
+                CommandRequested?.Invoke(e.Key == VirtualKey.PageDown ? "nextSheet" : "previousSheet");
                 e.Handled = true;
                 return;
             case VirtualKey.PageDown:
@@ -683,19 +850,33 @@ public sealed class SheetView : UserControl
             case VirtualKey.U: CommandRequested?.Invoke("underline"); break;
             case VirtualKey.S: CommandRequested?.Invoke(shift ? "saveAs" : "save"); break;
             case VirtualKey.O: CommandRequested?.Invoke("open"); break;
-            case VirtualKey.N: CommandRequested?.Invoke("new"); break;
+            case VirtualKey.P: CommandRequested?.Invoke("print"); break;
+            case VirtualKey.N: CommandRequested?.Invoke(shift ? "newWindow" : "new"); break;
+            case VirtualKey.F: CommandRequested?.Invoke("find"); break;
+            case VirtualKey.H: CommandRequested?.Invoke("find"); break;
+            case VirtualKey.K: CommandRequested?.Invoke("link"); break;
             default: return;
         }
         e.Handled = true;
     }
 
+    const string CellsFormat = "Tables.Cells";
+
     public async void Copy(bool cut)
     {
-        var result = await engine.Call(cut ? "cut" : "copy");
+        var result = await engine.Call(cut ? "cut" : "copy", new JsonObject { ["package"] = true });
         if (!result.Ok || !result.Result.TryGetProperty("text", out var text)) return;
         var package = new DataPackage();
         package.SetText(text.GetString() ?? "");
+        if (result.Payload is { Length: > 0 } cells)
+        {
+            var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            await stream.WriteAsync(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsBuffer(cells));
+            stream.Seek(0);
+            package.SetData(CellsFormat, stream);
+        }
         Clipboard.SetContent(package);
+        Clipboard.Flush();
     }
 
     public async void Paste()
@@ -703,7 +884,15 @@ public sealed class SheetView : UserControl
         var content = Clipboard.GetContent();
         if (!content.Contains(StandardDataFormats.Text)) return;
         var text = await content.GetTextAsync();
-        await engine.Call("paste", new JsonObject { ["text"] = text });
+        byte[]? cells = null;
+        if (content.Contains(CellsFormat) && await content.GetDataAsync(CellsFormat) is Windows.Storage.Streams.IRandomAccessStream stream)
+        {
+            cells = new byte[stream.Size];
+            using var reader = new Windows.Storage.Streams.DataReader(stream.GetInputStreamAt(0));
+            await reader.LoadAsync((uint)stream.Size);
+            reader.ReadBytes(cells);
+        }
+        await engine.Call("paste", new JsonObject { ["text"] = text }, cells);
     }
 
     // MARK: - Pointer
@@ -729,6 +918,27 @@ public sealed class SheetView : UserControl
         return (Hit.Cell, 0);
     }
 
+    enum SelectionPart { None, Handle, Border }
+
+    /// The fill handle at the selection's corner, or its outline, which carries the cells elsewhere.
+    SelectionPart SelectionHit(Point point)
+    {
+        if (state == null || metrics == null || state.Ranges.Count != 1 || state.Sheet != metrics.Sheet) return SelectionPart.None;
+        var selection = state.Selection;
+        foreach (var pane in Panes())
+        {
+            if (!pane.Clip.Contains(point)) continue;
+            var rect = ToScreen(pane, metrics.Frame(selection));
+            if (Math.Abs(point.X - rect.Right) <= 6 && Math.Abs(point.Y - rect.Bottom) <= 6) return SelectionPart.Handle;
+            var whole = selection.Top == 0 && selection.Bottom >= metrics.Rows.Count - 1 || selection.Left == 0 && selection.Right >= metrics.Columns.Count - 1;
+            if (whole) return SelectionPart.None;
+            var outer = new Rect(rect.X - 3, rect.Y - 3, rect.Width + 6, rect.Height + 6);
+            var inner = new Rect(rect.X + 3, rect.Y + 3, Math.Max(rect.Width - 6, 0), Math.Max(rect.Height - 6, 0));
+            return outer.Contains(point) && !inner.Contains(point) ? SelectionPart.Border : SelectionPart.None;
+        }
+        return SelectionPart.None;
+    }
+
     void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         if (metrics == null || state == null) return;
@@ -739,6 +949,16 @@ public sealed class SheetView : UserControl
         var point = pointer.Position;
         var (kind, index) = HitTest(point);
         bool shift = IsDown(VirtualKey.Shift), control = IsDown(VirtualKey.Control);
+        if (kind is Hit.RowHeader or Hit.ColumnHeader)
+        {
+            foreach (var (button, rows, group) in OutlineButtons())
+            {
+                if (!button.Contains(point)) continue;
+                _ = engine.Call("toggleOutline", new JsonObject { ["axis"] = rows ? "row" : "column", ["summary"] = group.Summary, ["level"] = group.Level });
+                e.Handled = true;
+                return;
+            }
+        }
         switch (kind)
         {
             case Hit.Corner:
@@ -768,9 +988,38 @@ public sealed class SheetView : UserControl
                 break;
             case Hit.Cell:
             {
+                var filtered = FilterColumnAt(point);
+                if (filtered >= 0)
+                {
+                    FilterRequested?.Invoke(filtered);
+                    e.Handled = true;
+                    return;
+                }
+                if (DropDownAt(point))
+                {
+                    DropDownRequested?.Invoke(ToScreen(Panes().First(pane => pane.Clip.Contains(point)), metrics.Frame(state.Selection)));
+                    e.Handled = true;
+                    return;
+                }
                 var (row, column) = CellAt(point);
+                var part = shift || control ? SelectionPart.None : SelectionHit(point);
+                preview = null;
+                lastDragCell = (-1, -1);
+                if (part == SelectionPart.Handle)
+                {
+                    drag = DragKind.Fill;
+                    break;
+                }
+                if (part == SelectionPart.Border)
+                {
+                    var selection = state.Selection;
+                    drag = DragKind.Move;
+                    grab = (Math.Clamp(row, selection.Top, selection.Bottom) - selection.Top, Math.Clamp(column, selection.Left, selection.Right) - selection.Left);
+                    break;
+                }
                 drag = DragKind.Cells;
                 lastDragCell = (row, column);
+                toggles = state.Checkbox && !shift && !control && state.Ranges.Count == 1 && row == state.ActiveRow && column == state.ActiveColumn;
                 _ = engine.Call("select", new JsonObject { ["row"] = row, ["column"] = column, ["extend"] = shift, ["add"] = control && !shift });
                 break;
             }
@@ -790,12 +1039,36 @@ public sealed class SheetView : UserControl
             case DragKind.None:
             {
                 var (kind, _) = HitTest(point);
+                var part = kind == Hit.Cell ? SelectionHit(point) : SelectionPart.None;
                 ProtectedCursor = InputSystemCursor.Create(kind switch
                 {
                     Hit.ColumnEdge => InputSystemCursorShape.SizeWestEast,
                     Hit.RowEdge => InputSystemCursorShape.SizeNorthSouth,
+                    _ when part == SelectionPart.Handle => InputSystemCursorShape.Cross,
+                    _ when part == SelectionPart.Border => InputSystemCursorShape.SizeAll,
                     _ => InputSystemCursorShape.Arrow,
                 });
+                return;
+            }
+            case DragKind.Fill:
+            {
+                var cell = CellAt(new Point(Math.Max(point.X, RowHeaderWidth), Math.Max(point.Y, ColumnHeaderHeight)));
+                if (cell == lastDragCell) return;
+                lastDragCell = cell;
+                ShowFillTarget(cell);
+                return;
+            }
+            case DragKind.Move:
+            {
+                var cell = CellAt(new Point(Math.Max(point.X, RowHeaderWidth), Math.Max(point.Y, ColumnHeaderHeight)));
+                if (cell == lastDragCell) return;
+                lastDragCell = cell;
+                var selection = state.Selection;
+                int rows = selection.Bottom - selection.Top, columns = selection.Right - selection.Left;
+                var row = Math.Clamp(cell.Row - grab.Row, 0, Math.Max(metrics.Rows.Count - 1 - rows, 0));
+                var column = Math.Clamp(cell.Column - grab.Column, 0, Math.Max(metrics.Columns.Count - 1 - columns, 0));
+                preview = new CellRange(row, column, row + rows, column + columns);
+                canvas.Invalidate();
                 return;
             }
             case DragKind.Cells:
@@ -803,6 +1076,7 @@ public sealed class SheetView : UserControl
                 var cell = CellAt(new Point(Math.Max(point.X, RowHeaderWidth), Math.Max(point.Y, ColumnHeaderHeight)));
                 if (cell == lastDragCell) return;
                 lastDragCell = cell;
+                toggles = false;
                 _ = engine.Call("selectRange", new JsonObject
                 {
                     ["row"] = state.AnchorRow, ["column"] = state.AnchorColumn, ["endRow"] = cell.Row, ["endColumn"] = cell.Column,
@@ -836,12 +1110,36 @@ public sealed class SheetView : UserControl
         }
     }
 
+    async void ShowFillTarget((int Row, int Column) cell)
+    {
+        var result = await engine.Call("fillTarget", new JsonObject { ["row"] = cell.Row, ["column"] = cell.Column }, quiet: true);
+        if (drag != DragKind.Fill || lastDragCell != cell || !result.Ok || result.Result.ValueKind != JsonValueKind.Array) return;
+        preview = CellRange.Parse(result.Result);
+        canvas.Invalidate();
+    }
+
     void OnPointerReleased(object sender, PointerRoutedEventArgs e)
     {
         var finished = drag;
+        var target = preview;
+        var toggle = toggles;
         drag = DragKind.None;
+        preview = null;
+        toggles = false;
         lastDragCell = (-1, -1);
         canvas.ReleasePointerCapture(e.Pointer);
+        if (finished == DragKind.Fill && target is { } fill)
+        {
+            _ = engine.Call("fill", new JsonObject { ["row"] = fill.Top, ["column"] = fill.Left, ["endRow"] = fill.Bottom, ["endColumn"] = fill.Right });
+        }
+        else if (finished == DragKind.Move && target is { } moved && state != null && (moved.Top != state.Selection.Top || moved.Left != state.Selection.Left))
+        {
+            _ = engine.Call("moveCells", new JsonObject { ["row"] = moved.Top, ["column"] = moved.Left, ["copy"] = IsDown(VirtualKey.Control) });
+        }
+        else if (finished == DragKind.Cells && toggle && state != null)
+        {
+            _ = engine.Call("toggleCheckbox", new JsonObject { ["row"] = state.ActiveRow, ["column"] = state.ActiveColumn });
+        }
         if (finished == DragKind.ResizeColumn)
         {
             _ = engine.Call("resizeColumn", new JsonObject { ["column"] = dragIndex, ["width"] = Math.Max(dragSize / zoom, 0) });
