@@ -157,6 +157,7 @@ public sealed partial class MainWindow : Window
         var borders = Sub("Mac.Menu.Borders");
         foreach (var (preset, key) in BorderPresets) borders.Items.Add(Item(Loc.T(key), () => Border(preset)));
         numberFormatsItem.Text = Loc.T("Toolbar.NumberFormat");
+        BuildRulesMenu();
         var format = Bar("Mac.Menu.Format",
             Command("Toolbar.Bold", "bold", "Ctrl+B"), Command("Toolbar.Italic", "italic", "Ctrl+I"), Command("Toolbar.Underline", "underline", "Ctrl+U"),
             Command("Toolbar.Strikethrough", "strike"), Line(),
@@ -166,7 +167,7 @@ public sealed partial class MainWindow : Window
                 Command("Alignment.Horizontal.Right", "align:trailing"), Command("Alignment.Horizontal.Automatic", "align:automatic"), Line(),
                 Command("Alignment.Vertical.Top", "valign:top"), Command("Alignment.Vertical.Middle", "valign:middle"), Command("Alignment.Vertical.Bottom", "valign:bottom"), Line(),
                 Command("Format.Alignment.WrapText", "wrap"), Command("Mac.Menu.IncreaseIndent", "indent"), Command("Mac.Menu.DecreaseIndent", "outdent")),
-            numberFormatsItem, borders, Command("Mac.Menu.NoFill", "noFill"), Line(),
+            numberFormatsItem, borders, Command("Mac.Menu.NoFill", "noFill"), rulesItem, Line(),
             Command("Format.Merge.Merge", "merge"), Command("Format.Merge.Unmerge", "unmerge"), Line(),
             Command("CellMenu.ResetFormatting", "clearFormatting"));
 
@@ -255,7 +256,7 @@ public sealed partial class MainWindow : Window
         foreach (var item in filterItems) item.IsEnabled = state.HasFilter;
         foreach (var item in new[] { gridLinesItem, headingsItem, zerosItem, formulasItem }) item.IsEnabled = Allows("allowsFreeze");
         pivotsItem.IsEnabled = Allows("hasPivots");
-        validationItem.IsEnabled = Allows("allowsValidation");
+        validationItem.IsEnabled = rulesItem.IsEnabled = Allows("allowsValidation");
         protectSheetItem.IsEnabled = protectWorkbookItem.IsEnabled = comments;
     }
 
