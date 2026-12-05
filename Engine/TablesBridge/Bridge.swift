@@ -168,9 +168,11 @@ final class Bridge {
         case "freezeSelection": session.freezePanesAtSelection()
 
         // Clipboard
-        case "copy": return ["text": session.copySelection()]
-        case "cut": return ["text": session.cutSelection()]
-        case "paste": session.paste(text: r["text"] as? String)
+        case "copy", "cut":
+            let text = command == "cut" ? session.cutSelection() : session.copySelection()
+            if r["package"] as? Bool == true { output = session.clipboardPackage() }
+            return ["text": text]
+        case "paste": session.paste(text: r["text"] as? String, package: payload)
 
         // Fill and move
         case "fillTarget":
