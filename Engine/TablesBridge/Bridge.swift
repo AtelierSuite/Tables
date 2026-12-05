@@ -500,7 +500,11 @@ final class Bridge {
                           width: number(r["w"]) ?? 0, height: number(r["h"]) ?? 0)
         // The device pixels a sheet point comes to at the page's zoom, which
         // the tile's edges and lines are snapped to.
-        var renderer = Renderer(sheet: sheet(r), viewer: r["dark"] as? Bool == true ? .dark : .light,
+        var shown = sheet(r)
+        let prints = r["print"] as? Bool == true
+        // On paper the gridlines are the page setup's say, not the screen's.
+        if prints { shown.showsGridLines = session.workbook.printSetup(of: shown.id).page.printsGridlines }
+        var renderer = Renderer(sheet: shown, viewer: r["dark"] as? Bool == true && !prints ? .dark : .light,
                                 pixelScale: number(r["scale"]))
         var body: [String: Any] = ["ops": renderer.render(rect)]
         if let paper = renderer.paper { body["paper"] = paper }

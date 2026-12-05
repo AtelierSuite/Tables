@@ -21,7 +21,7 @@ extension Bridge {
                 rules.swapAt(index, target)
             }
         default:
-            throw Failure(message: "Unknown command \(command).")
+            return try performPrint(command, r)
         }
         return nil
     }
