@@ -859,13 +859,23 @@ public sealed class SheetView : UserControl
         e.Handled = true;
     }
 
+    const string CellsFormat = "Tables.Cells";
+
     public async void Copy(bool cut)
     {
-        var result = await engine.Call(cut ? "cut" : "copy");
+        var result = await engine.Call(cut ? "cut" : "copy", new JsonObject { ["package"] = true });
         if (!result.Ok || !result.Result.TryGetProperty("text", out var text)) return;
         var package = new DataPackage();
         package.SetText(text.GetString() ?? "");
+        if (result.Payload is { Length: > 0 } cells)
+        {
+            var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            await stream.WriteAsync(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsBuffer(cells));
+            stream.Seek(0);
+            package.SetData(CellsFormat, stream);
+        }
         Clipboard.SetContent(package);
+        Clipboard.Flush();
     }
 
     public async void Paste()
@@ -873,7 +883,15 @@ public sealed class SheetView : UserControl
         var content = Clipboard.GetContent();
         if (!content.Contains(StandardDataFormats.Text)) return;
         var text = await content.GetTextAsync();
-        await engine.Call("paste", new JsonObject { ["text"] = text });
+        byte[]? cells = null;
+        if (content.Contains(CellsFormat) && await content.GetDataAsync(CellsFormat) is Windows.Storage.Streams.IRandomAccessStream stream)
+        {
+            cells = new byte[stream.Size];
+            using var reader = new Windows.Storage.Streams.DataReader(stream.GetInputStreamAt(0));
+            await reader.LoadAsync((uint)stream.Size);
+            reader.ReadBytes(cells);
+        }
+        await engine.Call("paste", new JsonObject { ["text"] = text }, cells);
     }
 
     // MARK: - Pointer
