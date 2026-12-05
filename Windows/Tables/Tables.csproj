@@ -32,5 +32,6 @@
     <Content Include="Assets\**\*.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(EngineDir)\*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(StringsDir)\*.json" Link="Strings\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\Apple\Shared\Resources\FunctionReference.json" Link="FunctionReference.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

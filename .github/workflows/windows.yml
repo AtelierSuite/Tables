@@ -13,7 +13,8 @@ on:
       - "Windows/**"
       - "Engine/**"
       - "Web/strings/Localizable.xcstrings"
-      - "Apple/Shared/Resources/Localizable.xcstrings"
+      - "Apple/Shared/Resources/*.xcstrings"
+      - "Apple/Shared/Resources/FunctionReference.json"
       - "Web/engine/swift/**"
       - ".github/workflows/windows.yml"
   pull_request:
@@ -21,7 +22,8 @@ on:
       - "Windows/**"
       - "Engine/**"
       - "Web/strings/Localizable.xcstrings"
-      - "Apple/Shared/Resources/Localizable.xcstrings"
+      - "Apple/Shared/Resources/*.xcstrings"
+      - "Apple/Shared/Resources/FunctionReference.json"
       - "Web/engine/swift/**"
       - ".github/workflows/windows.yml"
   workflow_dispatch:
@@ -82,7 +84,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: Windows/build/strings
-          key: windows-strings-${{ hashFiles('Web/strings/Localizable.xcstrings', 'Engine/TablesEngine/Localizable.xcstrings', 'Engine/TablesMacros/Localizable.xcstrings', 'Apple/Shared/Resources/Localizable.xcstrings', 'Windows/Tables/Localizable.xcstrings') }}
+          key: windows-strings-${{ hashFiles('Web/strings/Localizable.xcstrings', 'Engine/TablesEngine/Localizable.xcstrings', 'Engine/TablesMacros/Localizable.xcstrings', 'Apple/Shared/Resources/Localizable.xcstrings', 'Apple/Shared/Resources/Functions.xcstrings', 'Windows/Tables/Localizable.xcstrings') }}
 
       - name: Restore Swift toolchain
         if: steps.engine-cache.outputs.cache-hit != 'true' || steps.strings-cache.outputs.cache-hit != 'true'

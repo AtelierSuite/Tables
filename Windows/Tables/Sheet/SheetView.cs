@@ -49,6 +49,7 @@ public sealed class SheetView : UserControl
     readonly ScrollBar horizontal = new() { Orientation = Orientation.Horizontal, IndicatorMode = ScrollingIndicatorMode.MouseIndicator };
     readonly Canvas overlay = new();
     readonly TextBox editor = new();
+    readonly FormulaAssist assist;
     readonly OpPainter painter = new();
     readonly Dictionary<(int, int), Tile> tiles = new();
 
@@ -118,6 +119,7 @@ public sealed class SheetView : UserControl
             PlaceEditor();
         };
         editor.TextCompositionStarted += (_, _) => { if (!editing) BeginEditing(null); };
+        assist = new FormulaAssist(editor);
         editor.PreviewKeyDown += OnKeyDown;
         overlay.Children.Add(editor);
 
@@ -772,6 +774,11 @@ public sealed class SheetView : UserControl
 
         if (editing)
         {
+            if (assist.HandleKey(e.Key))
+            {
+                e.Handled = true;
+                return;
+            }
             switch (e.Key)
             {
                 case VirtualKey.Enter: CommitEditing(shift ? "up" : "down"); e.Handled = true; break;
@@ -797,6 +804,10 @@ public sealed class SheetView : UserControl
         {
             case VirtualKey.F2:
                 BeginEditing(state.EditText);
+                e.Handled = true;
+                return;
+            case VirtualKey.F3 when shift:
+                CommandRequested?.Invoke("functions");
                 e.Handled = true;
                 return;
             case VirtualKey.Delete:

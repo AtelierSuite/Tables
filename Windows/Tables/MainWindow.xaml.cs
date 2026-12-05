@@ -144,6 +144,8 @@ public sealed partial class MainWindow : Window
 
         var functions = Sub("Toolbar.InsertFunction");
         foreach (var name in Aggregates) functions.Items.Add(Item(name, () => Aggregate(name)));
+        functions.Items.Add(new MenuFlyoutSeparator());
+        functions.Items.Add(Item(Loc.T("FunctionReference.Title") + "…", () => _ = ShowFunctions(), "Shift+F3"));
         var insert = Bar("Mac.Menu.Insert",
             Command("HeaderMenu.Row.InsertAbove", "insertRowAbove"), Command("HeaderMenu.Row.InsertBelow", "insertRowBelow"), Command("HeaderMenu.Row.AddAtEnd", "addRow"), Line(),
             Command("HeaderMenu.Column.InsertBefore", "insertColumnBefore"), Command("HeaderMenu.Column.InsertAfter", "insertColumnAfter"), Command("HeaderMenu.Column.AddAtEnd", "addColumn"), Line(),
@@ -326,9 +328,14 @@ public sealed partial class MainWindow : Window
             if (syncing || FormulaBox.FocusState == FocusState.Unfocused) return;
             grid.SetEditText(FormulaBox.Text);
         };
+        var assist = new FormulaAssist(FormulaBox);
         FormulaBox.PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == VirtualKey.Enter || e.Key == VirtualKey.Tab)
+            if (assist.HandleKey(e.Key))
+            {
+                e.Handled = true;
+            }
+            else if (e.Key == VirtualKey.Enter || e.Key == VirtualKey.Tab)
             {
                 grid.CommitEditing(e.Key == VirtualKey.Enter ? "down" : "right");
                 grid.FocusGrid();
@@ -759,6 +766,7 @@ public sealed partial class MainWindow : Window
             case "comment": _ = ShowComment(false); return;
             case "note": _ = ShowComment(true); return;
             case "names": _ = ShowNames(); return;
+            case "functions": _ = ShowFunctions(); return;
             case "protectSheet": _ = ToggleProtection(false); return;
             case "protectWorkbook": _ = ToggleProtection(true); return;
             case "properties": _ = ShowProperties(); return;
