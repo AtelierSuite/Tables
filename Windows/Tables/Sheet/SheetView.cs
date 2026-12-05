@@ -850,7 +850,7 @@ public sealed class SheetView : UserControl
             case VirtualKey.U: CommandRequested?.Invoke("underline"); break;
             case VirtualKey.S: CommandRequested?.Invoke(shift ? "saveAs" : "save"); break;
             case VirtualKey.O: CommandRequested?.Invoke("open"); break;
-            case VirtualKey.N: CommandRequested?.Invoke("new"); break;
+            case VirtualKey.N: CommandRequested?.Invoke(shift ? "newWindow" : "new"); break;
             case VirtualKey.F: CommandRequested?.Invoke("find"); break;
             case VirtualKey.H: CommandRequested?.Invoke("find"); break;
             case VirtualKey.K: CommandRequested?.Invoke("link"); break;

@@ -130,7 +130,7 @@ public sealed partial class MainWindow : Window
 
         ShowRecents();
         var file = Bar("Mac.Menu.File",
-            Command("Mac.Menu.New", "new", "Ctrl+N"), Command("Mac.Menu.Open", "open", "Ctrl+O"), recentItem, Line(),
+            Command("Mac.Menu.New", "new", "Ctrl+N"), Command("Windows.Menu.NewWindow", "newWindow", "Ctrl+Shift+N"), Command("Mac.Menu.Open", "open", "Ctrl+O"), recentItem, Line(),
             Command("Web.Menu.Save", "save", "Ctrl+S"), Command("Web.Menu.SaveAs", "saveAs", "Ctrl+Shift+S"),
             Sub("Mac.Menu.ExportTo", Command("Mac.Menu.Export.Workbook", "export:xlsx"), Command("Mac.Menu.Export.CSV", "export:csv"), Command("Mac.Menu.Export.TSV", "export:tsv")),
             Line(), Command("Mac.Menu.Properties", "properties"),
@@ -738,6 +738,9 @@ public sealed partial class MainWindow : Window
         switch (command)
         {
             case "new": _ = Replacing(NewDocument); break;
+            case "newWindow":
+                if (Environment.ProcessPath is { } program) System.Diagnostics.Process.Start(program);
+                return;
             case "open": _ = Replacing(PickAndOpen); break;
             case "save": _ = Save(false); break;
             case "saveAs": _ = Save(true); break;
