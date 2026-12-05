@@ -135,7 +135,7 @@ public sealed class EngineState
     public bool CanUndo, CanRedo, CanMerge, CanUnmerge, Dirty;
     public int ContentVersion, LayoutVersion;
     public string? Message;
-    public bool HasLink, IsLinked, SheetProtected, WorkbookLocked, HasFilter, Filtering, GridLines = true, Headings = true, Zeros = true, Formulas;
+    public bool HasLink, IsLinked, SheetProtected, WorkbookLocked, HasFilter, Filtering, DropDown, HasValidation, GridLines = true, Headings = true, Zeros = true, Formulas;
     public string? Comment;
 
     public static EngineState Parse(JsonElement e)
@@ -193,6 +193,8 @@ public sealed class EngineState
             state.WorkbookLocked = On("workbookLocked");
             state.HasFilter = On("filter");
             state.Filtering = On("filtering");
+            state.DropDown = On("dropDown");
+            state.HasValidation = On("validation");
             state.GridLines = On("gridLines");
             state.Headings = On("headings");
             state.Zeros = On("zeros");

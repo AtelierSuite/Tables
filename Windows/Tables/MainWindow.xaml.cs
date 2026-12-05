@@ -61,6 +61,7 @@ public sealed partial class MainWindow : Window
         grid.CommandRequested += Run;
         grid.ContextMenuRequested += ShowContextMenu;
         grid.FilterRequested += column => _ = ShowFilter(column);
+        grid.DropDownRequested += cell => _ = ShowDropDown(cell);
         grid.EditTextChanged += text =>
         {
             if (FormulaBox.FocusState != FocusState.Unfocused) return;
@@ -177,7 +178,8 @@ public sealed partial class MainWindow : Window
                 Tracked(filterItems, Command("Filter.Show", "filter")), Tracked(filterItems, Command("Filter.ClearAll", "clearFilters"))),
             Sub("Windows.Menu.Group",
                 Command("Outline.GroupRows", "group:row"), Command("Outline.UngroupRows", "ungroup:row"), Line(),
-                Command("Outline.GroupColumns", "group:column"), Command("Outline.UngroupColumns", "ungroup:column")),
+                Command("Outline.GroupColumns", "group:column"), Command("Outline.UngroupColumns", "ungroup:column"), Line(),
+                Command("Outline.Collapse", "fold:true"), Command("Outline.Expand", "fold:false")),
             Command("HeaderMenu.Column.FitToContents", "fitColumns"), Line(),
             Sub("Windows.Menu.Sheet",
                 Command("SheetTabBar.Menu.Rename", "renameSheet"), Command("SheetTabBar.Menu.Duplicate", "duplicateSheet"),
@@ -185,6 +187,7 @@ public sealed partial class MainWindow : Window
             Command("Mac.Menu.PreviousSheet", "previousSheet", "Ctrl+PgUp"), Command("Mac.Menu.NextSheet", "nextSheet", "Ctrl+PgDn"));
 
         var tools = Bar("Mac.Menu.Tools",
+            Configure(validationItem, "DataValidation.Title", "validation"), Line(),
             Configure(pivotsItem, "Mac.Menu.RefreshPivotTables", "refreshPivots"), Line(),
             Configure(protectSheetItem, "Protection.ProtectSheet", "protectSheet"), Configure(protectWorkbookItem, "Protection.ProtectWorkbook", "protectWorkbook"));
 
@@ -250,6 +253,7 @@ public sealed partial class MainWindow : Window
         foreach (var item in filterItems) item.IsEnabled = state.HasFilter;
         foreach (var item in new[] { gridLinesItem, headingsItem, zerosItem, formulasItem }) item.IsEnabled = Allows("allowsFreeze");
         pivotsItem.IsEnabled = Allows("hasPivots");
+        validationItem.IsEnabled = Allows("allowsValidation");
         protectSheetItem.IsEnabled = protectWorkbookItem.IsEnabled = comments;
     }
 
@@ -745,6 +749,10 @@ public sealed partial class MainWindow : Window
             case "sortDescending": _ = engine.Call("sort", new JsonObject { ["ascending"] = false }); break;
             case "sort": _ = ShowSort(); return;
             case "filter": _ = ShowFilter(); return;
+            case "validation": _ = ShowValidation(); return;
+            case "fold:true": case "fold:false":
+                foreach (var axis in new[] { "row", "column" }) _ = engine.Call("foldOutline", new JsonObject { ["axis"] = axis, ["collapse"] = command == "fold:true" });
+                break;
             case "find": ShowFind(); return;
             case "link": _ = EditLink(); return;
             case "followLink": _ = FollowLink(); break;
