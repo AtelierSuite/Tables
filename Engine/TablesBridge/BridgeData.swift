@@ -21,7 +21,7 @@ extension Bridge {
         case "foldOutline":
             session.foldOutline(collapsing: r["collapse"] as? Bool ?? true, axis: axis(r))
         default:
-            throw Failure(message: "Unknown command \(command).")
+            return try performRules(command, r)
         }
         return nil
     }
