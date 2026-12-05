@@ -26,7 +26,7 @@ public sealed partial class MainWindow
         replaceBox.PlaceholderText = Loc.T("Find.ReplacePlaceholder");
         Button Tool(string glyph, string key, Action action)
         {
-            var button = new Button { Content = new FontIcon { Glyph = glyph, FontSize = 12 }, Padding = new Thickness(8, 6, 8, 6) };
+            var button = new Button { Content = new FontIcon { Glyph = glyph, FontSize = 12 }, Padding = new Thickness(0), Width = 32, Height = 32 };
             ToolTipService.SetToolTip(button, Loc.T(key));
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, Loc.T(key));
             button.Click += (_, _) => action();
@@ -49,7 +49,7 @@ public sealed partial class MainWindow
         findLookIn[0].IsChecked = true;
         findCase.Click += (_, _) => _ = Search(true);
         findWhole.Click += (_, _) => _ = Search(true);
-        var more = new Button { Content = new FontIcon { Glyph = "", FontSize = 12 }, Padding = new Thickness(8, 6, 8, 6), Flyout = options };
+        var more = new Button { Content = new FontIcon { Glyph = "", FontSize = 12 }, Padding = new Thickness(0), Width = 32, Height = 32, Flyout = options };
 
         var replace = new Button { Content = Loc.T("Find.Replace") };
         var replaceAll = new Button { Content = Loc.T("Find.ReplaceAll") };
