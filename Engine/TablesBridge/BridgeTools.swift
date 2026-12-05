@@ -110,7 +110,7 @@ extension Bridge {
             try session.refreshPivotTables()
 
         default:
-            throw Failure(message: "Unknown command \(command).")
+            return try performData(command, r)
         }
         return nil
     }

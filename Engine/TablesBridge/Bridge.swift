@@ -395,6 +395,7 @@ final class Bridge {
                 "filter": sheet.autoFilter != nil, "filtering": sheet.autoFilter?.isFiltering == true,
                 "gridLines": sheet.showsGridLines, "headings": sheet.showsHeadings,
                 "zeros": sheet.showsZeros, "formulas": sheet.showsFormulas,
+                "dropDown": session.dropDownRule != nil, "validation": session.selectedDataValidation != nil,
             ] as [String: Any],
             "versions": ["content": session.contentVersion, "layout": session.layoutVersion],
         ]
@@ -434,7 +435,7 @@ final class Bridge {
             "allowsFreeze": session.allowsFreezingPanes,
             "allowsInsertDelete": session.allowsInsertingAndDeleting,
             "allowsComments": session.allowsComments,
-            "allowsFiltering": session.allowsFiltering,
+            "allowsFiltering": session.allowsFiltering, "allowsValidation": session.allowsDataValidation,
             "hasPivots": !document.workbook.pivotTables.isEmpty,
             "allowsLayingOutTables": session.allowsLayingOutTables,
             "allowsArrangingCanvases": session.allowsArrangingCanvases,
@@ -488,6 +489,7 @@ final class Bridge {
             "chart": sheet.isChartSheet,
             "merges": sheet.mergedRanges.map(range),
             "filter": filterLayout(of: sheet),
+            "outline": ["rows": outlineLayout(of: sheet, axis: .row), "columns": outlineLayout(of: sheet, axis: .column)],
         ]
     }
 
