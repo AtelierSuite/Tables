@@ -127,8 +127,9 @@ public sealed partial class MainWindow : Window
             return bar;
         }
 
+        ShowRecents();
         var file = Bar("Mac.Menu.File",
-            Command("Mac.Menu.New", "new", "Ctrl+N"), Command("Mac.Menu.Open", "open", "Ctrl+O"), Line(),
+            Command("Mac.Menu.New", "new", "Ctrl+N"), Command("Mac.Menu.Open", "open", "Ctrl+O"), recentItem, Line(),
             Command("Web.Menu.Save", "save", "Ctrl+S"), Command("Web.Menu.SaveAs", "saveAs", "Ctrl+Shift+S"),
             Sub("Mac.Menu.ExportTo", Command("Mac.Menu.Export.Workbook", "export:xlsx"), Command("Mac.Menu.Export.CSV", "export:csv"), Command("Mac.Menu.Export.TSV", "export:tsv")),
             Line(), Command("Mac.Menu.Properties", "properties"),
@@ -929,6 +930,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         documentPath = path;
+        NoteRecent(path);
         await RefreshLayout();
     }
 
@@ -993,6 +995,7 @@ public sealed partial class MainWindow : Window
             return false;
         }
         documentPath = path;
+        NoteRecent(path);
         await engine.Call("rename", new JsonObject { ["name"] = Path.GetFileName(path) });
         await RefreshInfo();
         return true;
