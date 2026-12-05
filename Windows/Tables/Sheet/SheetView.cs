@@ -78,6 +78,8 @@ public sealed class SheetView : UserControl
     public event Action<string>? CommandRequested;
     /// A right-click on a "cell", "column" or "row", at a point of this view.
     public event Action<string, Point>? ContextMenuRequested;
+    /// A click on the filter button of a column.
+    public event Action<int>? FilterRequested;
     public bool IsEditing => editing;
     public double Zoom => zoom;
 
@@ -381,6 +383,7 @@ public sealed class SheetView : UserControl
                         ds.DrawImage(tile.Bitmap, target, tile.Bitmap.Bounds);
                     }
                 }
+                DrawFilterButtons(ds, pane);
                 DrawSelection(ds, pane, paper);
             }
         }
@@ -415,6 +418,50 @@ public sealed class SheetView : UserControl
             using var dashed = new CanvasStrokeStyle { DashStyle = CanvasDashStyle.Dash };
             ds.DrawRectangle(new Rect(rect.X - 0.5, rect.Y - 0.5, rect.Width, rect.Height), accent, 2, dashed);
         }
+    }
+
+    Rect FilterButton(Pane pane, int column)
+    {
+        var cell = ToScreen(pane, metrics!.CellFrame(metrics.FilterRow, column));
+        var size = Math.Min(15 * zoom, Math.Max(cell.Height - 4, 4));
+        return new Rect(cell.Right - size - 3, cell.Y + (cell.Height - size) / 2, size, size);
+    }
+
+    void DrawFilterButtons(CanvasDrawingSession ds, Pane pane)
+    {
+        if (metrics == null || metrics.FilterRow < 0) return;
+        foreach (var column in metrics.FilterButtons)
+        {
+            if (metrics.Columns.Length(column) <= 0 || metrics.Rows.Length(metrics.FilterRow) <= 0) continue;
+            var button = FilterButton(pane, column);
+            var active = metrics.FilterActive.Contains(column);
+            ds.FillRoundedRectangle(button, 3, 3, active ? palette.Accent : palette.Header);
+            ds.DrawRoundedRectangle(button, 3, 3, active ? palette.Accent : palette.HeaderLine, 1);
+            var x = (float)(button.X + button.Width / 2);
+            var y = (float)(button.Y + button.Height / 2);
+            var size = (float)(3 * zoom);
+            using var path = new CanvasPathBuilder(ds);
+            path.BeginFigure(x - size, y - size / 2);
+            path.AddLine(x + size, y - size / 2);
+            path.AddLine(x, y + size * 0.8f);
+            path.EndFigure(CanvasFigureLoop.Closed);
+            using var arrow = CanvasGeometry.CreatePath(path);
+            ds.FillGeometry(arrow, active ? palette.OnAccent : palette.SecondaryText);
+        }
+    }
+
+    int FilterColumnAt(Point point)
+    {
+        if (metrics == null || metrics.FilterRow < 0) return -1;
+        foreach (var pane in Panes())
+        {
+            if (!pane.Clip.Contains(point)) continue;
+            foreach (var column in metrics.FilterButtons)
+            {
+                if (FilterButton(pane, column).Contains(point)) return column;
+            }
+        }
+        return -1;
     }
 
     void DrawFrozenLines(CanvasDrawingSession ds)
@@ -702,6 +749,9 @@ public sealed class SheetView : UserControl
             case VirtualKey.S: CommandRequested?.Invoke(shift ? "saveAs" : "save"); break;
             case VirtualKey.O: CommandRequested?.Invoke("open"); break;
             case VirtualKey.N: CommandRequested?.Invoke("new"); break;
+            case VirtualKey.F: CommandRequested?.Invoke("find"); break;
+            case VirtualKey.H: CommandRequested?.Invoke("find"); break;
+            case VirtualKey.K: CommandRequested?.Invoke("link"); break;
             default: return;
         }
         e.Handled = true;
@@ -807,6 +857,13 @@ public sealed class SheetView : UserControl
                 break;
             case Hit.Cell:
             {
+                var filtered = FilterColumnAt(point);
+                if (filtered >= 0)
+                {
+                    FilterRequested?.Invoke(filtered);
+                    e.Handled = true;
+                    return;
+                }
                 var (row, column) = CellAt(point);
                 var part = shift || control ? SelectionPart.None : SelectionHit(point);
                 preview = null;

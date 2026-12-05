@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -56,10 +55,12 @@ public sealed partial class MainWindow : Window
         BuildMenus();
         BuildToolbar();
         BuildFormulaBar();
+        BuildFindBar();
 
         engine.StateChanged += OnState;
         grid.CommandRequested += Run;
         grid.ContextMenuRequested += ShowContextMenu;
+        grid.FilterRequested += column => _ = ShowFilter(column);
         grid.EditTextChanged += text =>
         {
             if (FormulaBox.FocusState != FocusState.Unfocused) return;
@@ -106,6 +107,9 @@ public sealed partial class MainWindow : Window
     MenuFlyoutItem Command(string key, string command, string? shortcut = null) => Item(Loc.T(key), () => Run(command), shortcut);
 
     readonly MenuFlyoutSubItem numberFormatsItem = new(), hiddenSheetsItem = new();
+    readonly ToggleMenuFlyoutItem gridLinesItem = new(), headingsItem = new(), zerosItem = new(), formulasItem = new(), filterItem = new();
+    readonly MenuFlyoutItem protectSheetItem = new(), protectWorkbookItem = new(), pivotsItem = new();
+    readonly List<MenuFlyoutItem> linkItems = new(), commentItems = new(), filterItems = new();
 
     void BuildMenus()
     {
@@ -127,19 +131,24 @@ public sealed partial class MainWindow : Window
             Command("Mac.Menu.New", "new", "Ctrl+N"), Command("Mac.Menu.Open", "open", "Ctrl+O"), Line(),
             Command("Web.Menu.Save", "save", "Ctrl+S"), Command("Web.Menu.SaveAs", "saveAs", "Ctrl+Shift+S"),
             Sub("Mac.Menu.ExportTo", Command("Mac.Menu.Export.Workbook", "export:xlsx"), Command("Mac.Menu.Export.CSV", "export:csv"), Command("Mac.Menu.Export.TSV", "export:tsv")),
+            Line(), Command("Mac.Menu.Properties", "properties"),
             Line(), Command("Mac.Menu.Close", "close", "Alt+F4"));
 
         var edit = Bar("Mac.Menu.Edit",
             Command("Toolbar.Undo", "undo", "Ctrl+Z"), Command("Toolbar.Redo", "redo", "Ctrl+Y"), Line(),
             Command("CellMenu.Cut", "cut", "Ctrl+X"), Command("CellMenu.Copy", "copy", "Ctrl+C"), Command("CellMenu.Paste", "paste", "Ctrl+V"), Line(),
-            Command("Mac.Menu.SelectAll", "selectAll", "Ctrl+A"), Command("Mac.Menu.ClearContents", "clear", "Del"));
+            Command("Mac.Menu.SelectAll", "selectAll", "Ctrl+A"), Command("Mac.Menu.ClearContents", "clear", "Del"), Line(),
+            Command("Mac.Menu.Find", "find", "Ctrl+F"));
 
         var functions = Sub("Toolbar.InsertFunction");
         foreach (var name in Aggregates) functions.Items.Add(Item(name, () => Aggregate(name)));
         var insert = Bar("Mac.Menu.Insert",
             Command("HeaderMenu.Row.InsertAbove", "insertRowAbove"), Command("HeaderMenu.Row.InsertBelow", "insertRowBelow"), Command("HeaderMenu.Row.AddAtEnd", "addRow"), Line(),
             Command("HeaderMenu.Column.InsertBefore", "insertColumnBefore"), Command("HeaderMenu.Column.InsertAfter", "insertColumnAfter"), Command("HeaderMenu.Column.AddAtEnd", "addColumn"), Line(),
-            Command("Mac.Menu.NewSheet", "addSheet"), functions);
+            Command("Mac.Menu.NewSheet", "addSheet"), functions, Command("Mac.Menu.Names", "names"), Line(),
+            Tracked(commentItems, Command("CellMenu.NewComment", "comment")), Tracked(commentItems, Command("CellMenu.NewNote", "note")), Line(),
+            Tracked(linkItems, Command("Hyperlink.Menu.Edit", "link", "Ctrl+K")), Tracked(linkItems, Command("Hyperlink.Menu.Open", "followLink")),
+            Tracked(linkItems, Command("Hyperlink.Remove", "removeLinks")));
 
         var borders = Sub("Mac.Menu.Borders");
         foreach (var (preset, key) in BorderPresets) borders.Items.Add(Item(Loc.T(key), () => Border(preset)));
@@ -161,10 +170,22 @@ public sealed partial class MainWindow : Window
         var table = Bar("Mac.Menu.Table",
             Command("HeaderMenu.Row.Delete", "deleteRows"), Command("HeaderMenu.Column.Delete", "deleteColumns"), Line(),
             Command("HeaderMenu.Row.Hide", "hideRows"), Command("HeaderMenu.Column.Hide", "hideColumns"), Command("Mac.Menu.UnhideAll", "unhideAll"), Line(),
+            Sub("CellMenu.SortAndFilter",
+                Command("Sort.Ascending", "sortAscending"), Command("Sort.Descending", "sortDescending"), Command("Sort.Custom", "sort"), Line(),
+                Toggle(filterItem, "Mac.Menu.Filter", isOn => { if (isOn != (engine.State?.HasFilter ?? false)) Run("toggleFilter"); }),
+                Tracked(filterItems, Command("Filter.Show", "filter")), Tracked(filterItems, Command("Filter.ClearAll", "clearFilters"))),
+            Sub("Windows.Menu.Group",
+                Command("Outline.GroupRows", "group:row"), Command("Outline.UngroupRows", "ungroup:row"), Line(),
+                Command("Outline.GroupColumns", "group:column"), Command("Outline.UngroupColumns", "ungroup:column")),
             Command("HeaderMenu.Column.FitToContents", "fitColumns"), Line(),
-            Command("SheetTabBar.Menu.Rename", "renameSheet"), Command("SheetTabBar.Menu.Duplicate", "duplicateSheet"),
-            Command("SheetTabBar.Menu.Hide", "hideSheet"), Command("SheetTabBar.Menu.Delete", "deleteSheet"), hiddenSheetsItem, Line(),
+            Sub("Windows.Menu.Sheet",
+                Command("SheetTabBar.Menu.Rename", "renameSheet"), Command("SheetTabBar.Menu.Duplicate", "duplicateSheet"),
+                Command("SheetTabBar.Menu.Hide", "hideSheet"), Command("SheetTabBar.Menu.Delete", "deleteSheet"), hiddenSheetsItem),
             Command("Mac.Menu.PreviousSheet", "previousSheet", "Ctrl+PgUp"), Command("Mac.Menu.NextSheet", "nextSheet", "Ctrl+PgDn"));
+
+        var tools = Bar("Mac.Menu.Tools",
+            Configure(pivotsItem, "Mac.Menu.RefreshPivotTables", "refreshPivots"), Line(),
+            Configure(protectSheetItem, "Protection.ProtectSheet", "protectSheet"), Configure(protectWorkbookItem, "Protection.ProtectWorkbook", "protectWorkbook"));
 
         var appearance = Sub("Web.Menu.Appearance");
         foreach (var (key, theme) in new[] { ("Web.Appearance.System", ElementTheme.Default), ("Web.Appearance.Light", ElementTheme.Light), ("Web.Appearance.Dark", ElementTheme.Dark) })
@@ -176,9 +197,59 @@ public sealed partial class MainWindow : Window
             Sub("Mac.Menu.FreezePanes",
                 Command("Mac.Menu.FreezeTopRow", "freezeTopRow"), Command("Mac.Menu.FreezeFirstColumn", "freezeFirstColumn"),
                 Command("Mac.Menu.FreezeAtSelection", "freezeSelection"), Command("Mac.Menu.Unfreeze", "unfreeze")),
+            Line(), Toggle(gridLinesItem, "View.GridLines", isOn => ToggleView("gridLines", isOn)), Toggle(headingsItem, "View.Headings", isOn => ToggleView("headings", isOn)),
+            Toggle(zerosItem, "View.ShowZeros", isOn => ToggleView("zeros", isOn)), Toggle(formulasItem, "View.ShowFormulas", isOn => ToggleView("formulas", isOn)), Line(),
             Command("Mac.Menu.ShowInspector", "toggleInspector"), appearance);
 
-        foreach (var item in new[] { file, edit, insert, format, table, view }) Menu.Items.Add(item);
+        foreach (var item in new[] { file, edit, insert, format, table, tools, view }) Menu.Items.Add(item);
+    }
+
+    static MenuFlyoutItem Tracked(List<MenuFlyoutItem> group, MenuFlyoutItem item)
+    {
+        group.Add(item);
+        return item;
+    }
+
+    MenuFlyoutItem Configure(MenuFlyoutItem item, string key, string command)
+    {
+        item.Text = Loc.T(key);
+        item.Click += (_, _) => Run(command);
+        return item;
+    }
+
+    ToggleMenuFlyoutItem Toggle(ToggleMenuFlyoutItem item, string key, Action<bool> changed)
+    {
+        item.Text = Loc.T(key);
+        item.Click += (_, _) =>
+        {
+            changed(item.IsChecked);
+            grid.FocusGrid();
+        };
+        return item;
+    }
+
+    /// Ticks and titles that follow the sheet in front and the selected cell.
+    void ShowMenuState(EngineState state)
+    {
+        gridLinesItem.IsChecked = state.GridLines;
+        headingsItem.IsChecked = state.Headings;
+        zerosItem.IsChecked = state.Zeros;
+        formulasItem.IsChecked = state.Formulas;
+        filterItem.IsChecked = state.HasFilter;
+        protectSheetItem.Text = Loc.T(state.SheetProtected ? "Protection.UnprotectSheet" : "Protection.ProtectSheet");
+        protectWorkbookItem.Text = Loc.T(state.WorkbookLocked ? "Protection.UnprotectWorkbook" : "Protection.ProtectWorkbook");
+        if (info.ValueKind != JsonValueKind.Object) return;
+        bool Allows(string key) => info.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.True;
+        var comments = Allows("allowsComments");
+        foreach (var item in commentItems) item.IsEnabled = comments;
+        linkItems[0].IsEnabled = comments;
+        linkItems[1].IsEnabled = state.IsLinked;
+        linkItems[2].IsEnabled = state.HasLink;
+        filterItem.IsEnabled = Allows("allowsFiltering");
+        foreach (var item in filterItems) item.IsEnabled = state.HasFilter;
+        foreach (var item in new[] { gridLinesItem, headingsItem, zerosItem, formulasItem }) item.IsEnabled = Allows("allowsFreeze");
+        pivotsItem.IsEnabled = Allows("hasPivots");
+        protectSheetItem.IsEnabled = protectWorkbookItem.IsEnabled = comments;
     }
 
     static readonly (string Preset, string Key)[] BorderPresets =
@@ -270,7 +341,7 @@ public sealed partial class MainWindow : Window
         {
             if (e.Key == VirtualKey.Enter)
             {
-                GoTo(NameBox.Text);
+                _ = GoTo(NameBox.Text);
                 grid.FocusGrid();
                 e.Handled = true;
             }
@@ -294,6 +365,7 @@ public sealed partial class MainWindow : Window
     void OnState(EngineState state)
     {
         inspector.Update(state);
+        ShowMenuState(state);
         syncing = true;
         UndoButton.IsEnabled = state.CanUndo;
         RedoButton.IsEnabled = state.CanRedo;
@@ -365,6 +437,7 @@ public sealed partial class MainWindow : Window
         fileName = info.GetProperty("fileName").GetString() ?? "";
         ShowTitle(engine.State?.Dirty ?? false);
         ShowFormatting();
+        if (engine.State is { } current) ShowMenuState(current);
         syncing = true;
         SheetTabs.Items.Clear();
         hiddenSheetsItem.Items.Clear();
@@ -546,6 +619,26 @@ public sealed partial class MainWindow : Window
                 Call("CellMenu.ResetFormatting", "clearFormatting");
                 if (state?.CanMerge == true) Call("Format.Merge.Merge", "merge");
                 if (state?.CanUnmerge == true) Call("Format.Merge.Unmerge", "unmerge");
+                Separator();
+                Add("Sort.Ascending", () => Run("sortAscending"));
+                Add("Sort.Descending", () => Run("sortDescending"));
+                if (info.GetProperty("allowsComments").GetBoolean())
+                {
+                    Separator();
+                    if (state?.Comment == null)
+                    {
+                        Add("CellMenu.NewComment", () => Run("comment"));
+                        Add("CellMenu.NewNote", () => Run("note"));
+                    }
+                    else
+                    {
+                        Add("CellMenu.ShowComment", () => Run("comment"));
+                        Add("CellMenu.DeleteComment", () => Run("deleteComments"));
+                    }
+                    Add(state?.HasLink == true ? "Hyperlink.Menu.EditExisting" : "Hyperlink.Menu.Add", () => Run("link"));
+                    if (state?.IsLinked == true) Add("Hyperlink.Menu.Open", () => Run("followLink"));
+                    if (state?.HasLink == true) Add("Hyperlink.Remove", () => Run("removeLinks"));
+                }
                 break;
             case "column":
                 Call("HeaderMenu.Column.Hide", "hideColumns", new JsonObject { ["hidden"] = true });
@@ -643,8 +736,23 @@ public sealed partial class MainWindow : Window
                 break;
             case "undo": case "redo": case "selectAll": case "clear": case "addSheet": case "freezeSelection":
             case "merge": case "unmerge": case "clearFormatting": case "deleteRows": case "deleteColumns": case "unhideAll":
+            case "toggleFilter": case "clearFilters": case "removeLinks": case "deleteComments":
                 _ = engine.Call(command);
                 break;
+            case "refreshPivots": _ = Try(command); break;
+            case "sortAscending": _ = engine.Call("sort", new JsonObject { ["ascending"] = true }); break;
+            case "sortDescending": _ = engine.Call("sort", new JsonObject { ["ascending"] = false }); break;
+            case "sort": _ = ShowSort(); return;
+            case "filter": _ = ShowFilter(); return;
+            case "find": ShowFind(); return;
+            case "link": _ = EditLink(); return;
+            case "followLink": _ = FollowLink(); break;
+            case "comment": _ = ShowComment(false); return;
+            case "note": _ = ShowComment(true); return;
+            case "names": _ = ShowNames(); return;
+            case "protectSheet": _ = ToggleProtection(false); return;
+            case "protectWorkbook": _ = ToggleProtection(true); return;
+            case "properties": _ = ShowProperties(); return;
             case "cut": grid.Copy(true); break;
             case "copy": grid.Copy(false); break;
             case "paste": grid.Paste(); break;
@@ -697,6 +805,11 @@ public sealed partial class MainWindow : Window
                 {
                     _ = engine.Call("style", new JsonObject { ["v"] = command["valign:".Length..] });
                 }
+                else if (command.StartsWith("group:") || command.StartsWith("ungroup:"))
+                {
+                    var parts = command.Split(':');
+                    _ = engine.Call(parts[0], new JsonObject { ["axis"] = parts[1] });
+                }
                 else if (command.StartsWith("export:"))
                 {
                     _ = Export(command["export:".Length..]);
@@ -720,19 +833,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    void GoTo(string reference)
+    /// Goes to a cell, a range, a place on another sheet or a name.
+    async Task GoTo(string reference)
     {
-        var match = Regex.Match(reference.Trim().ToUpperInvariant(), @"^([A-Z]{1,3})(\d{1,7})(?::([A-Z]{1,3})(\d{1,7}))?$");
-        if (!match.Success)
-        {
-            NameBox.Text = engine.State?.Name ?? "";
-            return;
-        }
-        static int Column(string letters) => letters.Aggregate(0, (sum, letter) => sum * 26 + (letter - 'A' + 1)) - 1;
-        int row = int.Parse(match.Groups[2].Value) - 1, column = Column(match.Groups[1].Value);
-        int endRow = match.Groups[3].Success ? int.Parse(match.Groups[4].Value) - 1 : row;
-        int endColumn = match.Groups[3].Success ? Column(match.Groups[3].Value) : column;
-        _ = engine.Call("selectRange", new JsonObject { ["row"] = row, ["column"] = column, ["endRow"] = endRow, ["endColumn"] = endColumn });
+        var result = await engine.Call("goTo", new JsonObject { ["text"] = reference });
+        if (!result.Ok) NameBox.Text = engine.State?.Name ?? "";
     }
 
     // MARK: - Documents

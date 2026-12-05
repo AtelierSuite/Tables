@@ -87,6 +87,8 @@ public sealed class SheetMetrics
     public readonly int FrozenRows, FrozenColumns;
     public readonly bool ShowsHeadings;
     public readonly List<CellRange> Merges = new();
+    public readonly int FilterRow = -1;
+    public readonly HashSet<int> FilterButtons = new(), FilterActive = new();
 
     public SheetMetrics(JsonElement layout)
     {
@@ -97,6 +99,12 @@ public sealed class SheetMetrics
         FrozenColumns = layout.GetProperty("frozenColumns").GetInt32();
         ShowsHeadings = layout.GetProperty("showsHeadings").GetBoolean();
         foreach (var merge in layout.GetProperty("merges").EnumerateArray()) Merges.Add(CellRange.Parse(merge));
+        if (layout.TryGetProperty("filter", out var filter) && filter.ValueKind == JsonValueKind.Object)
+        {
+            FilterRow = CellRange.Parse(filter.GetProperty("range")).Top;
+            foreach (var column in filter.GetProperty("buttons").EnumerateArray()) FilterButtons.Add(column.GetInt32());
+            foreach (var column in filter.GetProperty("active").EnumerateArray()) FilterActive.Add(column.GetInt32());
+        }
     }
 
     public double FrozenWidth => Columns.Start(FrozenColumns);

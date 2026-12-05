@@ -135,6 +135,8 @@ public sealed class EngineState
     public bool CanUndo, CanRedo, CanMerge, CanUnmerge, Dirty;
     public int ContentVersion, LayoutVersion;
     public string? Message;
+    public bool HasLink, IsLinked, SheetProtected, WorkbookLocked, HasFilter, Filtering, GridLines = true, Headings = true, Zeros = true, Formulas;
+    public string? Comment;
 
     public static EngineState Parse(JsonElement e)
     {
@@ -182,6 +184,21 @@ public sealed class EngineState
         state.ContentVersion = versions.GetProperty("content").GetInt32();
         state.LayoutVersion = versions.GetProperty("layout").GetInt32();
         if (e.TryGetProperty("message", out var message)) state.Message = message.GetString();
+        if (e.TryGetProperty("flags", out var flags))
+        {
+            bool On(string key) => flags.TryGetProperty(key, out var flag) && flag.ValueKind == JsonValueKind.True;
+            state.HasLink = On("link");
+            state.IsLinked = On("linked");
+            state.SheetProtected = On("sheetProtected");
+            state.WorkbookLocked = On("workbookLocked");
+            state.HasFilter = On("filter");
+            state.Filtering = On("filtering");
+            state.GridLines = On("gridLines");
+            state.Headings = On("headings");
+            state.Zeros = On("zeros");
+            state.Formulas = On("formulas");
+            if (flags.TryGetProperty("comment", out var comment) && comment.ValueKind == JsonValueKind.String) state.Comment = comment.GetString();
+        }
         return state;
     }
 }
