@@ -18,7 +18,7 @@ public enum XLSXReader {
         let theme = parseTheme(entries)
         let sharedStrings = RichTextParts.stringTable(
             entries["xl/sharedStrings.xml"], theme: theme, styleSheet: entries["xl/styles.xml"])
-        let styles = parseStyles(entries["xl/styles.xml"], theme: theme)
+        let (styles, namedStyles) = parseStyles(entries["xl/styles.xml"], theme: theme)
         let styleSheetElements = preservedStyleSheetElements(entries["xl/styles.xml"])
         let hasDifferentialFormats = styleSheetElements.contains { $0.name == "dxfs" }
         let differentialStyles = parseDifferentialStyles(entries["xl/styles.xml"], theme: theme)
@@ -123,6 +123,7 @@ public enum XLSXReader {
         var workbook = Workbook(sheets: sheets, definedNames: parseDefinedNames(workbookXML, sheets: sheets))
         workbook.themeAccentColors = theme.accentColors
         workbook.codeName = workbookXML.firstChild(named: "workbookPr")?.attribute("codeName")
+        workbook.cellStyles = namedStyles
         workbook.settings = workbookSettings(workbookXML, sheets: sheets)
         workbook.canvases = CanvasPart.canvases(
             entries: entries,
@@ -215,6 +216,8 @@ public enum XLSXReader {
         )
         preserved.styleSheetElements = styleSheetElements
         keepExternalLinks(workbookXML: workbookXML, entries: entries, into: &preserved, report: &report)
+        preserved.workbookExtensions = workbookExtensions(workbookXML: workbookXML, entries: entries, preserved: preserved)
+        keepValueMetadata(entries: entries, into: &preserved, report: &report)
 
         // An anchor whose picture or chart part did not survive goes too.
         var keptAnchor = false
@@ -269,6 +272,78 @@ public enum XLSXReader {
                         workbookRelationships: entries["xl/_rels/workbook.xml.rels"], sheetPaths: sheetPaths)
         workbook.recalculate()
         return workbook
+    }
+
+    /// Keeps the rich values cells point at, pictures in cells among them,
+    /// only while both the metadata naming them and every part holding them
+    /// survive: a `vm` into a table that is gone is a damaged file.
+    private static func keepValueMetadata(
+        entries: [String: Data], into preserved: inout PreservedPackage, report: inout UnsupportedFeatureReport
+    ) {
+        let richParts = entries.keys.filter { $0.hasPrefix("xl/richData/") && !PackagePreservation.isRelationshipsPart($0) }
+        let metadata = valueMetadata(entries[FormulaPlan.metadataPath])
+        if let metadata, richParts.allSatisfy({ preserved.parts[$0] != nil }) {
+            preserved.valueMetadata = metadata
+            return
+        }
+        guard !richParts.isEmpty || metadata != nil else { return }
+        for path in preserved.parts.keys where path.hasPrefix("xl/richData/") {
+            preserved.parts[path] = nil
+            preserved.contentTypeOverrides["/" + path] = nil
+        }
+        preserved.workbookRelationships.removeAll { $0.target.hasPrefix("richData/") }
+        report.record(.cellPictures, isPreserved: false)
+    }
+
+    /// The parts of `xl/metadata.xml` behind cells' `vm`. Metadata for cube
+    /// functions, which names strings and MDX the writer has no place for, is not kept.
+    private static func valueMetadata(_ data: Data?) -> ValueMetadata? {
+        guard let data, let root = try? XMLLite.parse(data),
+              let blocks = root.firstChild(named: "valueMetadata"),
+              root.firstChild(named: "metadataStrings") == nil, root.firstChild(named: "mdxMetadata") == nil,
+              let blocksXML = XMLLite.serialize(blocks) else { return nil }
+        let typeElements = root.firstChild(named: "metadataTypes")?.children(named: "metadataType") ?? []
+        let types = typeElements.compactMap { XMLLite.serialize($0) }
+        let futures = root.children(named: "futureMetadata").filter { $0.attribute("name") != "XLDAPR" }
+        let futureXML = futures.compactMap { XMLLite.serialize($0) }
+        guard types.count == typeElements.count, futureXML.count == futures.count else { return nil }
+        return ValueMetadata(
+            types: types, typeNames: typeElements.map { $0.attribute("name") ?? "" }, futureMetadata: futureXML,
+            blocks: blocksXML, blockCount: blocks.children(named: "bk").count)
+    }
+
+    /// The workbook's `<extLst>` entries that are not written from the model,
+    /// each kept only while every part it names is.
+    private static func workbookExtensions(
+        workbookXML: XMLElement, entries: [String: Data], preserved: PreservedPackage
+    ) -> [WorkbookExtension] {
+        var targets: [String: String] = [:]
+        for entry in PackagePreservation.relationships(in: entries["xl/_rels/workbook.xml.rels"]) {
+            guard let id = entry.id, let path = PackagePreservation.packagePath(of: entry, relativeTo: "xl") else { continue }
+            targets[id] = path
+        }
+        let written: Set<String> = [SlicerCache.pivotExtensionURI, SlicerCache.tableExtensionURI]
+        return workbookXML.firstChild(named: "extLst")?.children(named: "ext").compactMap { ext in
+            guard let uri = ext.attribute("uri"), !written.contains(uri) else { return nil }
+            var named: [String: String] = [:]
+            var complete = true
+            func collect(_ element: XMLElement) {
+                for (key, value) in element.qualifiedAttributes where key.contains(":") && !key.hasPrefix("xmlns") {
+                    let prefix = String(key.prefix { $0 != ":" })
+                    guard element.sourceNamespaceBinding(forPrefix: prefix) == WorkbookExtension.relationshipsNamespace
+                    else { continue }
+                    if let path = targets[value], preserved.parts[path] != nil {
+                        named[value] = path
+                    } else {
+                        complete = false
+                    }
+                }
+                element.children.forEach(collect)
+            }
+            collect(ext)
+            guard complete, let xml = XMLLite.serialize(ext) else { return nil }
+            return WorkbookExtension(uri: uri, xml: xml, targets: named)
+        } ?? []
     }
 
     /// Keeps the workbook's links to other files only when every one survived:
@@ -426,8 +501,10 @@ public enum XLSXReader {
         45: "mm:ss", 46: "[h]:mm:ss", 47: "mmss.0", 48: "##0.0E+0", 49: "@",
     ]
 
-    private static func parseStyles(_ data: Data?, theme: ThemeColorScheme) -> [CellStyle] {
-        guard let data, let root = try? XMLLite.parse(data) else { return [CellStyle.default] }
+    private static func parseStyles(
+        _ data: Data?, theme: ThemeColorScheme
+    ) -> (formats: [CellStyle], named: [NamedCellStyle]) {
+        guard let data, let root = try? XMLLite.parse(data) else { return ([CellStyle.default], []) }
         let palette = ThemeColorPalette.indexedColors(styleSheet: root)
 
         var numberFormats = builtInNumberFormats
@@ -543,10 +620,7 @@ public enum XLSXReader {
                 return spec
             }
 
-        let formats = root.firstChild(named: "cellXfs")?.children(named: "xf") ?? []
-        guard !formats.isEmpty else { return [CellStyle.default] }
-
-        return formats.map { element in
+        func format(of element: XMLElement) -> CellStyle {
             var style = CellStyle()
             if let fontIndex = element.attribute("fontId").flatMap(Int.init), fonts.indices.contains(fontIndex) {
                 let font = fonts[fontIndex]
@@ -620,6 +694,42 @@ public enum XLSXReader {
             style.hasQuotePrefix = isTrue(element.attribute("quotePrefix"))
             return style
         }
+
+        let styleFormats = root.firstChild(named: "cellStyleXfs")?.children(named: "xf") ?? []
+        var named: [NamedCellStyle] = []
+        var namesByFormat: [Int: String] = [:]
+        for element in root.firstChild(named: "cellStyles")?.children(named: "cellStyle") ?? [] {
+            guard let name = element.attribute("name"), !named.contains(where: { $0.name == name }),
+                  let formatIndex = element.attribute("xfId").flatMap(Int.init),
+                  styleFormats.indices.contains(formatIndex) else { continue }
+            let source = styleFormats[formatIndex]
+            var style = NamedCellStyle(
+                name: name, builtinID: element.attribute("builtinId").flatMap(Int.init), format: format(of: source))
+            style.outlineLevel = element.attribute("iLevel").flatMap(Int.init)
+            style.isHidden = isTrue(element.attribute("hidden"))
+            style.isCustomizedBuiltin = isTrue(element.attribute("customBuiltin"))
+            style.appliedParts = source.attributes.filter { $0.key.hasPrefix("apply") }
+            named.append(style)
+            if namesByFormat[formatIndex] == nil { namesByFormat[formatIndex] = name }
+        }
+        // The writer puts Normal first; a file without one keeps its styles
+        // only when the first of them can stand in as the default.
+        if let normal = named.firstIndex(where: \.isNormal), normal != 0 {
+            named.insert(named.remove(at: normal), at: 0)
+        }
+        let baseName = named.first.flatMap { $0.isNormal ? $0.name : nil }
+        if baseName == nil { named = [] }
+
+        let formats = root.firstChild(named: "cellXfs")?.children(named: "xf") ?? []
+        guard !formats.isEmpty else { return ([CellStyle.default], named) }
+        return (formats.map { element in
+            var style = format(of: element)
+            if let name = element.attribute("xfId").flatMap(Int.init).flatMap({ namesByFormat[$0] }),
+               name != baseName, named.contains(where: { $0.name == name }) {
+                style.styleName = name
+            }
+            return style
+        }, named)
     }
 
     /// Reads an `xsd:boolean` attribute, which may be written as `1` or `true`.
@@ -729,6 +839,7 @@ public enum XLSXReader {
                 let decoded = decodeValue(cellElement, sharedStrings: sharedStrings)
                 cell.value = decoded.value
                 cell.richText = decoded.richText
+                if cell.formula == nil { cell.valueMetadata = cellElement.attribute("vm").flatMap(Int.init) }
                 if let phonetic = decoded.phonetic, case .text(let text) = cell.value {
                     sheet.phonetics[address] = PhoneticReading(text: text, xml: phonetic)
                 }
@@ -1056,12 +1167,13 @@ public enum XLSXReader {
                 child.setAttribute("fontId", "0")
             }
             if child.name == "extLst" {
-                // A timeline names a part that is not kept. A slicer list
-                // stays for as long as the sheet's relationships do, and the
-                // extensions that stand alone — sparklines, Excel 2010's
-                // conditional formats and validations — always.
+                // Slicer and timeline lists stay for as long as the sheet's
+                // relationships do, and the extensions that stand alone —
+                // sparklines, Excel 2010's conditional formats and
+                // validations — always.
                 for ext in child.children(named: "ext")
-                where namesRelationship(ext) && ext.firstChild(named: "slicerList") == nil {
+                where namesRelationship(ext)
+                    && !ext.children.contains(where: { PreservedElement.relationshipListNames.contains($0.name) }) {
                     child.removeChild(ext)
                 }
                 // The validations Excel 2010 keeps here are read into the model.
@@ -1128,7 +1240,8 @@ public enum XLSXReader {
             "xl/theme/", "xl/comments", "xl/drawings/", "xl/tables/",
             "xl/charts/", "xl/media/", "xl/printerSettings/", "docProps/",
             "xl/vbaProject", "xl/ctrlProps/", "xl/activeX/",
-            "xl/pivotCache/", "xl/pivotTables/", "xl/slicers/", "xl/slicerCaches/",
+            "xl/pivotCache/", "xl/pivotTables/", "xl/slicers/", "xl/slicerCaches/", "xl/timelines/", "xl/timelineCaches/",
+            "xl/richData/", "xl/model/",
             "xl/externalLinks/", "xl/connections.xml", "xl/queryTables/", "customXml/", "xl/webextensions/",
         ]
 
@@ -1137,19 +1250,10 @@ public enum XLSXReader {
         /// again from `Workbook.pivotCaches`.
         public static let pivotPathPrefixes = ["xl/pivotCache", "xl/pivotTables"]
 
-        /// Slicers, whose caches the workbook's extensions declare and which
-        /// are written again from `Workbook.slicerCaches`, and timelines,
-        /// which are not kept: nothing writes their declarations back.
+        /// Slicers and timelines, whose caches the workbook's extensions
+        /// declare: slicer caches are written again from `Workbook.slicerCaches`,
+        /// timeline caches with the rest of `PreservedPackage.workbookExtensions`.
         public static let slicerPathPrefixes = ["xl/slicers/", "xl/slicerCaches/", "xl/timelines/", "xl/timelineCaches/"]
-
-        /// Sheet relationships to parts that are never kept, and that nothing
-        /// we write back into the sheet names: the `extLst` entry naming a
-        /// timeline is dropped with it. Leaving these out is what lets the
-        /// rest of the sheet's relationships — its tables, hyperlinks,
-        /// comments — be kept rather than lost with them.
-        public static let droppedSheetRelationshipTypes: Set<String> = [
-            "http://schemas.microsoft.com/office/2011/relationships/timeline",
-        ]
 
         /// A `_rels` part without the relationships of `types`.
         public static func removingRelationships(ofTypes types: Set<String>, from payload: Data) -> Data {
@@ -1221,9 +1325,7 @@ public enum XLSXReader {
             for (index, sheet) in sheets.enumerated() {
                 let path = relationshipsPath(for: sheetPaths[index])
                 guard let original = entries[path] else { continue }
-                let payload = removingRelationships(
-                    withIDs: droppedSheetRelationshipIDs[sheet.id] ?? [],
-                    from: removingRelationships(ofTypes: droppedSheetRelationshipTypes, from: original))
+                let payload = removingRelationships(withIDs: droppedSheetRelationshipIDs[sheet.id] ?? [], from: original)
                 let targets = relationships(in: payload).compactMap {
                     packagePath(of: $0, relativeTo: directory(of: sheetPaths[index]))
                 }

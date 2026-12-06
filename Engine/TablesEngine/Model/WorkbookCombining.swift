@@ -52,6 +52,10 @@ extension Workbook {
             sheet.codeName = nil
             sheet.fileSheetID = nil
             sheet.origins = nil
+            // Rich values are numbered in the metadata of the workbook they came from.
+            for (address, cell) in sheet.cells where cell.valueMetadata != nil {
+                sheet.cells[address]?.valueMetadata = nil
+            }
             importer.carryParts(of: &sheet, into: &preservedPackage)
             sheets.append(sheet)
             added.append(sheet.id)

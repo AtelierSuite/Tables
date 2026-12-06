@@ -302,6 +302,9 @@ public struct CellStyle: Hashable, Sendable {
     /// keeps text that looks like a number or a formula as text. OOXML's
     /// `quotePrefix`; the apostrophe itself is not part of the value.
     public var hasQuotePrefix = false
+    /// The workbook's named cell style (Heading 1, Good, a style of the
+    /// user's own) this format was applied from. `nil` is Normal.
+    public var styleName: String?
 
     /// The rotation value OOXML reserves for stacked (top-to-bottom) text.
     public static let stackedTextRotation = 255

@@ -4,16 +4,24 @@ import Foundation
 public struct Cell: Hashable, Sendable {
     public var value: CellValue = .empty {
         // Runs describe the text they were read with, and go when it does.
-        didSet { if richText != nil { dropStaleRuns() } }
+        didSet {
+            if richText != nil { dropStaleRuns() }
+            if valueMetadata != nil, value != oldValue { valueMetadata = nil }
+        }
     }
     public var formula: String? {
-        didSet { if richText != nil { dropStaleRuns() } }
+        didSet {
+            if richText != nil { dropStaleRuns() }
+            if formula != nil { valueMetadata = nil }
+        }
     }
     public var style: CellStyle = .default
     /// Set on a cell holding part of a neighbour's spilled array. The value is
     /// that formula's, not the cell's own: it does not block the spill, and it
     /// is cleared when the spill shrinks away.
     public var isSpilled = false
+    // Beside the flag, in what would otherwise be padding.
+    private var storedValueMetadata: UInt32 = 0
     /// The text's runs, when parts of it have fonts of their own; nil for
     /// text all in the cell's font. They are kept only while `value` is the
     /// text they add up to: changing the value or giving the cell a formula
@@ -28,6 +36,13 @@ public struct Cell: Hashable, Sendable {
     /// of the inputs its saved result was worked out from. While they are
     /// unchanged that result — Excel's own — is kept.
     public var savedResultInputs: Int?
+    /// The picture or other rich value Excel attached to the value, by its
+    /// 1-based place in the workbook's value metadata: OOXML's `vm`. It goes
+    /// when the value is changed or a formula entered.
+    public var valueMetadata: Int? {
+        get { storedValueMetadata == 0 ? nil : Int(storedValueMetadata) }
+        set { storedValueMetadata = newValue.flatMap { (1...Int(UInt32.max)).contains($0) ? UInt32($0) : nil } ?? 0 }
+    }
 
     public init(
         value: CellValue = .empty,

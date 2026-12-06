@@ -13,19 +13,44 @@ public struct FormulaPlan: Sendable {
     public static let metadataContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml"
     public static let metadataRelationshipType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sheetMetadata"
 
+    static let dynamicArrayType = """
+        <metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" \
+        pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" \
+        coerce="1" cellMeta="1"/>
+        """
+    static let dynamicArrayFuture = """
+        <futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}">\
+        <xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata>
+        """
+
     /// The metadata Excel writes to mark a formula as a dynamic array. Cells
     /// carrying `cm="1"` point at its one entry.
-    public static let metadataPart = """
-        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-        <metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" \
-        xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray">\
-        <metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" \
-        pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" \
-        coerce="1" cellMeta="1"/></metadataTypes>\
-        <futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}">\
-        <xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata>\
-        <cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>
-        """
+    public static let metadataPart = metadataPart(dynamicArrays: true, values: nil)!
+
+    /// The metadata part: the dynamic-array entry `cm="1"` points at, and the
+    /// rich values cells' `vm` point at, or nil when there is neither.
+    public static func metadataPart(dynamicArrays: Bool, values: ValueMetadata?) -> String? {
+        guard dynamicArrays || values != nil else { return nil }
+        var types = values?.types ?? []
+        var dynamicType = values?.typeNames.firstIndex(of: "XLDAPR").map { $0 + 1 }
+        if dynamicArrays, dynamicType == nil {
+            types.append(dynamicArrayType)
+            dynamicType = types.count
+        }
+        var xml = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" \
+            xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray">
+            """
+        xml += "<metadataTypes count=\"\(types.count)\">\(types.joined())</metadataTypes>"
+        xml += (values?.futureMetadata ?? []).joined()
+        if dynamicArrays, let dynamicType {
+            xml += dynamicArrayFuture
+            xml += "<cellMetadata count=\"1\"><bk><rc t=\"\(dynamicType)\" v=\"0\"/></bk></cellMetadata>"
+        }
+        xml += values?.blocks ?? ""
+        return xml + "</metadata>"
+    }
 
     public private(set) var forms: [Worksheet.ID: [CellAddress: Form]] = [:]
     public private(set) var usesDynamicArrays = false
