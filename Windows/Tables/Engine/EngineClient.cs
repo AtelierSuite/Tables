@@ -122,7 +122,7 @@ public sealed class EngineState
     public int AnchorRow, AnchorColumn;
     public string Name = "";
     public string EditText = "";
-    public bool Bold, Italic, Underline, Strike, Wrap;
+    public bool Bold, Italic, Underline, Strike, Wrap, Checkbox;
     public string HorizontalAlignment = "automatic";
     public string VerticalAlignment = "bottom";
     public string? TextColor, Fill;
@@ -135,6 +135,8 @@ public sealed class EngineState
     public bool CanUndo, CanRedo, CanMerge, CanUnmerge, Dirty;
     public int ContentVersion, LayoutVersion;
     public string? Message;
+    public bool HasLink, IsLinked, SheetProtected, WorkbookLocked, HasFilter, Filtering, DropDown, HasValidation, GridLines = true, Headings = true, Zeros = true, Formulas;
+    public string? Comment;
 
     public static EngineState Parse(JsonElement e)
     {
@@ -166,6 +168,7 @@ public sealed class EngineState
         state.HorizontalAlignment = style.GetProperty("h").GetString() ?? "automatic";
         state.VerticalAlignment = style.GetProperty("v").GetString() ?? "bottom";
         state.Indent = style.GetProperty("indent").GetInt32();
+        if (style.TryGetProperty("checkbox", out var checkbox)) state.Checkbox = checkbox.ValueKind == JsonValueKind.True;
         if (style.TryGetProperty("rotation", out var rotation)) state.Rotation = rotation.GetInt32();
         if (style.TryGetProperty("textColor", out var textColor) && textColor.ValueKind == JsonValueKind.String) state.TextColor = textColor.GetString();
         if (style.TryGetProperty("fill", out var fill) && fill.ValueKind == JsonValueKind.String) state.Fill = fill.GetString();
@@ -181,6 +184,23 @@ public sealed class EngineState
         state.ContentVersion = versions.GetProperty("content").GetInt32();
         state.LayoutVersion = versions.GetProperty("layout").GetInt32();
         if (e.TryGetProperty("message", out var message)) state.Message = message.GetString();
+        if (e.TryGetProperty("flags", out var flags))
+        {
+            bool On(string key) => flags.TryGetProperty(key, out var flag) && flag.ValueKind == JsonValueKind.True;
+            state.HasLink = On("link");
+            state.IsLinked = On("linked");
+            state.SheetProtected = On("sheetProtected");
+            state.WorkbookLocked = On("workbookLocked");
+            state.HasFilter = On("filter");
+            state.Filtering = On("filtering");
+            state.DropDown = On("dropDown");
+            state.HasValidation = On("validation");
+            state.GridLines = On("gridLines");
+            state.Headings = On("headings");
+            state.Zeros = On("zeros");
+            state.Formulas = On("formulas");
+            if (flags.TryGetProperty("comment", out var comment) && comment.ValueKind == JsonValueKind.String) state.Comment = comment.GetString();
+        }
         return state;
     }
 }
