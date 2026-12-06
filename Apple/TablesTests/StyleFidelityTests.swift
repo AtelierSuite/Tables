@@ -104,6 +104,62 @@ struct StyleFidelityTests {
         return try XLSXReader.workbook(from: data).sheets[0][CellAddress(a1: "A1")!].style
     }
 
+    // MARK: - Named cell styles
+
+    @Test("Named cell styles survive a save, with the cells that use them")
+    func namedCellStyles() throws {
+        let styles = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">\
+        <numFmts count="1"><numFmt numFmtId="164" formatCode="0.000"/></numFmts>\
+        <fonts count="2"><font><sz val="11"/><name val="Calibri"/></font>\
+        <font><b/><sz val="15"/><name val="Calibri"/></font></fonts>\
+        <fills count="1"><fill><patternFill patternType="none"/></fill></fills>\
+        <borders count="1"><border/></borders>\
+        <cellStyleXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>\
+        <xf numFmtId="0" fontId="1" fillId="0" borderId="0" applyNumberFormat="0" applyAlignment="0"/>\
+        <xf numFmtId="164" fontId="0" fillId="0" borderId="0" applyFont="0"/></cellStyleXfs>\
+        <cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>\
+        <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="1"/>\
+        <xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="2" applyNumberFormat="1"/></cellXfs>\
+        <cellStyles count="3"><cellStyle name="Heading 1" xfId="1" builtinId="16"/>\
+        <cellStyle name="Normal" xfId="0" builtinId="0"/><cellStyle name="Precise" xfId="2"/></cellStyles>\
+        </styleSheet>
+        """
+        let sheet = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>\
+        <row r="1"><c r="A1" s="1" t="inlineStr"><is><t>Title</t></is></c><c r="B1" s="2"><v>1.5</v></c>\
+        <c r="C1" s="0"><v>2</v></c></row></sheetData></worksheet>
+        """
+        let workbook = try XLSXReader.workbook(from: try packaged(sheet: sheet, styles: styles))
+        #expect(workbook.cellStyles.map(\.name) == ["Normal", "Heading 1", "Precise"])
+        #expect(workbook.cellStyles[1].builtinID == 16)
+        #expect(workbook.cellStyles[1].format.isBold)
+        #expect(workbook.cellStyles[2].format.numberFormat == "0.000")
+        #expect(workbook.sheets[0][CellAddress(a1: "A1")!].style.styleName == "Heading 1")
+        #expect(workbook.sheets[0][CellAddress(a1: "B1")!].style.styleName == "Precise")
+        #expect(workbook.sheets[0][CellAddress(a1: "C1")!].style.styleName == nil)
+
+        let saved = try ZipArchive.entries(in: try XLSXWriter.data(from: workbook))
+        let xml = String(decoding: try #require(saved["xl/styles.xml"]), as: UTF8.self)
+        #expect(xml.contains("<cellStyles count=\"3\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/>"
+            + "<cellStyle name=\"Heading 1\" xfId=\"1\" builtinId=\"16\"/><cellStyle name=\"Precise\" xfId=\"2\"/></cellStyles>"))
+        #expect(xml.contains("applyNumberFormat=\"0\" applyAlignment=\"0\""))
+
+        let reread = try XLSXReader.workbook(from: try XLSXWriter.data(from: workbook))
+        #expect(reread.cellStyles == workbook.cellStyles)
+        #expect(reread.sheets[0][CellAddress(a1: "A1")!].style == workbook.sheets[0][CellAddress(a1: "A1")!].style)
+        #expect(reread.sheets[0][CellAddress(a1: "B1")!].style.styleName == "Precise")
+    }
+
+    @Test("A workbook without named styles still writes Normal")
+    func normalOnlyWithoutNamedStyles() throws {
+        let saved = try ZipArchive.entries(in: try XLSXWriter.data(from: Workbook(sheets: [Worksheet(name: "S")])))
+        let xml = String(decoding: try #require(saved["xl/styles.xml"]), as: UTF8.self)
+        #expect(xml.contains("<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>"))
+    }
+
     // MARK: - Border line styles
 
     @Test("Every OOXML border style is read rather than flattened to thin")

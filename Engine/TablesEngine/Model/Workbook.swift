@@ -325,6 +325,8 @@ public struct Workbook: Hashable, Sendable {
     public var pivotCaches: [PivotCache] = []
     /// The caches of the file's slicers.
     public var slicerCaches: [SlicerCache] = []
+    /// The named cell styles, in file order. Normal comes first when present.
+    public var cellStyles: [NamedCellStyle] = []
     /// Sheets laid out together as tables on one page; see `SheetCanvas`.
     /// A sheet on none of them is a grid of its own.
     public var canvases: [SheetCanvas] = []

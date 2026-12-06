@@ -18,7 +18,7 @@ public enum XLSXReader {
         let theme = parseTheme(entries)
         let sharedStrings = RichTextParts.stringTable(
             entries["xl/sharedStrings.xml"], theme: theme, styleSheet: entries["xl/styles.xml"])
-        let styles = parseStyles(entries["xl/styles.xml"], theme: theme)
+        let (styles, namedStyles) = parseStyles(entries["xl/styles.xml"], theme: theme)
         let styleSheetElements = preservedStyleSheetElements(entries["xl/styles.xml"])
         let hasDifferentialFormats = styleSheetElements.contains { $0.name == "dxfs" }
         let differentialStyles = parseDifferentialStyles(entries["xl/styles.xml"], theme: theme)
@@ -123,6 +123,7 @@ public enum XLSXReader {
         var workbook = Workbook(sheets: sheets, definedNames: parseDefinedNames(workbookXML, sheets: sheets))
         workbook.themeAccentColors = theme.accentColors
         workbook.codeName = workbookXML.firstChild(named: "workbookPr")?.attribute("codeName")
+        workbook.cellStyles = namedStyles
         workbook.settings = workbookSettings(workbookXML, sheets: sheets)
         workbook.canvases = CanvasPart.canvases(
             entries: entries,
@@ -426,8 +427,10 @@ public enum XLSXReader {
         45: "mm:ss", 46: "[h]:mm:ss", 47: "mmss.0", 48: "##0.0E+0", 49: "@",
     ]
 
-    private static func parseStyles(_ data: Data?, theme: ThemeColorScheme) -> [CellStyle] {
-        guard let data, let root = try? XMLLite.parse(data) else { return [CellStyle.default] }
+    private static func parseStyles(
+        _ data: Data?, theme: ThemeColorScheme
+    ) -> (formats: [CellStyle], named: [NamedCellStyle]) {
+        guard let data, let root = try? XMLLite.parse(data) else { return ([CellStyle.default], []) }
         let palette = ThemeColorPalette.indexedColors(styleSheet: root)
 
         var numberFormats = builtInNumberFormats
@@ -543,10 +546,7 @@ public enum XLSXReader {
                 return spec
             }
 
-        let formats = root.firstChild(named: "cellXfs")?.children(named: "xf") ?? []
-        guard !formats.isEmpty else { return [CellStyle.default] }
-
-        return formats.map { element in
+        func format(of element: XMLElement) -> CellStyle {
             var style = CellStyle()
             if let fontIndex = element.attribute("fontId").flatMap(Int.init), fonts.indices.contains(fontIndex) {
                 let font = fonts[fontIndex]
@@ -620,6 +620,42 @@ public enum XLSXReader {
             style.hasQuotePrefix = isTrue(element.attribute("quotePrefix"))
             return style
         }
+
+        let styleFormats = root.firstChild(named: "cellStyleXfs")?.children(named: "xf") ?? []
+        var named: [NamedCellStyle] = []
+        var namesByFormat: [Int: String] = [:]
+        for element in root.firstChild(named: "cellStyles")?.children(named: "cellStyle") ?? [] {
+            guard let name = element.attribute("name"), !named.contains(where: { $0.name == name }),
+                  let formatIndex = element.attribute("xfId").flatMap(Int.init),
+                  styleFormats.indices.contains(formatIndex) else { continue }
+            let source = styleFormats[formatIndex]
+            var style = NamedCellStyle(
+                name: name, builtinID: element.attribute("builtinId").flatMap(Int.init), format: format(of: source))
+            style.outlineLevel = element.attribute("iLevel").flatMap(Int.init)
+            style.isHidden = isTrue(element.attribute("hidden"))
+            style.isCustomizedBuiltin = isTrue(element.attribute("customBuiltin"))
+            style.appliedParts = source.attributes.filter { $0.key.hasPrefix("apply") }
+            named.append(style)
+            if namesByFormat[formatIndex] == nil { namesByFormat[formatIndex] = name }
+        }
+        // The writer puts Normal first; a file without one keeps its styles
+        // only when the first of them can stand in as the default.
+        if let normal = named.firstIndex(where: \.isNormal), normal != 0 {
+            named.insert(named.remove(at: normal), at: 0)
+        }
+        let baseName = named.first.flatMap { $0.isNormal ? $0.name : nil }
+        if baseName == nil { named = [] }
+
+        let formats = root.firstChild(named: "cellXfs")?.children(named: "xf") ?? []
+        guard !formats.isEmpty else { return ([CellStyle.default], named) }
+        return (formats.map { element in
+            var style = format(of: element)
+            if let name = element.attribute("xfId").flatMap(Int.init).flatMap({ namesByFormat[$0] }),
+               name != baseName, named.contains(where: { $0.name == name }) {
+                style.styleName = name
+            }
+            return style
+        }, named)
     }
 
     /// Reads an `xsd:boolean` attribute, which may be written as `1` or `true`.

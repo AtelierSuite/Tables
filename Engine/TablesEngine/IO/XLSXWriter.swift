@@ -990,6 +990,7 @@ public enum XLSXWriter {
 
         private var styles: [CellStyle] = [.default]
         private var lookup: [CellStyle: Int] = [.default: 0]
+        private let namedStyles: [NamedCellStyle]
         /// Carried-over children of the original `<styleSheet>`.
         private let preservedElements: [PreservedElement]
 
@@ -1000,6 +1001,7 @@ public enum XLSXWriter {
 
         public init(workbook: Workbook) {
             preservedElements = workbook.preservedPackage.styleSheetElements
+            namedStyles = workbook.cellStyles.first?.isNormal == true ? workbook.cellStyles : []
             for sheet in workbook.sheets {
                 for cell in sheet.cells.values where !cell.style.isDefault {
                     _ = index(for: cell.style)
@@ -1058,11 +1060,50 @@ public enum XLSXWriter {
             return index
         }
 
+        private static let applyAttributeOrder = [
+            "applyNumberFormat", "applyFont", "applyFill", "applyBorder", "applyAlignment", "applyProtection",
+        ]
+
+        static func alignmentXML(for style: CellStyle) -> String {
+            var xml = "<alignment"
+            switch (style.horizontalSpread, style.horizontalAlignment) {
+            case (.justify, _): xml += " horizontal=\"justify\""
+            case (.distributed, _): xml += " horizontal=\"distributed\""
+            case (.centerAcrossSelection, _): xml += " horizontal=\"centerContinuous\""
+            case (nil, .automatic): break
+            case (nil, .leading): xml += " horizontal=\"left\""
+            case (nil, .center): xml += " horizontal=\"center\""
+            case (nil, .trailing): xml += " horizontal=\"right\""
+            }
+            switch (style.verticalSpread, style.verticalAlignment) {
+            case (.justify, _): xml += " vertical=\"justify\""
+            case (.distributed, _): xml += " vertical=\"distributed\""
+            case (nil, .top): xml += " vertical=\"top\""
+            case (nil, .middle): xml += " vertical=\"center\""
+            case (nil, .bottom): xml += " vertical=\"bottom\""
+            }
+            if style.wrapsText { xml += " wrapText=\"1\"" }
+            if style.shrinksToFit { xml += " shrinkToFit=\"1\"" }
+            if style.indent > 0 { xml += " indent=\"\(style.indent)\"" }
+            if style.textRotation != 0 { xml += " textRotation=\"\(style.textRotation)\"" }
+            if style.readingOrder != .context { xml += " readingOrder=\"\(style.readingOrder.rawValue)\"" }
+            return xml + "/>"
+        }
+
+        /// `<protection>` follows `<alignment>` in the schema, and is left out at its defaults.
+        static func protectionXML(for style: CellStyle) -> String {
+            guard !style.isLocked || style.isFormulaHidden else { return "" }
+            var xml = "<protection"
+            if !style.isLocked { xml += " locked=\"0\"" }
+            if style.isFormulaHidden { xml += " hidden=\"1\"" }
+            return xml + "/>"
+        }
+
         /// Custom number format codes start at 164 by convention.
         private var customFormats: [String: Int] {
             var result: [String: Int] = [:]
             var nextID = 164
-            for style in styles where style.numberFormat != "General" {
+            for style in styles + namedStyles.map(\.format) where style.numberFormat != "General" {
                 guard result[style.numberFormat] == nil else { continue }
                 result[style.numberFormat] = nextID
                 nextID += 1
@@ -1083,8 +1124,11 @@ public enum XLSXWriter {
                 xml += "</numFmts>"
             }
 
-            xml += "<fonts count=\"\(styles.count)\">"
-            for style in styles {
+            // Named styles' formats follow the cells', so a cell format's
+            // font, fill and border ids stay its own index.
+            let entries = styles + namedStyles.map(\.format)
+            xml += "<fonts count=\"\(entries.count)\">"
+            for style in entries {
                 xml += "<font><sz val=\"\(XLSXWriter.format(style.fontSize))\"/>"
                 xml += "<name val=\"\(XMLLite.escape(style.fontName))\"/>"
                 if style.isBold { xml += "<b/>" }
@@ -1097,17 +1141,17 @@ public enum XLSXWriter {
             xml += "</fonts>"
 
             // Indices 0 and 1 are reserved by the format for "none" and "gray125".
-            xml += "<fills count=\"\(styles.count + 2)\">"
+            xml += "<fills count=\"\(entries.count + 2)\">"
             xml += "<fill><patternFill patternType=\"none\"/></fill>"
             xml += "<fill><patternFill patternType=\"gray125\"/></fill>"
-            for style in styles {
+            for style in entries {
                 xml += "<fill>\(Self.fillXML(for: style))</fill>"
             }
             xml += "</fills>"
 
-            xml += "<borders count=\"\(styles.count + 1)\">"
+            xml += "<borders count=\"\(entries.count + 1)\">"
             xml += "<border><left/><right/><top/><bottom/><diagonal/></border>"
-            for style in styles {
+            for style in entries {
                 let diagonal = style.diagonalBorder.flatMap { $0.isVisible ? $0 : nil }
                 xml += "<border"
                 if diagonal?.goesUp == true { xml += " diagonalUp=\"1\"" }
@@ -1135,54 +1179,55 @@ public enum XLSXWriter {
             }
             xml += "</borders>"
 
-            xml += "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>"
-            xml += "<cellXfs count=\"\(styles.count)\">"
-            for (index, style) in styles.enumerated() {
+            func ids(of style: CellStyle, at index: Int) -> String {
                 let formatID = style.numberFormat == "General" ? 0 : (formats[style.numberFormat] ?? 0)
                 let fillID = style.hasFill ? index + 2 : 0
                 let hasBorder = !style.borderSides.isEmpty || style.diagonalBorder?.isVisible == true
                 let borderID = hasBorder ? index + 1 : 0
-                xml += "<xf numFmtId=\"\(formatID)\" fontId=\"\(index)\" fillId=\"\(fillID)\" borderId=\"\(borderID)\""
-                xml += " xfId=\"0\" applyFont=\"1\" applyNumberFormat=\"1\" applyFill=\"1\" applyBorder=\"1\""
+                return "numFmtId=\"\(formatID)\" fontId=\"\(index)\" fillId=\"\(fillID)\" borderId=\"\(borderID)\""
+            }
+            if namedStyles.isEmpty {
+                xml += "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>"
+            } else {
+                xml += "<cellStyleXfs count=\"\(namedStyles.count)\">"
+                for (offset, named) in namedStyles.enumerated() {
+                    xml += "<xf \(ids(of: named.format, at: styles.count + offset))"
+                    for name in Self.applyAttributeOrder {
+                        if let value = named.appliedParts[name] { xml += " \(name)=\"\(XMLLite.escape(value))\"" }
+                    }
+                    xml += ">\(Self.alignmentXML(for: named.format))\(Self.protectionXML(for: named.format))</xf>"
+                }
+                xml += "</cellStyleXfs>"
+            }
+            let styleIDs = Dictionary(namedStyles.enumerated().map { ($1.name, $0) }, uniquingKeysWith: { first, _ in first })
+            xml += "<cellXfs count=\"\(styles.count)\">"
+            for (index, style) in styles.enumerated() {
+                let parent = style.styleName.flatMap { styleIDs[$0] } ?? 0
+                xml += "<xf \(ids(of: style, at: index))"
+                xml += " xfId=\"\(parent)\" applyFont=\"1\" applyNumberFormat=\"1\" applyFill=\"1\" applyBorder=\"1\""
                 xml += " applyAlignment=\"1\""
                 let isProtectionDefault = style.isLocked && !style.isFormulaHidden
                 if !isProtectionDefault { xml += " applyProtection=\"1\"" }
                 if style.hasQuotePrefix { xml += " quotePrefix=\"1\"" }
                 xml += ">"
-                xml += "<alignment"
-                switch (style.horizontalSpread, style.horizontalAlignment) {
-                case (.justify, _): xml += " horizontal=\"justify\""
-                case (.distributed, _): xml += " horizontal=\"distributed\""
-                case (.centerAcrossSelection, _): xml += " horizontal=\"centerContinuous\""
-                case (nil, .automatic): break
-                case (nil, .leading): xml += " horizontal=\"left\""
-                case (nil, .center): xml += " horizontal=\"center\""
-                case (nil, .trailing): xml += " horizontal=\"right\""
-                }
-                switch (style.verticalSpread, style.verticalAlignment) {
-                case (.justify, _): xml += " vertical=\"justify\""
-                case (.distributed, _): xml += " vertical=\"distributed\""
-                case (nil, .top): xml += " vertical=\"top\""
-                case (nil, .middle): xml += " vertical=\"center\""
-                case (nil, .bottom): xml += " vertical=\"bottom\""
-                }
-                if style.wrapsText { xml += " wrapText=\"1\"" }
-                if style.shrinksToFit { xml += " shrinkToFit=\"1\"" }
-                if style.indent > 0 { xml += " indent=\"\(style.indent)\"" }
-                if style.textRotation != 0 { xml += " textRotation=\"\(style.textRotation)\"" }
-                if style.readingOrder != .context { xml += " readingOrder=\"\(style.readingOrder.rawValue)\"" }
-                xml += "/>"
-                // <protection> follows <alignment> in the schema.
-                if !isProtectionDefault {
-                    xml += "<protection"
-                    if !style.isLocked { xml += " locked=\"0\"" }
-                    if style.isFormulaHidden { xml += " hidden=\"1\"" }
-                    xml += "/>"
-                }
+                xml += Self.alignmentXML(for: style) + Self.protectionXML(for: style)
                 xml += "</xf>"
             }
             xml += "</cellXfs>"
-            xml += "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>"
+            if namedStyles.isEmpty {
+                xml += "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>"
+            } else {
+                xml += "<cellStyles count=\"\(namedStyles.count)\">"
+                for (offset, named) in namedStyles.enumerated() {
+                    xml += "<cellStyle name=\"\(XMLLite.escape(named.name))\" xfId=\"\(offset)\""
+                    if let id = named.builtinID { xml += " builtinId=\"\(id)\"" }
+                    if let level = named.outlineLevel { xml += " iLevel=\"\(level)\"" }
+                    if named.isHidden { xml += " hidden=\"1\"" }
+                    if named.isCustomizedBuiltin { xml += " customBuiltin=\"1\"" }
+                    xml += "/>"
+                }
+                xml += "</cellStyles>"
+            }
             for element in preservedElements.sorted(by: {
                 (Self.trailingElementOrder.firstIndex(of: $0.name) ?? Self.trailingElementOrder.count)
                     < (Self.trailingElementOrder.firstIndex(of: $1.name) ?? Self.trailingElementOrder.count)
