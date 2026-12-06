@@ -105,7 +105,7 @@ struct ConditionalFormatEditingTests {
         #expect(try reopened(workbook).sheets[0].conditionalRules.isEmpty)
     }
 
-    @Test("Excel 2010's copies of the formats go once the rules are edited")
+    @Test("An empty Excel 2010 list of formats goes once the rules are edited")
     func extendedFormatsDropped() {
         var workbook = numbers([1])
         workbook.sheets[0].preservedElements = [PreservedElement(
@@ -117,6 +117,59 @@ struct ConditionalFormatEditingTests {
         let ext = workbook.sheets[0].preservedElements.first { $0.name == "extLst" }?.xml ?? ""
         #expect(!ext.contains("conditionalFormattings"))
         #expect(ext.contains("<other/>"))
+    }
+
+    @Test("Rules left as they were keep Excel 2010's description of them, and rules only it holds stay")
+    func extendedFormatsKept() throws {
+        let x14 = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
+        let xm = "http://schemas.microsoft.com/office/excel/2006/main"
+        func bar(_ sqref: String, priority: Int, id: String, color: String) -> String {
+            "<conditionalFormatting sqref=\"\(sqref)\"><cfRule type=\"dataBar\" priority=\"\(priority)\"><dataBar>"
+                + "<cfvo type=\"min\"/><cfvo type=\"max\"/><color rgb=\"\(color)\"/></dataBar><extLst>"
+                + "<ext uri=\"{B025F937-C7B1-47D3-B67F-A62EFF666E3E}\" xmlns:x14=\"\(x14)\"><x14:id>\(id)</x14:id></ext>"
+                + "</extLst></cfRule></conditionalFormatting>"
+        }
+        func extendedBar(_ sqref: String, id: String) -> String {
+            "<x14:conditionalFormatting xmlns:xm=\"\(xm)\"><x14:cfRule type=\"dataBar\" id=\"\(id)\">"
+                + "<x14:dataBar minLength=\"0\" maxLength=\"100\" negativeBarColorSameAsPositive=\"0\" axisPosition=\"middle\">"
+                + "<x14:cfvo type=\"autoMin\"/><x14:cfvo type=\"autoMax\"/><x14:negativeFillColor rgb=\"FFFF0000\"/>"
+                + "</x14:dataBar></x14:cfRule><xm:sqref>\(sqref)</xm:sqref></x14:conditionalFormatting>"
+        }
+        var source = numbers([-5, 10])
+        source.sheets[0].preservedElements = [
+            PreservedElement(name: "conditionalFormatting", xml: bar("A1:A2", priority: 1, id: "{A}", color: "FF638EC6")),
+            PreservedElement(name: "conditionalFormatting", xml: bar("B1:B2", priority: 2, id: "{B}", color: "FF63BE7B")),
+            PreservedElement(name: "extLst", xml: "<extLst><ext uri=\"{78C0D931-6437-407d-A8EE-F0AAD7539E65}\" "
+                + "xmlns:x14=\"\(x14)\"><x14:conditionalFormattings>" + extendedBar("A1:A2", id: "{A}")
+                + extendedBar("B1:B2", id: "{B}")
+                + "<x14:conditionalFormatting xmlns:xm=\"\(xm)\"><x14:cfRule type=\"iconSet\" priority=\"3\" id=\"{C}\">"
+                + "<x14:iconSet iconSet=\"3Stars\" custom=\"1\"><x14:cfvo type=\"percent\"><xm:f>0</xm:f></x14:cfvo>"
+                + "</x14:iconSet></x14:cfRule><xm:sqref>C1:C2</xm:sqref></x14:conditionalFormatting>"
+                + "</x14:conditionalFormattings></ext></extLst>"),
+        ]
+        var workbook = try reopened(source)
+        var rules = workbook.sheets[0].conditionalRules
+        #expect(rules.count == 2)
+        guard case .dataBar(var changed) = rules[1].kind else { Issue.record("not a data bar"); return }
+        changed.colorHex = "FF000000"
+        rules[1].kind = .dataBar(changed)
+        workbook.setConditionalRules(rules, sheetIndex: 0)
+
+        let formats = workbook.sheets[0].preservedElements.filter { $0.name == "conditionalFormatting" }.map(\.xml)
+        #expect(formats[0].contains("<x14:id>{A}</x14:id>"))
+        #expect(!formats[1].contains("x14:id"))
+        let ext = workbook.sheets[0].preservedElements.first { $0.name == "extLst" }?.xml ?? ""
+        #expect(ext.contains("id=\"{A}\"") && ext.contains("negativeFillColor"))
+        #expect(!ext.contains("{B}"))
+        #expect(ext.contains("id=\"{C}\"") && ext.contains("priority=\"3\""))
+
+        let back = try reopened(workbook).sheets[0].conditionalRules
+        guard case .dataBar(let kept) = back[0].kind, case .dataBar(let edited) = back[1].kind else {
+            Issue.record("data bars did not read back")
+            return
+        }
+        #expect(kept.negativeColorHex == "FFFF0000")
+        #expect(edited.colorHex == "FF000000")
     }
 
     // MARK: - The editor's draft

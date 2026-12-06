@@ -30,8 +30,15 @@ enum ConditionalFormatParts {
         }
     }
 
-    /// The `<conditionalFormatting>` holding one rule.
-    static func element(for rule: ConditionalRule, priority: Int, differentialFormat: Int?) -> String {
+    static let x14Namespace = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
+    static let formatsExtensionURI = "{78C0D931-6437-407d-A8EE-F0AAD7539E65}"
+    static let ruleIDExtensionURI = "{B025F937-C7B1-47D3-B67F-A62EFF666E3E}"
+
+    /// The `<conditionalFormatting>` holding one rule, naming the Excel 2010
+    /// description of it by `extensionID` when it has one.
+    static func element(
+        for rule: ConditionalRule, priority: Int, differentialFormat: Int?, extensionID: String? = nil
+    ) -> String {
         let sqref = rule.ranges.map { $0.normalized.a1 }.joined(separator: " ")
         var attributes: [(String, String)] = []
         var body = ""
@@ -101,7 +108,60 @@ enum ConditionalFormatParts {
         xml += " priority=\"\(priority)\""
         if rule.stopsIfTrue { xml += " stopIfTrue=\"1\"" }
         for (name, value) in attributes { xml += " \(name)=\"\(XMLLite.escape(value))\"" }
-        return xml + ">" + body + "</cfRule></conditionalFormatting>"
+        xml += ">" + body
+        if let extensionID {
+            xml += "<extLst><ext uri=\"\(ruleIDExtensionURI)\" xmlns:x14=\"\(x14Namespace)\">"
+            xml += "<x14:id>\(XMLLite.escape(extensionID))</x14:id></ext></extLst>"
+        }
+        return xml + "</cfRule></conditionalFormatting>"
+    }
+
+    /// The Excel 2010 id each rule of a sheet's `<conditionalFormatting>`
+    /// elements names, by the rule's priority.
+    static func extensionIDs(in elements: [PreservedElement]) -> [Int: String] {
+        var ids: [Int: String] = [:]
+        for element in elements where element.name == "conditionalFormatting" {
+            guard let root = try? XMLLite.parse(Data(element.xml.utf8)) else { continue }
+            for rule in root.children(named: "cfRule") {
+                guard let priority = rule.attribute("priority").flatMap(Int.init),
+                      let id = rule.firstChild(named: "extLst")?.children(named: "ext")
+                        .compactMap({ $0.firstChild(named: "id")?.text }).first else { continue }
+                ids[priority] = id
+            }
+        }
+        return ids
+    }
+
+    /// The Excel 2010 formats that still apply once a sheet's rules are
+    /// written again: those of the rules in `kept`, by id, renumbered to the
+    /// priority each now has, and those no older rule names, which Tables
+    /// does not show but keeps after the rest. Nil when none is left.
+    static func extensionXML(
+        from formats: [XMLElement], kept: [String: Int], namedByRules: Set<String>, nextPriority: Int
+    ) -> String? {
+        var next = nextPriority
+        var written: [String] = []
+        for format in formats {
+            for rule in format.children(named: "cfRule") {
+                let id = rule.attribute("id")
+                if let id, let priority = kept[id] {
+                    if rule.attribute("priority") != nil { rule.setAttribute("priority", String(priority)) }
+                } else if id == nil || !namedByRules.contains(id!) {
+                    if rule.attribute("priority") != nil {
+                        rule.setAttribute("priority", String(next))
+                        next += 1
+                    }
+                } else {
+                    format.removeChild(rule)
+                }
+            }
+            guard !format.children(named: "cfRule").isEmpty,
+                  let xml = XMLLite.serialize(format, inheritedNamespaces: ["x14": x14Namespace]) else { continue }
+            written.append(xml)
+        }
+        guard !written.isEmpty else { return nil }
+        return "<ext uri=\"\(formatsExtensionURI)\" xmlns:x14=\"\(x14Namespace)\">"
+            + "<x14:conditionalFormattings>" + written.joined() + "</x14:conditionalFormattings></ext>"
     }
 
     /// Whether an `<ext>` of a worksheet's `<extLst>` holds Excel 2010's formats.
@@ -115,7 +175,8 @@ extension Workbook {
     /// priority, and writes them into the XML a save carries.
     public mutating func setConditionalRules(_ rules: [ConditionalRule], sheetIndex: Int) {
         guard sheets.indices.contains(sheetIndex) else { return }
-        let rules = rules.filter { !$0.ranges.isEmpty }.enumerated().map { offset, rule in
+        let incoming = rules.filter { !$0.ranges.isEmpty }
+        let rules = incoming.enumerated().map { offset, rule in
             var numbered = rule
             numbered.priority = offset + 1
             if !ConditionalFormatParts.needsStyle(rule.kind) { numbered.style = ConditionalStyle() }
@@ -126,15 +187,37 @@ extension Workbook {
         guard let table = existing.map({ try? XMLLite.parse(Data(preservedPackage.styleSheetElements[$0].xml.utf8)) })
                 ?? XMLLite.fragment("<dxfs/>", namespaces: [:]) else { return }
         var formats = table.children(named: "dxf").map { XMLLite.serialize($0) }
+
+        // Each rule left as it was keeps Excel 2010's description of it: the
+        // one Excel draws data bars and icon sets from.
+        let previous = sheets[sheetIndex].conditionalRules
+        let idsByPriority = ConditionalFormatParts.extensionIDs(in: sheets[sheetIndex].preservedElements)
+        var extendedFormats: [XMLElement] = []
+        // Namespaces are looked up through parents, which are held weakly.
+        var parsedLists: [XMLElement] = []
         var elements = sheets[sheetIndex].preservedElements.compactMap { element -> PreservedElement? in
             if element.name == "conditionalFormatting" { return nil }
             guard element.name == "extLst", let root = try? XMLLite.parse(Data(element.xml.utf8)) else { return element }
             let exts = root.children(named: "ext").filter(ConditionalFormatParts.isFormatExtension)
             guard !exts.isEmpty else { return element }
-            for ext in exts { root.removeChild(ext) }
+            parsedLists.append(root)
+            parsedLists += exts
+            for ext in exts {
+                extendedFormats += ext.firstChild(named: "conditionalFormattings")?.children(named: "conditionalFormatting") ?? []
+                root.removeChild(ext)
+            }
             guard !root.children.isEmpty, let xml = XMLLite.serialize(root) else { return nil }
             return PreservedElement(name: element.name, xml: xml)
         }
+        let extendedIDs = Set(extendedFormats.flatMap { $0.children(named: "cfRule").compactMap { $0.attribute("id") } })
+        var keptIDs: [String: Int] = [:]
+        for (offset, original) in incoming.enumerated() {
+            guard let id = idsByPriority[original.priority], extendedIDs.contains(id), keptIDs[id] == nil,
+                  let before = previous.first(where: { $0.priority == original.priority }),
+                  before.ranges == original.ranges, before.kind == original.kind else { continue }
+            keptIDs[id] = offset + 1
+        }
+        let idsByNewPriority = Dictionary(uniqueKeysWithValues: keptIDs.map { ($1, $0) })
         for rule in rules {
             var index: Int?
             if ConditionalFormatParts.needsStyle(rule.kind),
@@ -150,7 +233,23 @@ extension Workbook {
             }
             elements.append(PreservedElement(
                 name: "conditionalFormatting",
-                xml: ConditionalFormatParts.element(for: rule, priority: rule.priority, differentialFormat: index)))
+                xml: ConditionalFormatParts.element(
+                    for: rule, priority: rule.priority, differentialFormat: index,
+                    extensionID: idsByNewPriority[rule.priority])))
+        }
+        let extendedXML = ConditionalFormatParts.extensionXML(
+            from: extendedFormats, kept: keptIDs, namedByRules: Set(idsByPriority.values), nextPriority: rules.count + 1)
+        withExtendedLifetime(parsedLists) {}
+        if let ext = extendedXML {
+            if let at = elements.firstIndex(where: { $0.name == "extLst" }),
+               let list = try? XMLLite.parse(Data(elements[at].xml.utf8)),
+               let node = XMLLite.fragment(ext, namespaces: [:]) {
+                list.insertChild(node, at: 0)
+                if let xml = XMLLite.serialize(list) { elements[at] = PreservedElement(name: "extLst", xml: xml) }
+            } else {
+                elements.removeAll { $0.name == "extLst" }
+                elements.append(PreservedElement(name: "extLst", xml: "<extLst>\(ext)</extLst>"))
+            }
         }
 
         if !formats.isEmpty {
