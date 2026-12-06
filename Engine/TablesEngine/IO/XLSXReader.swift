@@ -1241,7 +1241,7 @@ public enum XLSXReader {
             "xl/charts/", "xl/media/", "xl/printerSettings/", "docProps/",
             "xl/vbaProject", "xl/ctrlProps/", "xl/activeX/",
             "xl/pivotCache/", "xl/pivotTables/", "xl/slicers/", "xl/slicerCaches/", "xl/timelines/", "xl/timelineCaches/",
-            "xl/richData/",
+            "xl/richData/", "xl/model/",
             "xl/externalLinks/", "xl/connections.xml", "xl/queryTables/", "customXml/", "xl/webextensions/",
         ]
 

@@ -118,6 +118,25 @@ struct FilePartFidelityTests {
         #expect(try text(entries, "xl/worksheets/sheet1.xml").contains("name=\"High\""))
     }
 
+    @Test("The data model and the workbook's declaration of it are kept")
+    func dataModel() throws {
+        let x15 = "http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"
+        let data = try package(
+            parts: ["xl/model/item.data": "x"],
+            overrides: ["xl/model/item.data": "application/vnd.openxmlformats-officedocument.model+data"],
+            workbookRelationships: "<Relationship Id=\"rId92\" Type=\"\(Self.relationships)/model\" Target=\"model/item.data\"/>",
+            workbookElements: "<extLst><ext uri=\"{FCE2AD5D-F65C-4FA6-A056-5C36A1767C68}\" xmlns:x15=\"\(x15)\">"
+                + "<x15:dataModel><x15:modelTables><x15:modelTable id=\"Sales\" name=\"Sales\" connection=\"Query - Sales\"/>"
+                + "</x15:modelTables></x15:dataModel></ext></extLst>")
+        let (workbook, entries) = try roundTrip(data)
+        #expect(workbook.unsupportedFeatures.preserved.contains(.dataModel))
+        #expect(!workbook.unsupportedFeatures.lost.contains(.dataModel))
+        #expect(try text(entries, "xl/model/item.data") == "x")
+        #expect(try text(entries, "xl/_rels/workbook.xml.rels").contains("Target=\"model/item.data\""))
+        #expect(try text(entries, "[Content_Types].xml").contains("/xl/model/item.data"))
+        #expect(try text(entries, "xl/workbook.xml").contains("<x15:modelTable connection=\"Query - Sales\" id=\"Sales\" name=\"Sales\"/>"))
+    }
+
     private static let richData = "http://schemas.microsoft.com/office/spreadsheetml/2017/richdata"
 
     /// A workbook with a picture placed in A2, as Excel writes one.
