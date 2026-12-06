@@ -347,6 +347,95 @@ struct PivotTableTests {
             .contains("pivotTable") != true)
     }
 
+    /// The fixture with a timeline on its PivotTable, as Excel writes one,
+    /// filtering the PivotTable named `pivot`.
+    private func timelineData(pivot: String = "PivotTable1") throws -> Data {
+        var entries = try ZipArchive.entries(in: try PivotFixture.data(withSlicer: false))
+        func edit(_ path: String, _ change: (String) -> String) {
+            entries[path] = Data(change(String(decoding: entries[path]!, as: UTF8.self)).utf8)
+        }
+        let x15 = "http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"
+        edit("[Content_Types].xml") {
+            $0.replacingOccurrences(of: "</Types>", with:
+                "<Override PartName=\"/xl/timelines/timeline1.xml\" ContentType=\"application/vnd.ms-excel.timeline+xml\"/>"
+                + "<Override PartName=\"/xl/timelineCaches/timelineCache1.xml\" ContentType=\"application/vnd.ms-excel.timelineCache+xml\"/>"
+                + "</Types>")
+        }
+        edit("xl/_rels/workbook.xml.rels") {
+            $0.replacingOccurrences(of: "</Relationships>", with:
+                "<Relationship Id=\"rId9\" Type=\"http://schemas.microsoft.com/office/2011/relationships/timelineCache\""
+                + " Target=\"timelineCaches/timelineCache1.xml\"/></Relationships>")
+        }
+        edit("xl/workbook.xml") {
+            $0.replacingOccurrences(of: "</workbook>", with:
+                "<extLst><ext uri=\"{D0CA8CA8-9F24-4464-BF8E-62219DCF47F9}\" xmlns:x15=\"\(x15)\">"
+                + "<x15:timelineCacheRefs><x15:timelineCacheRef r:id=\"rId9\"/></x15:timelineCacheRefs></ext>"
+                + "<ext uri=\"{140A7094-0E35-4892-8432-C4D2E57EDEB5}\" xmlns:x15=\"\(x15)\">"
+                + "<x15:workbookPr chartTrackingRefBase=\"1\"/></ext></extLst></workbook>")
+        }
+        edit("xl/worksheets/_rels/sheet2.xml.rels") {
+            $0.replacingOccurrences(of: "</Relationships>", with:
+                "<Relationship Id=\"rId7\" Type=\"http://schemas.microsoft.com/office/2011/relationships/timeline\""
+                + " Target=\"../timelines/timeline1.xml\"/></Relationships>")
+        }
+        edit("xl/worksheets/sheet2.xml") {
+            $0.replacingOccurrences(of: "</worksheet>", with:
+                "<extLst><ext uri=\"{7E03D99C-DC04-49d9-9315-930204A7B6E9}\" xmlns:x15=\"\(x15)\">"
+                + "<x15:timelineRefs><x15:timelineRef r:id=\"rId7\"/></x15:timelineRefs></ext></extLst></worksheet>")
+        }
+        entries["xl/timelines/timeline1.xml"] = Data("""
+        <timelines xmlns="\(x15)"><timeline name="Date" cache="NativeTimeline_Date" caption="Date" level="2"/></timelines>
+        """.utf8)
+        entries["xl/timelineCaches/timelineCache1.xml"] = Data("""
+        <timelineCacheDefinition xmlns="\(x15)" name="NativeTimeline_Date" sourceName="Date">\
+        <pivotTables><pivotTable tabId="2" name="\(pivot)"/></pivotTables>\
+        <state minimalRefreshVersion="6" lastRefreshVersion="6" pivotCacheId="5" filterType="unknown"/></timelineCacheDefinition>
+        """.utf8)
+        return try ZipArchive.archive(entries: entries.map { ($0.key, $0.value) })
+    }
+
+    @Test("A timeline, its cache and the lists naming them come through a save")
+    func timelinesSurvive() throws {
+        let workbook = try XLSXReader.workbook(from: try timelineData())
+        #expect(!workbook.unsupportedFeatures.lost.contains(.slicers))
+        let entries = try saved(workbook)
+        #expect(entries["xl/timelines/timeline1.xml"] != nil)
+        #expect(entries["xl/timelineCaches/timelineCache1.xml"] != nil)
+
+        let relationships = XLSXReader.PackagePreservation.relationships(in: entries["xl/_rels/workbook.xml.rels"])
+        let cacheID = try #require(relationships.first { $0.target == "timelineCaches/timelineCache1.xml" }?.id)
+        let book = try text(entries, "xl/workbook.xml")
+        #expect(book.contains("<x15:timelineCacheRef r:id=\"\(cacheID)\"/>"), "\(book)")
+        #expect(book.contains("chartTrackingRefBase=\"1\""))
+        #expect(book.hasSuffix("</extLst></workbook>"))
+
+        let sheet = try text(entries, "xl/worksheets/sheet2.xml")
+        #expect(sheet.contains("<x15:timelineRefs><x15:timelineRef ") && sheet.contains("r:id=\"rId7\"/></x15:timelineRefs>"))
+        #expect(try text(entries, "xl/worksheets/_rels/sheet2.xml.rels").contains("timelines/timeline1.xml"))
+        let types = try text(entries, "[Content_Types].xml")
+        #expect(types.contains("/xl/timelines/timeline1.xml") && types.contains("/xl/timelineCaches/timelineCache1.xml"))
+
+        let again = try XLSXReader.workbook(from: try ZipArchive.archive(entries: entries.map { ($0.key, $0.value) }))
+        #expect(again.preservedPackage.parts["xl/timelineCaches/timelineCache1.xml"] != nil)
+        #expect(again.preservedPackage.workbookExtensions.count == 2)
+    }
+
+    @Test("A timeline whose PivotTable is gone is dropped whole, and reported")
+    func orphanedTimelineIsDropped() throws {
+        let workbook = try XLSXReader.workbook(from: try timelineData(pivot: "Elsewhere"))
+        #expect(workbook.unsupportedFeatures.lost.contains(.slicers))
+        let entries = try saved(workbook)
+        #expect(entries["xl/timelines/timeline1.xml"] == nil)
+        #expect(entries["xl/timelineCaches/timelineCache1.xml"] == nil)
+        let book = try text(entries, "xl/workbook.xml")
+        #expect(!book.contains("timeline"))
+        #expect(book.contains("chartTrackingRefBase=\"1\""))
+        #expect(!(try text(entries, "xl/worksheets/sheet2.xml")).contains("timeline"))
+        #expect(!(try text(entries, "xl/worksheets/_rels/sheet2.xml.rels")).contains("timeline"))
+        #expect(!(try text(entries, "[Content_Types].xml")).contains("timeline"))
+        #expect(!(try text(entries, "xl/_rels/workbook.xml.rels")).contains("timeline"))
+    }
+
     // MARK: - Refreshing
 
     @Test("Refreshing works the cells out again from the changed source and writes them back")

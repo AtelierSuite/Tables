@@ -219,18 +219,67 @@ public struct PreservedElement: Hashable, Sendable {
         return PreservedElement(name: name, xml: xml)
     }
 
+    /// The `<extLst>` entries that name their parts by sheet relationship.
+    static let relationshipListNames: Set<String> = ["slicerList", "timelineRefs"]
+
     /// The fragment as it can stand on a sheet whose `_rels` part is gone:
     /// nil when all of it names relationships, and an `<extLst>` without the
-    /// slicer list, which names its slicers by relationship.
+    /// slicer and timeline lists, which name their parts by relationship.
     public var withoutSheetRelationships: PreservedElement? {
         if needsSheetRelationships { return nil }
-        guard name == "extLst", xml.contains("slicerList"),
+        return removingExtensions(holding: Self.relationshipListNames)
+    }
+
+    /// An `<extLst>` without its timeline list.
+    public var withoutTimelines: PreservedElement? { removingExtensions(holding: ["timelineRefs"]) }
+
+    private func removingExtensions(holding names: Set<String>) -> PreservedElement? {
+        guard name == "extLst", names.contains(where: xml.contains),
               let root = try? XMLLite.parse(Data(xml.utf8)) else { return self }
-        for ext in root.children(named: "ext") where ext.firstChild(named: "slicerList") != nil {
+        for ext in root.children(named: "ext") where ext.children.contains(where: { names.contains($0.name) }) {
             root.removeChild(ext)
         }
         guard !root.children.isEmpty, let xml = XMLLite.serialize(root) else { return nil }
         return PreservedElement(name: name, xml: xml)
+    }
+}
+
+/// An `<ext>` of `xl/workbook.xml` carried through a save: the timeline caches'
+/// declarations, the data model's, and others Tables does not write itself.
+public struct WorkbookExtension: Hashable, Sendable {
+    public var uri: String
+    public var xml: String
+    /// The parts it names, by the relationship id the file used.
+    public var targets: [String: String]
+
+    public init(uri: String, xml: String, targets: [String: String]) {
+        self.uri = uri
+        self.xml = xml
+        self.targets = targets
+    }
+
+    static let relationshipsNamespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+    /// The extension with each relationship id it names replaced by the id its
+    /// part is now written under, or nil when one of those parts is not.
+    public func xml(relationshipIDs: [String: String]) -> String? {
+        guard !targets.isEmpty else { return xml }
+        guard let root = try? XMLLite.parse(Data(xml.utf8)) else { return nil }
+        var complete = true
+        func renumber(_ element: XMLElement) {
+            for (key, value) in element.qualifiedAttributes where key.contains(":") && !key.hasPrefix("xmlns") {
+                let prefix = String(key.prefix { $0 != ":" })
+                guard element.sourceNamespaceBinding(forPrefix: prefix) == Self.relationshipsNamespace else { continue }
+                guard let id = targets[value].flatMap({ relationshipIDs[$0] }) else {
+                    complete = false
+                    continue
+                }
+                element.setAttribute(String(key.drop { $0 != ":" }.dropFirst()), id)
+            }
+            element.children.forEach(renumber)
+        }
+        renumber(root)
+        return complete ? XMLLite.serialize(root, inheritedNamespaces: ["r": Self.relationshipsNamespace]) : nil
     }
 }
 
@@ -275,8 +324,12 @@ public struct PreservedPackage: Hashable, Sendable {
     public var styleSheetElements: [PreservedElement] = []
     /// The kept external link parts, in the order formulas number them: `[1]` is the first.
     public var externalLinkPaths: [String] = []
+    /// Entries of the workbook's `<extLst>` written back as they were read.
+    public var workbookExtensions: [WorkbookExtension] = []
 
-    public var isEmpty: Bool { parts.isEmpty && sheetRelationshipParts.isEmpty && styleSheetElements.isEmpty }
+    public var isEmpty: Bool {
+        parts.isEmpty && sheetRelationshipParts.isEmpty && styleSheetElements.isEmpty && workbookExtensions.isEmpty
+    }
 
     public static let macroProjectRelationshipType = "http://schemas.microsoft.com/office/2006/relationships/vbaProject"
 

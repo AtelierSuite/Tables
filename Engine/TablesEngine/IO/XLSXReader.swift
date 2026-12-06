@@ -216,6 +216,7 @@ public enum XLSXReader {
         )
         preserved.styleSheetElements = styleSheetElements
         keepExternalLinks(workbookXML: workbookXML, entries: entries, into: &preserved, report: &report)
+        preserved.workbookExtensions = workbookExtensions(workbookXML: workbookXML, entries: entries, preserved: preserved)
 
         // An anchor whose picture or chart part did not survive goes too.
         var keptAnchor = false
@@ -270,6 +271,40 @@ public enum XLSXReader {
                         workbookRelationships: entries["xl/_rels/workbook.xml.rels"], sheetPaths: sheetPaths)
         workbook.recalculate()
         return workbook
+    }
+
+    /// The workbook's `<extLst>` entries that are not written from the model,
+    /// each kept only while every part it names is.
+    private static func workbookExtensions(
+        workbookXML: XMLElement, entries: [String: Data], preserved: PreservedPackage
+    ) -> [WorkbookExtension] {
+        var targets: [String: String] = [:]
+        for entry in PackagePreservation.relationships(in: entries["xl/_rels/workbook.xml.rels"]) {
+            guard let id = entry.id, let path = PackagePreservation.packagePath(of: entry, relativeTo: "xl") else { continue }
+            targets[id] = path
+        }
+        let written: Set<String> = [SlicerCache.pivotExtensionURI, SlicerCache.tableExtensionURI]
+        return workbookXML.firstChild(named: "extLst")?.children(named: "ext").compactMap { ext in
+            guard let uri = ext.attribute("uri"), !written.contains(uri) else { return nil }
+            var named: [String: String] = [:]
+            var complete = true
+            func collect(_ element: XMLElement) {
+                for (key, value) in element.qualifiedAttributes where key.contains(":") && !key.hasPrefix("xmlns") {
+                    let prefix = String(key.prefix { $0 != ":" })
+                    guard element.sourceNamespaceBinding(forPrefix: prefix) == WorkbookExtension.relationshipsNamespace
+                    else { continue }
+                    if let path = targets[value], preserved.parts[path] != nil {
+                        named[value] = path
+                    } else {
+                        complete = false
+                    }
+                }
+                element.children.forEach(collect)
+            }
+            collect(ext)
+            guard complete, let xml = XMLLite.serialize(ext) else { return nil }
+            return WorkbookExtension(uri: uri, xml: xml, targets: named)
+        } ?? []
     }
 
     /// Keeps the workbook's links to other files only when every one survived:
@@ -1092,12 +1127,13 @@ public enum XLSXReader {
                 child.setAttribute("fontId", "0")
             }
             if child.name == "extLst" {
-                // A timeline names a part that is not kept. A slicer list
-                // stays for as long as the sheet's relationships do, and the
-                // extensions that stand alone — sparklines, Excel 2010's
-                // conditional formats and validations — always.
+                // Slicer and timeline lists stay for as long as the sheet's
+                // relationships do, and the extensions that stand alone —
+                // sparklines, Excel 2010's conditional formats and
+                // validations — always.
                 for ext in child.children(named: "ext")
-                where namesRelationship(ext) && ext.firstChild(named: "slicerList") == nil {
+                where namesRelationship(ext)
+                    && !ext.children.contains(where: { PreservedElement.relationshipListNames.contains($0.name) }) {
                     child.removeChild(ext)
                 }
                 // The validations Excel 2010 keeps here are read into the model.
@@ -1164,7 +1200,7 @@ public enum XLSXReader {
             "xl/theme/", "xl/comments", "xl/drawings/", "xl/tables/",
             "xl/charts/", "xl/media/", "xl/printerSettings/", "docProps/",
             "xl/vbaProject", "xl/ctrlProps/", "xl/activeX/",
-            "xl/pivotCache/", "xl/pivotTables/", "xl/slicers/", "xl/slicerCaches/",
+            "xl/pivotCache/", "xl/pivotTables/", "xl/slicers/", "xl/slicerCaches/", "xl/timelines/", "xl/timelineCaches/",
             "xl/externalLinks/", "xl/connections.xml", "xl/queryTables/", "customXml/", "xl/webextensions/",
         ]
 
@@ -1173,19 +1209,10 @@ public enum XLSXReader {
         /// again from `Workbook.pivotCaches`.
         public static let pivotPathPrefixes = ["xl/pivotCache", "xl/pivotTables"]
 
-        /// Slicers, whose caches the workbook's extensions declare and which
-        /// are written again from `Workbook.slicerCaches`, and timelines,
-        /// which are not kept: nothing writes their declarations back.
+        /// Slicers and timelines, whose caches the workbook's extensions
+        /// declare: slicer caches are written again from `Workbook.slicerCaches`,
+        /// timeline caches with the rest of `PreservedPackage.workbookExtensions`.
         public static let slicerPathPrefixes = ["xl/slicers/", "xl/slicerCaches/", "xl/timelines/", "xl/timelineCaches/"]
-
-        /// Sheet relationships to parts that are never kept, and that nothing
-        /// we write back into the sheet names: the `extLst` entry naming a
-        /// timeline is dropped with it. Leaving these out is what lets the
-        /// rest of the sheet's relationships — its tables, hyperlinks,
-        /// comments — be kept rather than lost with them.
-        public static let droppedSheetRelationshipTypes: Set<String> = [
-            "http://schemas.microsoft.com/office/2011/relationships/timeline",
-        ]
 
         /// A `_rels` part without the relationships of `types`.
         public static func removingRelationships(ofTypes types: Set<String>, from payload: Data) -> Data {
@@ -1257,9 +1284,7 @@ public enum XLSXReader {
             for (index, sheet) in sheets.enumerated() {
                 let path = relationshipsPath(for: sheetPaths[index])
                 guard let original = entries[path] else { continue }
-                let payload = removingRelationships(
-                    withIDs: droppedSheetRelationshipIDs[sheet.id] ?? [],
-                    from: removingRelationships(ofTypes: droppedSheetRelationshipTypes, from: original))
+                let payload = removingRelationships(withIDs: droppedSheetRelationshipIDs[sheet.id] ?? [], from: original)
                 let targets = relationships(in: payload).compactMap {
                     packagePath(of: $0, relativeTo: directory(of: sheetPaths[index]))
                 }

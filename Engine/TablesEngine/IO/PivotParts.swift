@@ -115,6 +115,10 @@ public enum PivotParts {
         }
         if lostPivot { workbook.unsupportedFeatures.record(.pivotTables, isPreserved: false) }
         if lostSlicer { workbook.unsupportedFeatures.record(.slicers, isPreserved: false) }
+        if !timelinesFindTheirPivotTables(in: workbook) {
+            dropTimelines(from: &workbook)
+            workbook.unsupportedFeatures.record(.slicers, isPreserved: false)
+        }
 
         // A PivotTable that was read is one Tables works with, so it is not
         // named among what can only be carried through.
@@ -122,6 +126,44 @@ public enum PivotParts {
             workbook.unsupportedFeatures = UnsupportedFeatureReport(
                 preserved: workbook.unsupportedFeatures.preserved.subtracting([.pivotTables]),
                 lost: workbook.unsupportedFeatures.lost)
+        }
+    }
+
+    static let timelineType = "http://schemas.microsoft.com/office/2011/relationships/timeline"
+    static let timelineCacheType = "http://schemas.microsoft.com/office/2011/relationships/timelineCache"
+
+    /// Whether every PivotTable a kept timeline cache filters is still in the
+    /// workbook. A timeline pointing at one that is gone is a damaged file.
+    private static func timelinesFindTheirPivotTables(in workbook: Workbook) -> Bool {
+        let pivots = Set(workbook.pivotTables.map(\.name))
+        for (path, data) in workbook.preservedPackage.parts
+        where path.hasPrefix("xl/timelineCaches/") && !Plan.isRelationshipsPart(path) {
+            guard let root = try? XMLLite.parse(data) else { return false }
+            let names = root.firstChild(named: "pivotTables")?.children(named: "pivotTable").compactMap { $0.attribute("name") } ?? []
+            if names.contains(where: { !pivots.contains($0) }) { return false }
+        }
+        return true
+    }
+
+    /// Takes every timeline out of the workbook: the parts, the relationships
+    /// and the lists naming them, and the workbook's declaration of their caches.
+    static func dropTimelines(from workbook: inout Workbook) {
+        let paths = workbook.preservedPackage.parts.keys.filter {
+            $0.hasPrefix("xl/timelines/") || $0.hasPrefix("xl/timelineCaches/")
+        }
+        guard !paths.isEmpty else { return }
+        for path in paths {
+            workbook.preservedPackage.parts[path] = nil
+            workbook.preservedPackage.contentTypeOverrides["/" + path] = nil
+        }
+        workbook.preservedPackage.workbookRelationships.removeAll { $0.type == timelineCacheType }
+        workbook.preservedPackage.workbookExtensions.removeAll { !Set($0.targets.values).isDisjoint(with: paths) }
+        for (id, payload) in workbook.preservedPackage.sheetRelationshipParts {
+            workbook.preservedPackage.sheetRelationshipParts[id] = Plan.removingRelationships(
+                ofTypes: [timelineType], from: payload)
+        }
+        for index in workbook.sheets.indices {
+            workbook.sheets[index].preservedElements = workbook.sheets[index].preservedElements.compactMap(\.withoutTimelines)
         }
     }
 
@@ -277,7 +319,8 @@ public enum PivotParts {
 
     // MARK: - Workbook declarations
 
-    /// The `<pivotCaches>` and slicer cache declarations of `xl/workbook.xml`,
+    /// The `<pivotCaches>`, slicer cache declarations and other carried
+    /// extensions of `xl/workbook.xml`,
     /// naming each kept cache by the id its relationship is now written under.
     static func workbookDeclarations(for workbook: Workbook, relationshipIDs: [String: String]) -> String {
         var xml = ""
@@ -301,6 +344,9 @@ public enum PivotParts {
         if !tableSlicers.isEmpty {
             extensions += "<ext uri=\"\(SlicerCache.tableExtensionURI)\" xmlns:x15=\"\(x15Namespace)\">"
             extensions += "<x15:slicerCaches xmlns:x14=\"\(x14Namespace)\">\(tableSlicers)</x15:slicerCaches></ext>"
+        }
+        for carried in workbook.preservedPackage.workbookExtensions {
+            extensions += carried.xml(relationshipIDs: relationshipIDs) ?? ""
         }
         if !extensions.isEmpty { xml += "<extLst>" + extensions + "</extLst>" }
         return xml
