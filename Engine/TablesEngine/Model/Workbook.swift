@@ -244,6 +244,29 @@ public struct PreservedElement: Hashable, Sendable {
     }
 }
 
+/// The parts of `xl/metadata.xml` that give cells their rich values, such as
+/// pictures placed in cells, kept as the file wrote them.
+public struct ValueMetadata: Hashable, Sendable {
+    /// Every `<metadataType>`, in order: a block's `t` counts from 1 in this list.
+    public var types: [String]
+    /// The names of those types, in the same order.
+    public var typeNames: [String]
+    /// Each `<futureMetadata>` but the dynamic-array one, which Tables writes itself.
+    public var futureMetadata: [String]
+    /// The `<valueMetadata>` element.
+    public var blocks: String
+    /// How many blocks it holds, so a `vm` past them is never written.
+    public var blockCount: Int
+
+    public init(types: [String], typeNames: [String], futureMetadata: [String], blocks: String, blockCount: Int) {
+        self.types = types
+        self.typeNames = typeNames
+        self.futureMetadata = futureMetadata
+        self.blocks = blocks
+        self.blockCount = blockCount
+    }
+}
+
 /// An `<ext>` of `xl/workbook.xml` carried through a save: the timeline caches'
 /// declarations, the data model's, and others Tables does not write itself.
 public struct WorkbookExtension: Hashable, Sendable {
@@ -326,9 +349,12 @@ public struct PreservedPackage: Hashable, Sendable {
     public var externalLinkPaths: [String] = []
     /// Entries of the workbook's `<extLst>` written back as they were read.
     public var workbookExtensions: [WorkbookExtension] = []
+    /// What cells' `vm` attributes point at: the pictures placed in cells.
+    public var valueMetadata: ValueMetadata?
 
     public var isEmpty: Bool {
         parts.isEmpty && sheetRelationshipParts.isEmpty && styleSheetElements.isEmpty && workbookExtensions.isEmpty
+            && valueMetadata == nil
     }
 
     public static let macroProjectRelationshipType = "http://schemas.microsoft.com/office/2006/relationships/vbaProject"

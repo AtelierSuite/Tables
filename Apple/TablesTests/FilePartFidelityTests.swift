@@ -118,16 +118,102 @@ struct FilePartFidelityTests {
         #expect(try text(entries, "xl/worksheets/sheet1.xml").contains("name=\"High\""))
     }
 
-    @Test("Pictures in cells and the data model are reported as lost")
-    func reportedLosses() throws {
-        let data = try package(
-            parts: ["xl/richData/rdrichvalue.xml": "<rvData xmlns=\"http://schemas.microsoft.com/office/spreadsheetml/2017/richdata\" count=\"0\"/>",
-                    "xl/model/item.data": "x"],
-            overrides: ["xl/richData/rdrichvalue.xml": "application/vnd.ms-excel.rdrichvalue+xml",
-                        "xl/model/item.data": "application/vnd.openxmlformats-officedocument.model+data"])
-        let workbook = try XLSXReader.workbook(from: data)
+    private static let richData = "http://schemas.microsoft.com/office/spreadsheetml/2017/richdata"
+
+    /// A workbook with a picture placed in A2, as Excel writes one.
+    private func pictureInCell(metadata: Bool = true) throws -> Data {
+        let metadataPart = """
+        <metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:xlrd="\(Self.richData)">\
+        <metadataTypes count="1"><metadataType name="XLRICHVALUE" minSupportedVersion="120000" copy="1" pasteAll="1" \
+        pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1"/>\
+        </metadataTypes><futureMetadata name="XLRICHVALUE" count="1"><bk><extLst>\
+        <ext uri="{3e2802c4-a4d2-4d8b-9148-e3be6c30e623}"><xlrd:rvb i="0"/></ext></extLst></bk></futureMetadata>\
+        <valueMetadata count="1"><bk><rc t="1" v="0"/></bk></valueMetadata></metadata>
+        """
+        var parts = [
+            "xl/richData/rdrichvalue.xml": "<rvData xmlns=\"\(Self.richData)\" count=\"1\"><rv s=\"0\"><v>0</v><v>5</v></rv></rvData>",
+            "xl/richData/richValueRel.xml": "<richValueRels xmlns=\"http://schemas.microsoft.com/office/spreadsheetml/2022/richvaluerel\" "
+                + "xmlns:r=\"\(Self.relationships)\"><rel r:id=\"rId1\"/></richValueRels>",
+            "xl/richData/_rels/richValueRel.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                + "<Relationship Id=\"rId1\" Type=\"\(Self.relationships)/image\" Target=\"../media/image1.png\"/></Relationships>",
+            "xl/media/image1.png": "png",
+        ]
+        var overrides = [
+            "xl/richData/rdrichvalue.xml": "application/vnd.ms-excel.rdrichvalue+xml",
+            "xl/richData/richValueRel.xml": "application/vnd.ms-excel.richvaluerel+xml",
+            "xl/media/image1.png": "image/png",
+        ]
+        var workbookRelationships = """
+        <Relationship Id="rId93" Type="http://schemas.microsoft.com/office/2017/06/relationships/rdRichValue" \
+        Target="richData/rdrichvalue.xml"/>\
+        <Relationship Id="rId94" Type="http://schemas.microsoft.com/office/2022/10/relationships/richValueRel" \
+        Target="richData/richValueRel.xml"/>
+        """
+        if metadata {
+            parts["xl/metadata.xml"] = metadataPart
+            overrides["xl/metadata.xml"] = FormulaPlan.metadataContentType
+            workbookRelationships += "<Relationship Id=\"rId95\" Type=\"\(FormulaPlan.metadataRelationshipType)\" Target=\"metadata.xml\"/>"
+        }
+        return try package(
+            parts: parts, overrides: overrides, workbookRelationships: workbookRelationships,
+            sheetXML: { xml in
+                xml.replacingOccurrences(of: "</sheetData>", with:
+                    "<row r=\"2\"><c r=\"A2\" t=\"e\" vm=\"1\"><v>#VALUE!</v></c></row></sheetData>")
+            })
+    }
+
+    @Test("A picture placed in a cell is kept, with the metadata its cell points at")
+    func picturesInCells() throws {
+        let (workbook, entries) = try roundTrip(try pictureInCell())
+        #expect(workbook.unsupportedFeatures.preserved.contains(.cellPictures))
+        #expect(!workbook.unsupportedFeatures.lost.contains(.cellPictures))
+        #expect(workbook.sheets[0][CellAddress(a1: "A2")!].valueMetadata == 1)
+
+        #expect(try text(entries, "xl/worksheets/sheet1.xml").contains("<c r=\"A2\" t=\"e\" vm=\"1\"><v>#VALUE!</v></c>"))
+        let metadata = try text(entries, "xl/metadata.xml")
+        #expect(metadata.contains("name=\"XLRICHVALUE\""))
+        #expect(metadata.contains("<xlrd:rvb ") && metadata.contains(" i=\"0\"/>"))
+        #expect(metadata.contains("<rc t=\"1\" v=\"0\"/></bk></valueMetadata>"))
+        #expect(entries["xl/richData/rdrichvalue.xml"] != nil)
+        #expect(entries["xl/richData/_rels/richValueRel.xml.rels"] != nil)
+        #expect(try text(entries, "xl/media/image1.png") == "png")
+        #expect(try text(entries, "xl/_rels/workbook.xml.rels").contains("richData/rdrichvalue.xml"))
+        #expect(try text(entries, "[Content_Types].xml").contains("/xl/metadata.xml"))
+
+        let again = try XLSXReader.workbook(from: try ZipArchive.archive(entries: entries.map { ($0.key, $0.value) }))
+        #expect(again.sheets[0][CellAddress(a1: "A2")!].valueMetadata == 1)
+        #expect(again.preservedPackage.valueMetadata == workbook.preservedPackage.valueMetadata)
+    }
+
+    @Test("Typing over a picture in a cell lets go of it")
+    func overwrittenPicture() throws {
+        var workbook = try XLSXReader.workbook(from: try pictureInCell())
+        workbook.sheets[0][CellAddress(a1: "A2")!].value = .number(3)
+        #expect(workbook.sheets[0][CellAddress(a1: "A2")!].valueMetadata == nil)
+        let sheet = String(decoding: try #require(try ZipArchive.entries(in: try XLSXWriter.data(from: workbook))["xl/worksheets/sheet1.xml"]), as: UTF8.self)
+        #expect(sheet.contains("<c r=\"A2\"><v>3</v></c>"))
+    }
+
+    @Test("Rich values and dynamic arrays share the metadata part, each numbered right")
+    func sharedMetadata() throws {
+        let values = ValueMetadata(
+            types: ["<metadataType name=\"XLRICHVALUE\"/>"], typeNames: ["XLRICHVALUE"],
+            futureMetadata: ["<futureMetadata name=\"XLRICHVALUE\" count=\"0\"/>"],
+            blocks: "<valueMetadata count=\"1\"><bk><rc t=\"1\" v=\"0\"/></bk></valueMetadata>", blockCount: 1)
+        let xml = try #require(FormulaPlan.metadataPart(dynamicArrays: true, values: values))
+        #expect(xml.contains("<metadataTypes count=\"2\"><metadataType name=\"XLRICHVALUE\"/><metadataType name=\"XLDAPR\""))
+        #expect(xml.contains("<cellMetadata count=\"1\"><bk><rc t=\"2\" v=\"0\"/></bk></cellMetadata><valueMetadata"))
+        #expect(FormulaPlan.metadataPart(dynamicArrays: false, values: nil) == nil)
+        #expect(FormulaPlan.metadataPart(dynamicArrays: true, values: nil) == FormulaPlan.metadataPart)
+    }
+
+    @Test("Rich values without the metadata naming them are dropped and reported as lost")
+    func richValuesWithoutMetadata() throws {
+        let (workbook, entries) = try roundTrip(try pictureInCell(metadata: false))
         #expect(workbook.unsupportedFeatures.lost.contains(.cellPictures))
-        #expect(workbook.unsupportedFeatures.lost.contains(.dataModel))
+        #expect(entries["xl/richData/rdrichvalue.xml"] == nil)
+        #expect(!(try text(entries, "xl/_rels/workbook.xml.rels")).contains("richData"))
+        #expect(!(try text(entries, "xl/worksheets/sheet1.xml")).contains("vm="))
     }
 
     @Test("Content past the grid's last row or column is reported as lost")

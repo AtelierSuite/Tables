@@ -217,6 +217,7 @@ public enum XLSXReader {
         preserved.styleSheetElements = styleSheetElements
         keepExternalLinks(workbookXML: workbookXML, entries: entries, into: &preserved, report: &report)
         preserved.workbookExtensions = workbookExtensions(workbookXML: workbookXML, entries: entries, preserved: preserved)
+        keepValueMetadata(entries: entries, into: &preserved, report: &report)
 
         // An anchor whose picture or chart part did not survive goes too.
         var keptAnchor = false
@@ -271,6 +272,44 @@ public enum XLSXReader {
                         workbookRelationships: entries["xl/_rels/workbook.xml.rels"], sheetPaths: sheetPaths)
         workbook.recalculate()
         return workbook
+    }
+
+    /// Keeps the rich values cells point at, pictures in cells among them,
+    /// only while both the metadata naming them and every part holding them
+    /// survive: a `vm` into a table that is gone is a damaged file.
+    private static func keepValueMetadata(
+        entries: [String: Data], into preserved: inout PreservedPackage, report: inout UnsupportedFeatureReport
+    ) {
+        let richParts = entries.keys.filter { $0.hasPrefix("xl/richData/") && !PackagePreservation.isRelationshipsPart($0) }
+        let metadata = valueMetadata(entries[FormulaPlan.metadataPath])
+        if let metadata, richParts.allSatisfy({ preserved.parts[$0] != nil }) {
+            preserved.valueMetadata = metadata
+            return
+        }
+        guard !richParts.isEmpty || metadata != nil else { return }
+        for path in preserved.parts.keys where path.hasPrefix("xl/richData/") {
+            preserved.parts[path] = nil
+            preserved.contentTypeOverrides["/" + path] = nil
+        }
+        preserved.workbookRelationships.removeAll { $0.target.hasPrefix("richData/") }
+        report.record(.cellPictures, isPreserved: false)
+    }
+
+    /// The parts of `xl/metadata.xml` behind cells' `vm`. Metadata for cube
+    /// functions, which names strings and MDX the writer has no place for, is not kept.
+    private static func valueMetadata(_ data: Data?) -> ValueMetadata? {
+        guard let data, let root = try? XMLLite.parse(data),
+              let blocks = root.firstChild(named: "valueMetadata"),
+              root.firstChild(named: "metadataStrings") == nil, root.firstChild(named: "mdxMetadata") == nil,
+              let blocksXML = XMLLite.serialize(blocks) else { return nil }
+        let typeElements = root.firstChild(named: "metadataTypes")?.children(named: "metadataType") ?? []
+        let types = typeElements.compactMap { XMLLite.serialize($0) }
+        let futures = root.children(named: "futureMetadata").filter { $0.attribute("name") != "XLDAPR" }
+        let futureXML = futures.compactMap { XMLLite.serialize($0) }
+        guard types.count == typeElements.count, futureXML.count == futures.count else { return nil }
+        return ValueMetadata(
+            types: types, typeNames: typeElements.map { $0.attribute("name") ?? "" }, futureMetadata: futureXML,
+            blocks: blocksXML, blockCount: blocks.children(named: "bk").count)
     }
 
     /// The workbook's `<extLst>` entries that are not written from the model,
@@ -800,6 +839,7 @@ public enum XLSXReader {
                 let decoded = decodeValue(cellElement, sharedStrings: sharedStrings)
                 cell.value = decoded.value
                 cell.richText = decoded.richText
+                if cell.formula == nil { cell.valueMetadata = cellElement.attribute("vm").flatMap(Int.init) }
                 if let phonetic = decoded.phonetic, case .text(let text) = cell.value {
                     sheet.phonetics[address] = PhoneticReading(text: text, xml: phonetic)
                 }
@@ -1201,6 +1241,7 @@ public enum XLSXReader {
             "xl/charts/", "xl/media/", "xl/printerSettings/", "docProps/",
             "xl/vbaProject", "xl/ctrlProps/", "xl/activeX/",
             "xl/pivotCache/", "xl/pivotTables/", "xl/slicers/", "xl/slicerCaches/", "xl/timelines/", "xl/timelineCaches/",
+            "xl/richData/",
             "xl/externalLinks/", "xl/connections.xml", "xl/queryTables/", "customXml/", "xl/webextensions/",
         ]
 

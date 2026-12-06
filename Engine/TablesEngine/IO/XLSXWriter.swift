@@ -15,12 +15,13 @@ public enum XLSXWriter {
         let formulas = FormulaPlan(workbook: workbook)
         let comments = CommentPlan(workbook: workbook, preserved: preserved)
         let canvases = CanvasPart.part(for: workbook, sheetIDs: fileSheetIDs(of: workbook))
+        let metadata = FormulaPlan.metadataPart(dynamicArrays: formulas.usesDynamicArrays, values: preserved.valueMetadata)
 
         var parts: [(path: String, data: Data)] = [
             (
                 "[Content_Types].xml",
                 contentTypes(workbook: workbook, drawings: drawings, preserved: preserved,
-                             hasMetadata: formulas.usesDynamicArrays, comments: comments,
+                             hasMetadata: metadata != nil, comments: comments,
                              macroEnabled: macroEnabled, hasCanvases: canvases != nil).utf8Data
             ),
             ("_rels/.rels", rootRelationships(preserved: preserved).utf8Data),
@@ -30,14 +31,14 @@ public enum XLSXWriter {
             (
                 "xl/_rels/workbook.xml.rels",
                 workbookRelationships(workbook: workbook, drawings: drawings, preserved: preserved,
-                                      hasMetadata: formulas.usesDynamicArrays,
+                                      hasMetadata: metadata != nil,
                                       hasPersons: comments.personsPath != nil,
                                       hasCanvases: canvases != nil).utf8Data
             ),
             ("xl/styles.xml", styles.xml.utf8Data),
             ("xl/sharedStrings.xml", strings.xml.utf8Data),
         ]
-        if formulas.usesDynamicArrays { parts.append((FormulaPlan.metadataPath, FormulaPlan.metadataPart.utf8Data)) }
+        if let metadata { parts.append((FormulaPlan.metadataPath, metadata.utf8Data)) }
         if let canvases {
             parts.append((CanvasPart.path, canvases.utf8Data))
             parts.append((CanvasPart.propertiesPath, CanvasPart.propertiesPart.utf8Data))
@@ -121,7 +122,8 @@ public enum XLSXWriter {
                 body = sheetPart(
                     sheet, strings: strings, styles: styles, formulas: formulas.forms[sheet.id] ?? [:],
                     hasRelationshipsPart: preservedRelationships != nil, drawingRelationshipID: drawingID,
-                    legacyDrawingRelationshipID: legacyDrawingID, hyperlinks: hyperlinks
+                    legacyDrawingRelationshipID: legacyDrawingID, hyperlinks: hyperlinks,
+                    valueMetadataCount: preserved.valueMetadata?.blockCount ?? 0
                 )
             }
             parts.append((path, body.utf8Data))
@@ -590,7 +592,7 @@ public enum XLSXWriter {
     private static func sheetPart(
         _ sheet: Worksheet, strings: SharedStringTable, styles: StyleTable, formulas: [CellAddress: FormulaPlan.Form] = [:],
         hasRelationshipsPart: Bool, drawingRelationshipID: String? = nil, legacyDrawingRelationshipID: String? = nil,
-        hyperlinks: String? = nil
+        hyperlinks: String? = nil, valueMetadataCount: Int = 0
     ) -> String {
         /// Fragments paired with their schema position, plus the order they
         /// were added in so repeatable children — several `<conditionalFormatting>`
@@ -721,7 +723,7 @@ public enum XLSXWriter {
                                 dataTable: cell.formula == nil ? sheet.dataTables[address] : nil,
                                 phonetic: sheet.phonetics[address].flatMap { reading in
                                     cell.value == .text(reading.text) ? reading.xml : nil
-                                })
+                                }, valueMetadataCount: valueMetadataCount)
             }
             xml += "</row>"
         }
@@ -838,7 +840,8 @@ public enum XLSXWriter {
 
     private static func cellPart(
         _ cell: Cell, at address: CellAddress, strings: SharedStringTable, styles: StyleTable,
-        formula form: FormulaPlan.Form? = nil, dataTable: [String: String]? = nil, phonetic: String? = nil
+        formula form: FormulaPlan.Form? = nil, dataTable: [String: String]? = nil, phonetic: String? = nil,
+        valueMetadataCount: Int = 0
     ) -> String {
         var attributes = "r=\"\(address.a1)\""
         let styleIndex = styles.index(for: cell.style)
@@ -889,6 +892,9 @@ public enum XLSXWriter {
         // `cm` points at the metadata marking the formula as a dynamic array;
         // the schema puts it after `t`.
         if isDynamic { attributes += " cm=\"1\"" }
+        if cell.formula == nil, let index = cell.valueMetadata, index >= 1, index <= valueMetadataCount {
+            attributes += " vm=\"\(index)\""
+        }
         return body.isEmpty ? "<c \(attributes)/>" : "<c \(attributes)>\(body)</c>"
     }
 
