@@ -29,6 +29,7 @@ public enum ODSReader {
             styles.read(common.firstChild(named: "automatic-styles"))
         }
         styles.read(root.firstChild(named: "automatic-styles"))
+        styles.resolve()
 
         var sheets: [Worksheet] = []
         for table in spreadsheet.children(named: "table") {
@@ -66,6 +67,8 @@ public enum ODSReader {
             guard let container else { return }
             for element in container.children {
                 guard let name = element.attribute("name") else { continue }
+        /// Cell styles as the file wrote them, until every one a style may inherit from is read.
+        private var pending: [String: XMLElement] = [:]
                 switch element.name {
                 case "number-style", "percentage-style", "currency-style", "date-style", "time-style":
                     formats[name] = ODSReader.format(of: element)
@@ -91,34 +94,10 @@ public enum ODSReader {
                     rowHeights[name] = height
                 }
             case "table-cell":
-                var style = element.attribute("parent-style-name").flatMap { cells[$0] } ?? CellStyle.default
                 if let parent = element.attribute("parent-style-name") { parents[name] = parent }
                 if let data = element.attribute("data-style-name") { dataStyles[name] = data }
-                if let text = element.firstChild(named: "text-properties") {
-                    if let weight = text.attribute("font-weight") { style.isBold = weight == "bold" || (Int(weight) ?? 0) >= 600 }
-                    if let slant = text.attribute("font-style") { style.isItalic = slant != "normal" }
-                    if let underline = text.attribute("text-underline-style") { style.isUnderlined = underline != "none" }
-                    if let strike = text.attribute("text-line-through-style") { style.isStruckThrough = strike != "none" }
-                    if let size = text.attribute("font-size").flatMap(ODSReader.points), size > 0 { style.fontSize = size }
-                    if let color = text.attribute("color").flatMap(ODSReader.color) { style.textColorHex = color }
-                }
-                if let cell = element.firstChild(named: "table-cell-properties") {
-                    if let fill = cell.attribute("background-color") { style.fillColorHex = ODSReader.color(fill) }
-                    if cell.attribute("wrap-option") == "wrap" { style.wrapsText = true }
-                    switch cell.attribute("vertical-align") {
-                    case "top": style.verticalAlignment = .top
-                    case "bottom": style.verticalAlignment = .bottom
-                    case "middle": style.verticalAlignment = .middle
-                    default: break
-                    }
-                }
-                switch element.firstChild(named: "paragraph-properties")?.attribute("text-align") {
-                case "start", "left": style.horizontalAlignment = .leading
-                case "center": style.horizontalAlignment = .center
-                case "end", "right": style.horizontalAlignment = .trailing
-                default: break
-                }
-                cells[name] = style
+                pending[name] = element
+                cells[name] = nil
             default:
                 break
             }
@@ -129,6 +108,46 @@ public enum ODSReader {
             var current: String? = name
             var steps = 0
             while let style = current, steps < 16 {
+        /// Works out every cell style from the one it inherits, wherever in the file that one was.
+        mutating func resolve() {
+            for name in pending.keys.sorted() { _ = resolved(name, depth: 0) }
+            pending = [:]
+        }
+
+        private mutating func resolved(_ name: String, depth: Int) -> CellStyle? {
+            if let style = cells[name] { return style }
+            guard let element = pending[name], depth < 32 else { return nil }
+            // Out of the way first, so that styles inheriting in a circle end.
+            pending[name] = nil
+            var style = element.attribute("parent-style-name").flatMap { resolved($0, depth: depth + 1) } ?? CellStyle.default
+            if let text = element.firstChild(named: "text-properties") {
+                if let weight = text.attribute("font-weight") { style.isBold = weight == "bold" || (Int(weight) ?? 0) >= 600 }
+                if let slant = text.attribute("font-style") { style.isItalic = slant != "normal" }
+                if let underline = text.attribute("text-underline-style") { style.isUnderlined = underline != "none" }
+                if let strike = text.attribute("text-line-through-style") { style.isStruckThrough = strike != "none" }
+                if let size = text.attribute("font-size").flatMap(ODSReader.points), size > 0 { style.fontSize = size }
+                if let color = text.attribute("color").flatMap(ODSReader.color) { style.textColorHex = color }
+            }
+            if let cell = element.firstChild(named: "table-cell-properties") {
+                if let fill = cell.attribute("background-color") { style.fillColorHex = ODSReader.color(fill) }
+                if cell.attribute("wrap-option") == "wrap" { style.wrapsText = true }
+                switch cell.attribute("vertical-align") {
+                case "top": style.verticalAlignment = .top
+                case "bottom": style.verticalAlignment = .bottom
+                case "middle": style.verticalAlignment = .middle
+                default: break
+                }
+            }
+            switch element.firstChild(named: "paragraph-properties")?.attribute("text-align") {
+            case "start", "left": style.horizontalAlignment = .leading
+            case "center": style.horizontalAlignment = .center
+            case "end", "right": style.horizontalAlignment = .trailing
+            default: break
+            }
+            cells[name] = style
+            return style
+        }
+
                 if let data = dataStyles[style] { return formats[data] }
                 current = parents[style]
                 steps += 1

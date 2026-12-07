@@ -145,7 +145,6 @@ struct OpenDocumentTests {
         #expect(ODSReader.isSpreadsheet(["mimetype": Data("application/vnd.oasis.opendocument.spreadsheet".utf8)]))
         #expect(!ODSReader.isSpreadsheet(["[Content_Types].xml": Data(), "content.xml": Data()]))
     }
-}
 
     @Test("Text between spans keeps its place")
     func mixedText() throws {
@@ -178,7 +177,6 @@ struct OpenDocumentTests {
         let sheet = try ODSReader.workbook(from: data).sheets[0]
         #expect(sheet[at("A1")].style.numberFormat == "m:ss." + String(repeating: "0", count: 30))
     }
-}
 
     @Test("Durations may be negative or run past a day")
     func durations() {
@@ -189,3 +187,28 @@ struct OpenDocumentTests {
         #expect(ODSReader.fraction(ofDuration: "P1M") == nil)
         #expect(ODSReader.fraction(ofDuration: "1:30") == nil)
     }
+
+    @Test("Styles inherit from ones the file writes later, and a circle of them ends")
+    func laterParents() throws {
+        let styles = """
+        <style:style style:name="ce2" style:family="table-cell" style:parent-style-name="ce9">\
+        <style:text-properties fo:font-style="italic"/></style:style>\
+        <style:style style:name="ce9" style:family="table-cell" style:parent-style-name="ce8">\
+        <style:table-cell-properties fo:background-color="#ffcc00"/></style:style>\
+        <style:style style:name="ce8" style:family="table-cell"><style:text-properties fo:font-weight="bold"/></style:style>\
+        <style:style style:name="loop1" style:family="table-cell" style:parent-style-name="loop2">\
+        <style:text-properties fo:font-weight="bold"/></style:style>\
+        <style:style style:name="loop2" style:family="table-cell" style:parent-style-name="loop1"/>
+        """
+        let data = try package("""
+        <table:table table:name="T"><table:table-row>\
+        <table:table-cell table:style-name="ce2" office:value-type="float" office:value="1"/>\
+        <table:table-cell table:style-name="loop1" office:value-type="float" office:value="3"/>\
+        </table:table-row></table:table>
+        """, styles: styles)
+        let sheet = try ODSReader.workbook(from: data).sheets[0]
+        let first = sheet[at("A1")].style
+        #expect(first.isItalic && first.isBold && first.fillColorHex == "FFFFCC00")
+        #expect(sheet[at("B1")].style.isBold)
+    }
+}
