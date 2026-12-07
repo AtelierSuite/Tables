@@ -56,7 +56,8 @@ final class DocumentController: NSDocumentController {
             return try super.makeDocument(withContentsOf: url, ofType: typeName)
         }
         let document = try makeDocument(for: nil, withContentsOf: url, ofType: typeName)
-        document.fileType = UTType.openXMLWorkbook.identifier
+        let keepsMacros = type.conforms(to: .macroEnabledWorkbookTemplate)
+        document.fileType = (keepsMacros ? UTType.macroEnabledWorkbook : .openXMLWorkbook).identifier
         document.displayName = url.deletingPathExtension().lastPathComponent
         return document
     }
