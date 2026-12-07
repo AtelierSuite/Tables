@@ -431,6 +431,56 @@ struct SortFilterTests {
         #expect(try savedSheet(book).contains(body))
     }
 
+    @Test("Columns sort from left to right by a row")
+    func sortsLeftToRight() throws {
+        var book = workbook(["A1": "c", "B1": "a", "C1": "b", "A2": "3", "B2": "=A2*2", "C2": "2"])
+        try book.sheets[0].sortColumns(in: range("A1:C2"), by: [SortKey(column: 0)])
+        #expect(column("A", rows: 1...2, in: book.sheets[0]) == ["a", "6"])
+        #expect(column("B", rows: 1...1, in: book.sheets[0]) == ["b"])
+        #expect(column("C", rows: 1...1, in: book.sheets[0]) == ["c"])
+        // The formula went one column left, and so did what it reads.
+        #expect(book.sheets[0][CellAddress(a1: "A2")!].formula == "#REF!*2")
+        #expect(book.sheets[0].sortState == SortState(
+            range: range("A1:C2"), keys: [SortKey(column: 0)], isLeftToRight: true))
+        #expect(try savedSheet(book).contains(
+            "<sortState columnSort=\"1\" ref=\"A1:C2\"><sortCondition ref=\"A1:C1\"/></sortState>"))
+    }
+
+    @Test("A custom list orders its items as listed, and the rest after them")
+    func sortsByCustomList() throws {
+        var book = workbook(["A1": "Day", "A2": "Wed", "A3": "zebra", "A4": "Mon", "A5": "apple", "A6": "tue"])
+        let days = SortKey(column: 0, order: .customList(["Mon", "Tue", "Wed"]))
+        try book.sheets[0].sortRows(in: range("A1:A6"), by: [days], hasHeader: true)
+        #expect(column("A", rows: 2...6, in: book.sheets[0]) == ["Mon", "tue", "Wed", "apple", "zebra"])
+
+        var descending = days
+        descending.isAscending = false
+        try book.sheets[0].sortRows(in: range("A1:A6"), by: [descending], hasHeader: true)
+        #expect(column("A", rows: 2...6, in: book.sheets[0]) == ["Wed", "tue", "Mon", "apple", "zebra"])
+
+        let reopened = try XLSXReader.workbook(from: try XLSXWriter.data(from: book))
+        #expect(reopened.sheets[0].sortState?.keys == [descending])
+    }
+
+    @Test("Sorting by colour gathers the cells of that colour")
+    func sortsByColour() throws {
+        var book = workbook(["A1": "1", "A2": "2", "A3": "3", "A4": "4"])
+        book.sheets[0][CellAddress(a1: "A2")!].style.fillColorHex = "FFFFFF00"
+        book.sheets[0][CellAddress(a1: "A4")!].style.fillColorHex = "ffffff00"
+        book.sheets[0][CellAddress(a1: "A3")!].style.textColorHex = "FFFF0000"
+        try book.sheets[0].sortRows(
+            in: range("A1:A4"), by: [SortKey(column: 0, order: .cellColor("FFFFFF00"))], hasHeader: false)
+        #expect(column("A", rows: 1...4, in: book.sheets[0]) == ["2", "4", "1", "3"])
+        try book.sheets[0].sortRows(
+            in: range("A1:A4"), by: [SortKey(column: 0, isAscending: false, order: .fontColor("FFFF0000"))], hasHeader: false)
+        #expect(column("A", rows: 1...4, in: book.sheets[0]) == ["2", "4", "1", "3"])
+        try book.sheets[0].sortRows(
+            in: range("A1:A4"), by: [SortKey(column: 0, order: .cellColor(nil))], hasHeader: false)
+        #expect(column("A", rows: 1...4, in: book.sheets[0]) == ["1", "3", "2", "4"])
+        // A sort by colour has no place in the file without a style record.
+        #expect(book.sheets[0].sortState == nil)
+    }
+
     @Test("Above and below average are measured against the column's numbers")
     func filtersAgainstTheAverage() {
         var book = workbook()
