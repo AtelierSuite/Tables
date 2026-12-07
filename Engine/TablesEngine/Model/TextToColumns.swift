@@ -17,9 +17,11 @@ public enum TextSplitDelimiter: Hashable, Sendable {
 }
 
 extension Worksheet {
-    /// The pieces `text` splits into at `delimiter`. A piece in double quotes
-    /// keeps the delimiters inside it, as a CSV field does. With
-    /// `mergingRepeats`, delimiters in a row count as one.
+    /// The pieces `text` splits into at `delimiter`. A piece that starts
+    /// with a double quote keeps the delimiters inside its quotes, as a CSV
+    /// field does; a quote anywhere else is text, and so is every quote
+    /// when they are the delimiter. With `mergingRepeats`, delimiters in a
+    /// row count as one.
     public static func pieces(of text: String, splitBy delimiter: TextSplitDelimiter, mergingRepeats: Bool) -> [String] {
         let separator = Array(delimiter.text)
         guard !separator.isEmpty else { return [text] }
@@ -27,22 +29,26 @@ extension Worksheet {
         var pieces: [String] = []
         var current = ""
         var isQuoted = false
+        var isAtStart = true
+        let quotes = !separator.contains("\"")
         var index = 0
         while index < characters.count {
             let character = characters[index]
-            if character == "\"" {
+            if quotes, character == "\"", isQuoted || isAtStart {
                 if isQuoted, index + 1 < characters.count, characters[index + 1] == "\"" {
                     current.append("\"")
                     index += 2
                     continue
                 }
                 isQuoted.toggle()
+                isAtStart = false
                 index += 1
                 continue
             }
             if !isQuoted, characters[index...].starts(with: separator) {
                 pieces.append(current)
                 current = ""
+                isAtStart = true
                 index += separator.count
                 if mergingRepeats {
                     while characters[index...].starts(with: separator) { index += separator.count }
@@ -50,6 +56,7 @@ extension Worksheet {
                 continue
             }
             current.append(character)
+            isAtStart = false
             index += 1
         }
         pieces.append(current)
