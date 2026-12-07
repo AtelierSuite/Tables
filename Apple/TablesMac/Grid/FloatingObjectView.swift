@@ -216,18 +216,27 @@ final class ShapeContentView: NSView {
 final class PictureContentView: NSView {
     private var image: CGImage?
     private var isChart = false
+    private var rotation = 0.0
 
     override var isFlipped: Bool { true }
 
-    func show(_ image: CGImage?, isChart: Bool) {
-        guard image !== self.image || isChart != self.isChart else { return }
+    func show(_ image: CGImage?, isChart: Bool, rotation: Double = 0) {
+        guard image !== self.image || isChart != self.isChart || rotation != self.rotation else { return }
         self.image = image
         self.isChart = isChart
+        self.rotation = rotation
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
         if let image {
+            if rotation != 0 {
+                let turn = NSAffineTransform()
+                turn.translateX(by: bounds.midX, yBy: bounds.midY)
+                turn.rotate(byDegrees: rotation)
+                turn.translateX(by: -bounds.midX, yBy: -bounds.midY)
+                turn.concat()
+            }
             NSImage(cgImage: image, size: bounds.size).draw(in: bounds)
             return
         }

@@ -1,13 +1,53 @@
 import Foundation
 
-/// One level of a sort: the sheet column to order by, and which way.
+/// One level of a sort: the sheet column to order by, and which way. In a
+/// sort from left to right, `column` is the sheet row the columns are
+/// ordered by.
 public struct SortKey: Hashable, Sendable {
+    /// What a level orders its cells by.
+    public enum Order: Hashable, Sendable {
+        /// Their values: numbers, then text, then booleans, then errors.
+        case value
+        /// Their place in a list, such as the days of the week. Values not
+        /// in the list follow those that are, in the order of their values.
+        case customList([String])
+        /// Their fill: cells filled with the colour (`AARRGGBB`, or nil for
+        /// no fill) come first, or last when the level is descending.
+        case cellColor(String?)
+        /// Their text colour, as for the fill.
+        case fontColor(String?)
+    }
+
     public var column: Int
     public var isAscending: Bool
+    public var order: Order
 
-    public init(column: Int, isAscending: Bool = true) {
+    public init(column: Int, isAscending: Bool = true, order: Order = .value) {
         self.column = column
         self.isAscending = isAscending
+        self.order = order
+    }
+
+    /// The keys `FormulaArrays.stableSorted` orders this level's cells by.
+    func sortKeys(for cells: [Cell]) -> [([CellValue], Int)] {
+        let direction = isAscending ? 1 : -1
+        func sameColor(_ lhs: String?, _ rhs: String?) -> Bool { lhs?.uppercased() == rhs?.uppercased() }
+        switch order {
+        case .value:
+            return [(cells.map(\.value), direction)]
+        case .customList(let list):
+            let places = Dictionary(list.enumerated().map { ($1.lowercased(), $0) }) { first, _ in first }
+            let ranks = cells.map { cell -> CellValue in
+                if cell.value.isEmpty { return .empty }
+                let place = places[CellFormatter.displayText(for: cell).lowercased()] ?? (isAscending ? list.count : -1)
+                return .number(Double(place))
+            }
+            return [(ranks, direction), (cells.map(\.value), 1)]
+        case .cellColor(let color):
+            return [(cells.map { .number(sameColor($0.style.fillColorHex, color) ? 0 : 1) }, direction)]
+        case .fontColor(let color):
+            return [(cells.map { .number(sameColor($0.styleWithoutRuns.textColorHex, color) ? 0 : 1) }, direction)]
+        }
     }
 }
 
@@ -16,10 +56,13 @@ public struct SortState: Hashable, Sendable {
     /// The sorted rows, without their header.
     public var range: CellRange
     public var keys: [SortKey]
+    /// Whether columns were sorted by rows, rather than rows by columns.
+    public var isLeftToRight: Bool
 
-    public init(range: CellRange, keys: [SortKey]) {
+    public init(range: CellRange, keys: [SortKey], isLeftToRight: Bool = false) {
         self.range = range.normalized
         self.keys = keys
+        self.isLeftToRight = isLeftToRight
     }
 }
 
@@ -42,52 +85,100 @@ extension Worksheet {
         let keys = keys.filter { box.columnRange.contains($0.column) }
         guard firstRow < box.end.row, !keys.isEmpty else { return }
         let body = CellRange(start: CellAddress(row: firstRow, column: box.start.column), end: box.end)
-        guard !mergedRanges.contains(where: { $0.intersects(body) }) else { throw .mergedCells }
-        let stored = storedAddresses(in: body)
-        guard !stored.contains(where: { cells[$0]?.arrayExtent != nil }) else { throw .arrayFormula }
+        try sortLines(of: body, by: keys, isLeftToRight: false)
+    }
 
-        let rows = Array(firstRow...box.end.row)
-        let order = FormulaArrays.stableSorted(
-            rows.indices.map { [CellValue.number(Double($0))] },
-            keys: keys.map { key in
-                (rows.map { self[CellAddress(row: $0, column: key.column)].value }, key.isAscending ? 1 : -1)
-            }
-        ).map { line -> Int in
-            guard case .number(let index) = line[0] else { return 0 }
-            return rows[Int(index)]
+    /// Sorts the columns of `range` by one or more of its rows, as
+    /// `sortRows` sorts rows: each key's `column` is the sheet row to go by.
+    public mutating func sortColumns(in range: CellRange, by keys: [SortKey]) throws(SortFailure) {
+        let box = range.normalized
+        let keys = keys.filter { box.rowRange.contains($0.column) }
+        guard box.start.column < box.end.column, !keys.isEmpty else { return }
+        try sortLines(of: box, by: keys, isLeftToRight: true)
+    }
+
+    private mutating func sortLines(of body: CellRange, by keys: [SortKey], isLeftToRight: Bool) throws(SortFailure) {
+        guard !mergedRanges.contains(where: { $0.intersects(body) }) else { throw .mergedCells }
+        guard !hasArrayFormula(reaching: body) else { throw .arrayFormula }
+
+        // A line is a row, or a column when sorting from left to right.
+        func address(line: Int, key: Int) -> CellAddress {
+            isLeftToRight ? CellAddress(row: key, column: line) : CellAddress(row: line, column: key)
         }
-        guard order != rows else {
-            rememberSort(SortState(range: body, keys: keys))
+        let lines = Array(isLeftToRight ? body.columnRange : body.rowRange)
+        let first = lines[0]
+        let order = FormulaArrays.stableSorted(
+            lines.indices.map { [CellValue.number(Double($0))] },
+            keys: keys.flatMap { key in key.sortKeys(for: lines.map { self[address(line: $0, key: key.column)] }) }
+        ).map { entry -> Int in
+            guard case .number(let index) = entry[0] else { return 0 }
+            return lines[Int(index)]
+        }
+        let state = SortState(range: body, keys: keys, isLeftToRight: isLeftToRight)
+        guard order != lines else {
+            rememberSort(state)
             return
         }
 
-        var movedCells: [CellAddress: Cell] = [:]
-        var movedComments: [CellAddress: CellComment] = [:]
-        // Where each stored cell's row lands.
+        // Where each stored cell's line lands.
         var destination: [Int: Int] = [:]
-        for (offset, source) in order.enumerated() { destination[source] = firstRow + offset }
-        for address in stored {
-            guard var cell = cells.removeValue(forKey: address), let row = destination[address.row] else { continue }
-            // A spilled value is its formula's, and is worked out again.
-            guard !cell.isSpilled else { continue }
-            if let formula = cell.formula, row != address.row {
-                cell.formula = FormulaReferenceShifter.translated(formula, rowDelta: row - address.row, columnDelta: 0)
-            }
-            movedCells[CellAddress(row: row, column: address.column)] = cell
-        }
-        for (address, comment) in comments where body.contains(address) {
-            guard let row = destination[address.row] else { continue }
-            comments.removeValue(forKey: address)
-            movedComments[CellAddress(row: row, column: address.column)] = comment
-        }
-        cells.merge(movedCells) { _, new in new }
-        comments.merge(movedComments) { _, new in new }
+        for (offset, source) in order.enumerated() { destination[source] = first + offset }
+        moveLines(of: body, to: destination, isLeftToRight: isLeftToRight)
         spills = [:]
         dataTables = [:]
-        rememberSort(SortState(range: body, keys: keys))
+        rememberSort(state)
         // The rows a filter hides are the ones its criteria turn away, wherever
         // the sort put them.
         if autoFilter != nil { applyAutoFilter() }
+    }
+
+    /// Moves the cells and notes of `body` a line at a time to where
+    /// `destination` sends their row, or their column from left to right. A
+    /// line it has no place for is emptied. A formula's relative references
+    /// follow it.
+    mutating func moveLines(of body: CellRange, to destination: [Int: Int], isLeftToRight: Bool) {
+        func line(of address: CellAddress) -> Int { isLeftToRight ? address.column : address.row }
+        func moved(_ address: CellAddress, to line: Int) -> CellAddress {
+            isLeftToRight ? CellAddress(row: address.row, column: line) : CellAddress(row: line, column: address.column)
+        }
+        var movedCells: [CellAddress: Cell] = [:]
+        var movedComments: [CellAddress: CellComment] = [:]
+        for address in storedAddresses(in: body) {
+            guard var cell = cells.removeValue(forKey: address), let target = destination[line(of: address)] else { continue }
+            // A spilled value is its formula's, and is worked out again.
+            guard !cell.isSpilled else { continue }
+            let delta = target - line(of: address)
+            if let formula = cell.formula, delta != 0 {
+                cell.formula = FormulaReferenceShifter.translated(
+                    formula, rowDelta: isLeftToRight ? 0 : delta, columnDelta: isLeftToRight ? delta : 0)
+            }
+            movedCells[moved(address, to: target)] = cell
+        }
+        for (address, comment) in comments where body.contains(address) {
+            comments.removeValue(forKey: address)
+            guard let target = destination[line(of: address)] else { continue }
+            movedComments[moved(address, to: target)] = comment
+        }
+        var movedLinks: [CellAddress: CellHyperlink] = [:]
+        for (address, link) in hyperlinks where body.contains(address) {
+            hyperlinks.removeValue(forKey: address)
+            guard let target = destination[line(of: address)] else { continue }
+            movedLinks[moved(address, to: target)] = link
+        }
+        cells.merge(movedCells) { _, new in new }
+        comments.merge(movedComments) { _, new in new }
+        hyperlinks.merge(movedLinks) { _, new in new }
+    }
+
+    /// Whether a legacy array formula's block, wherever it starts, covers any of `range`.
+    func hasArrayFormula(reaching range: CellRange) -> Bool {
+        cells.contains { address, cell in
+            guard let extent = cell.arrayExtent else { return false }
+            return CellRange(
+                start: address,
+                end: CellAddress(row: address.row + extent.rows - 1, column: address.column + extent.columns - 1)
+            ).intersects(range)
+        }
     }
 
     /// The block of filled cells around `address`: what Excel sorts when one
@@ -150,29 +241,47 @@ extension Workbook {
 // MARK: - Sort state
 
 extension SortState {
-    /// The sort a `<sortState>` element remembers, when it is a plain sort of
-    /// rows by their values.
+    /// The sort a `<sortState>` element remembers, when it is a sort by
+    /// values or by custom lists.
     init?(element: XMLElement) {
-        guard let ref = element.attribute("ref"), let range = CellRange(a1Range: ref),
-              !["1", "true"].contains(element.attribute("columnSort") ?? "") else { return nil }
+        guard let ref = element.attribute("ref"), let range = CellRange(a1Range: ref) else { return nil }
+        let isLeftToRight = ["1", "true"].contains(element.attribute("columnSort") ?? "")
         var keys: [SortKey] = []
         for condition in element.children(named: "sortCondition") {
-            guard let column = condition.attribute("ref").flatMap(CellRange.init(a1Range:))?.normalized.start.column,
+            guard let start = condition.attribute("ref").flatMap(CellRange.init(a1Range:))?.normalized.start,
                   condition.attribute("sortBy") == nil || condition.attribute("sortBy") == "value" else { return nil }
+            let list = condition.attribute("customList").flatMap { $0.isEmpty ? nil : $0.components(separatedBy: ",") }
             keys.append(SortKey(
-                column: column, isAscending: !["1", "true"].contains(condition.attribute("descending") ?? "")))
+                column: isLeftToRight ? start.row : start.column,
+                isAscending: !["1", "true"].contains(condition.attribute("descending") ?? ""),
+                order: list.map { .customList($0) } ?? .value))
         }
         guard !keys.isEmpty else { return nil }
-        self.init(range: range, keys: keys)
+        self.init(range: range, keys: keys, isLeftToRight: isLeftToRight)
     }
 
-    var xml: String {
-        var xml = "<sortState ref=\"\(range.a1)\">"
+    /// The `<sortState>` element, or nil for a sort the file format can only
+    /// describe through a style record: one by colour.
+    var xml: String? {
+        var xml = "<sortState" + (isLeftToRight ? " columnSort=\"1\"" : "") + " ref=\"\(range.a1)\">"
         for key in keys {
-            let column = CellRange(
-                start: CellAddress(row: range.start.row, column: key.column),
-                end: CellAddress(row: range.end.row, column: key.column))
-            xml += "<sortCondition" + (key.isAscending ? "" : " descending=\"1\"") + " ref=\"\(column.a1)\"/>"
+            let line = isLeftToRight
+                ? CellRange(
+                    start: CellAddress(row: key.column, column: range.start.column),
+                    end: CellAddress(row: key.column, column: range.end.column))
+                : CellRange(
+                    start: CellAddress(row: range.start.row, column: key.column),
+                    end: CellAddress(row: range.end.row, column: key.column))
+            xml += "<sortCondition" + (key.isAscending ? "" : " descending=\"1\"") + " ref=\"\(line.a1)\""
+            switch key.order {
+            case .value: break
+            case .customList(let list):
+                // The format separates the list's items with commas, so one holding a comma can't be written.
+                guard !list.isEmpty, !list.contains(where: { $0.contains(",") }) else { return nil }
+                xml += " customList=\"\(XMLLite.escape(list.joined(separator: ",")))\""
+            case .cellColor, .fontColor: return nil
+            }
+            xml += "/>"
         }
         return xml + "</sortState>"
     }
@@ -196,6 +305,6 @@ extension Worksheet {
             return
         }
         preservedElements.removeAll { $0.name == "sortState" }
-        preservedElements.append(PreservedElement(name: "sortState", xml: state.xml))
+        if let xml = state.xml { preservedElements.append(PreservedElement(name: "sortState", xml: xml)) }
     }
 }

@@ -43,6 +43,8 @@ final class Bridge {
             if let locale = r["locale"] as? String {
                 PortableStrings.localeIdentifier = locale.replacingOccurrences(of: "-", with: "_")
             }
+            // The first workbook was named before there were strings to name it with.
+            session = WebSession(document: WebDocument(fileName: "Untitled"))
             return nil
         case "new":
             let name = r["name"] as? String ?? "Untitled"
@@ -51,8 +53,22 @@ final class Bridge {
         case "open":
             guard let payload else { throw Failure(message: "No file was given.") }
             let name = r["name"] as? String ?? "Untitled"
-            session = WebSession(document: try WebDocument(data: payload, fileName: name))
+            do {
+                session = WebSession(
+                    document: try WebDocument(data: payload, fileName: name, password: r["password"] as? String))
+            } catch WorkbookImport.Failure.passwordNeeded {
+                return ["locked": true, "wrong": false]
+            } catch WorkbookImport.Failure.wrongPassword {
+                return ["locked": true, "wrong": true]
+            }
             return info()
+        case "password":
+            guard session.document.allowsPassword else { return nil }
+            let password = (r["password"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            guard password != session.document.password else { return nil }
+            session.document.password = password
+            session.markChanged(layout: false)
+            return nil
         case "save":
             let requested = (r["format"] as? String).flatMap(WebDocument.SaveFormat.init(rawValue:))
             let format = requested ?? session.document.defaultSaveFormat
@@ -129,6 +145,12 @@ final class Bridge {
             applyStyle(r)
         case "border":
             applyBorder(r)
+        case "cycleReference":
+            guard let text = r["text"] as? String, let caret = r["caret"] as? Int, caret >= 0,
+                  let cycled = FormulaReferenceCycler.cycled(
+                      text, caret: String(decoding: Array(text.utf16.prefix(caret)), as: UTF16.self).count
+                  ) else { break }
+            return ["text": cycled.text, "caret": String(cycled.text.prefix(cycled.caret)).utf16.count]
         case "aggregate":
             guard let function = r["function"] as? String else { break }
             if let text = session.insertAggregate(function) { return ["editText": text] }
@@ -138,6 +160,9 @@ final class Bridge {
         case "insertColumns": session.insertColumns(before: r["before"] as? Bool ?? true)
         case "deleteRows": session.deleteSelectedRows()
         case "deleteColumns": session.deleteSelectedColumns()
+        case "insertCells", "deleteCells":
+            let direction: CellShiftDirection = (r["shift"] as? String) == "horizontal" ? .horizontal : .vertical
+            session.shiftCells(direction, inserting: command == "insertCells")
         case "hideRows": session.setSelectedRows(hidden: r["hidden"] as? Bool ?? true)
         case "hideColumns": session.setSelectedColumns(hidden: r["hidden"] as? Bool ?? true)
         case "unhideAll": session.unhideEverything()
@@ -147,6 +172,7 @@ final class Bridge {
             if let column = r["column"] as? Int, let width = number(r["width"]) { session.resizeColumn(column, to: width) }
         case "resizeRow":
             if let row = r["row"] as? Int, let height = number(r["height"]) { session.resizeRow(row, to: height) }
+        case "fitRows": session.fitSelectedRows()
         case "fitColumn":
             if let column = r["column"] as? Int { session.fitColumn(column, measuredWidth: number(r["width"])) }
         case "columnTexts":
@@ -161,6 +187,20 @@ final class Bridge {
                 if let family = cell.style.displayFontName { entry["ff"] = family }
                 return entry
             }
+        case "cellTexts":
+            // What the cells around the active one show, for the page's accessible grid.
+            let sheet = session.activeSheet
+            let active = session.selectedAddress
+            let rows = max(0, active.row - 8)...min(max(0, sheet.rowCount - 1), active.row + 8)
+            let columns = max(0, active.column - 4)...min(max(0, sheet.columnCount - 1), active.column + 4)
+            return [
+                "row": rows.lowerBound, "column": columns.lowerBound,
+                "names": columns.map { CellAddress.columnName($0) },
+                "formula": sheet[active].formula.map { "=" + $0 } ?? "",
+                "rows": rows.filter { !sheet.hiddenRows.contains($0) }.map { row -> [String: Any] in
+                    ["row": row, "texts": columns.map { CellFormatter.displayText(for: sheet.displayedCell(at: CellAddress(row: row, column: $0))) }]
+                },
+            ]
         case "merge": session.mergeSelection()
         case "unmerge": session.unmergeSelection()
         case "freeze":
@@ -169,10 +209,25 @@ final class Bridge {
 
         // Clipboard
         case "copy", "cut":
+            let html = session.clipboardHTML()
             let text = command == "cut" ? session.cutSelection() : session.copySelection()
             if r["package"] as? Bool == true { output = session.clipboardPackage() }
-            return ["text": text]
-        case "paste": session.paste(text: r["text"] as? String, package: payload)
+            var copied: [String: Any] = ["text": text]
+            if let html { copied["html"] = html }
+            return copied
+        case "paste":
+            let options = PasteOptions(
+                part: (r["part"] as? String).flatMap(PasteOptions.Part.init(rawValue:)) ?? .all,
+                transposes: r["transpose"] as? Bool ?? false, skipsBlanks: r["skipBlanks"] as? Bool ?? false)
+            session.paste(text: r["text"] as? String, html: r["html"] as? String, package: payload, options: options)
+        case "completion":
+            guard let text = r["text"] as? String,
+                  let suffix = session.activeSheet.completionSuffix(for: text, at: try address(r)) else { break }
+            return ["suffix": suffix]
+        case "flashFill":
+            guard session.flashFill() else { throw Failure(message: String(localized: "FlashFill.None", bundle: nil)) }
+        case "copyFormat": session.copyFormatting()
+        case "pasteFormat": session.pasteFormatting()
 
         // Fill and move
         case "fillTarget":
@@ -437,8 +492,11 @@ final class Bridge {
             "allowsFreeze": session.allowsFreezingPanes,
             "allowsInsertDelete": session.allowsInsertingAndDeleting,
             "allowsComments": session.allowsComments,
+            "allowsCharts": session.allowsCharts,
             "allowsFiltering": session.allowsFiltering, "allowsValidation": session.allowsDataValidation,
             "hasPivots": !document.workbook.pivotTables.isEmpty,
+            "allowsPassword": document.allowsPassword, "hasPassword": document.password != nil,
+            "imported": document.isImported,
             "allowsLayingOutTables": session.allowsLayingOutTables,
             "allowsArrangingCanvases": session.allowsArrangingCanvases,
             "canvases": canvases(),
@@ -496,8 +554,6 @@ final class Bridge {
     }
 
     private func render(_ r: [String: Any]) -> [String: Any] {
-        let rect = CGRect(x: number(r["x"]) ?? 0, y: number(r["y"]) ?? 0,
-                          width: number(r["w"]) ?? 0, height: number(r["h"]) ?? 0)
         // The device pixels a sheet point comes to at the page's zoom, which
         // the tile's edges and lines are snapped to.
         var shown = sheet(r)
@@ -505,8 +561,12 @@ final class Bridge {
         // On paper the gridlines are the page setup's say, not the screen's.
         if prints { shown.showsGridLines = session.workbook.printSetup(of: shown.id).page.printsGridlines }
         var renderer = Renderer(sheet: shown, viewer: r["dark"] as? Bool == true && !prints ? .dark : .light,
-                                pixelScale: number(r["scale"]))
-        var body: [String: Any] = ["ops": renderer.render(rect)]
+                                metrics: session.metrics(of: shown, pixelScale: number(r["scale"])))
+        // Far down a tall sheet a canvas can't place absolute positions exactly, so a tile takes them from its own corner.
+        let operations = renderer.render(
+            x: number(r["x"]) ?? 0, y: number(r["y"]) ?? 0, width: number(r["w"]) ?? 0, height: number(r["h"]) ?? 0,
+            local: r["local"] as? Bool == true)
+        var body: [String: Any] = ["ops": operations]
         if let paper = renderer.paper { body["paper"] = paper }
         return body
     }

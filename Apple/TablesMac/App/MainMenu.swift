@@ -75,10 +75,22 @@ enum MainMenu {
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "Mac.Menu.Properties"),
                           #selector(WorkbookDocument.showDocumentProperties(_:)), "p", [.command, .option]))
+        menu.addItem(item(String(localized: "Mac.Menu.SetPassword"), #selector(WorkbookDocument.setPassword(_:))))
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "Mac.Menu.PageSetup"), #selector(NSDocument.runPageLayout(_:)),
                           "p", [.command, .shift]))
         menu.addItem(item(String(localized: "Mac.Menu.Print"), #selector(NSDocument.printDocument(_:)), "p"))
+        return menu
+    }
+
+    static func pasteSpecialMenu() -> NSMenu {
+        let menu = NSMenu(title: String(localized: "PasteSpecial.Menu"))
+        for kind in PasteSpecialKind.allCases {
+            let entry = item(kind.title, #selector(WorkbookViewController.pasteSpecial(_:)))
+            entry.representedObject = kind.rawValue
+            if kind == .values { (entry.keyEquivalent, entry.keyEquivalentModifierMask) = ("v", [.command, .shift]) }
+            menu.addItem(entry)
+        }
         return menu
     }
 
@@ -90,11 +102,18 @@ enum MainMenu {
         menu.addItem(item(String(localized: "CellMenu.Cut"), #selector(NSText.cut(_:)), "x"))
         menu.addItem(item(String(localized: "CellMenu.Copy"), #selector(NSText.copy(_:)), "c"))
         menu.addItem(item(String(localized: "CellMenu.Paste"), #selector(NSText.paste(_:)), "v"))
+        menu.addItem(submenu(pasteSpecialMenu()))
+        menu.addItem(item(String(localized: "Format.CopyFormatting"),
+                          #selector(WorkbookViewController.copyFormatting(_:)), "c", [.command, .option]))
+        menu.addItem(item(String(localized: "Format.PasteFormatting"),
+                          #selector(WorkbookViewController.pasteFormatting(_:)), "v", [.command, .option]))
         menu.addItem(item(String(localized: "Mac.Menu.Delete"), #selector(NSText.delete(_:))))
         menu.addItem(item(String(localized: "Mac.Menu.SelectAll"), #selector(NSText.selectAll(_:)), "a"))
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "Mac.Menu.ClearContents"),
                           #selector(WorkbookViewController.clearContents(_:))))
+        menu.addItem(.separator())
+        menu.addItem(item(String(localized: "Settings.AutoComplete"), #selector(WorkbookViewController.toggleAutoComplete(_:))))
         menu.addItem(.separator())
         let find = NSMenu(title: String(localized: "Toolbar.Find"))
         find.addItem(findItem(String(localized: "Mac.Menu.Find"), .showFindPanel, "f"))
@@ -134,13 +153,29 @@ enum MainMenu {
         }
         menu.addItem(submenu(charts))
         menu.addItem(item(String(localized: "Toolbar.EditChart"), #selector(WorkbookViewController.editChart(_:))))
+        menu.addItem(item(String(localized: "Mac.Menu.InsertPicture"),
+                          #selector(WorkbookViewController.insertPicture(_:))))
+        let shapes = NSMenu(title: String(localized: "Mac.Menu.InsertShape"))
+        for kind in DrawingShape.Kind.allCases {
+            let entry = item(kind.label, #selector(WorkbookViewController.insertShape(_:)))
+            entry.representedObject = kind.rawValue
+            entry.image = NSImage(systemSymbolName: kind.symbolName, accessibilityDescription: nil)
+            shapes.addItem(entry)
+        }
+        menu.addItem(submenu(shapes))
+        menu.addItem(item(String(localized: "Object.Format"), #selector(WorkbookViewController.formatObject(_:))))
         let functions = NSMenu(title: String(localized: "Toolbar.InsertFunction"))
         for name in ["SUM", "AVERAGE", "COUNT", "MIN", "MAX"] {
             let entry = item(name, #selector(WorkbookViewController.insertFunction(_:)))
             entry.representedObject = name
             functions.addItem(entry)
         }
+        functions.addItem(.separator())
+        functions.addItem(item(String(localized: "Mac.Menu.MoreFunctions"), #selector(AppDelegate.showFunctionReference(_:))))
         menu.addItem(submenu(functions))
+        menu.addItem(item(String(localized: "Mac.Menu.ToggleAbsoluteReference"),
+                          #selector(WorkbookViewController.toggleAbsoluteReference(_:)),
+                          String(UnicodeScalar(NSF4FunctionKey)!), []))
         menu.addItem(item(String(localized: "Mac.Menu.Names"), #selector(WorkbookViewController.showNames(_:)),
                           "n", [.command, .control]))
         menu.addItem(.separator())
@@ -233,13 +268,28 @@ enum MainMenu {
         menu.addItem(item(String(localized: "HeaderMenu.Column.Delete"),
                           #selector(WorkbookViewController.deleteColumns(_:))))
         menu.addItem(.separator())
+        WorkbookViewController.shiftCellsItems().forEach(menu.addItem)
+        menu.addItem(.separator())
         menu.addItem(item(String(localized: "HeaderMenu.Row.Hide"), #selector(WorkbookViewController.hideRows(_:))))
         menu.addItem(item(String(localized: "HeaderMenu.Column.Hide"), #selector(WorkbookViewController.hideColumns(_:))))
+        menu.addItem(item(String(localized: "HeaderMenu.Row.Unhide"), #selector(WorkbookViewController.unhideRows(_:))))
+        menu.addItem(item(String(localized: "HeaderMenu.Column.Unhide"), #selector(WorkbookViewController.unhideColumns(_:))))
         menu.addItem(item(String(localized: "Mac.Menu.UnhideAll"), #selector(WorkbookViewController.unhideAll(_:))))
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "Sort.Ascending"), #selector(WorkbookViewController.sortAscending(_:))))
         menu.addItem(item(String(localized: "Sort.Descending"), #selector(WorkbookViewController.sortDescending(_:))))
         menu.addItem(item(String(localized: "Sort.Custom"), #selector(WorkbookViewController.showSortPanel(_:))))
+        menu.addItem(item(String(localized: "Toolbar.RemoveDuplicates"),
+                          #selector(WorkbookViewController.showRemoveDuplicatesPanel(_:))))
+        for (title, panel) in [
+            ("Toolbar.TextToColumns", EditorPanel.textToColumns), ("Toolbar.Subtotals", .subtotals),
+            ("Toolbar.Consolidate", .consolidate),
+        ] {
+            let entry = item(String(localized: String.LocalizationValue(title)), #selector(WorkbookViewController.showDataPanel(_:)))
+            entry.representedObject = panel.rawValue
+            menu.addItem(entry)
+        }
+        menu.addItem(item(String(localized: "Toolbar.FlashFill"), #selector(WorkbookViewController.flashFill(_:)), "e", [.control]))
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "Mac.Menu.Filter"), #selector(WorkbookViewController.toggleFilter(_:)),
                           "l", [.command, .shift]))
@@ -253,9 +303,18 @@ enum MainMenu {
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "HeaderMenu.Column.FitToContents"),
                           #selector(WorkbookViewController.fitColumnWidth(_:))))
+        menu.addItem(item(String(localized: "HeaderMenu.Row.FitToContents"),
+                          #selector(WorkbookViewController.fitRowHeight(_:))))
         menu.addItem(.separator())
+        menu.addItem(item(String(localized: "Pivot.Menu"), #selector(WorkbookViewController.editPivotTable(_:))))
         menu.addItem(item(String(localized: "Mac.Menu.RefreshPivotTables"),
                           #selector(WorkbookViewController.refreshPivotTables(_:))))
+        menu.addItem(item(String(localized: "Toolbar.GoalSeek"), #selector(WorkbookViewController.showGoalSeekPanel(_:))))
+        for (title, panel) in [("Toolbar.DataTable", EditorPanel.dataTable), ("Toolbar.Scenarios", .scenarios)] {
+            let entry = item(String(localized: String.LocalizationValue(title)), #selector(WorkbookViewController.showDataPanel(_:)))
+            entry.representedObject = panel.rawValue
+            menu.addItem(entry)
+        }
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "SheetTabBar.Menu.Rename"), #selector(WorkbookViewController.renameSheet(_:))))
         menu.addItem(item(String(localized: "SheetTabBar.Menu.Duplicate"),
@@ -320,6 +379,16 @@ enum MainMenu {
                           "m", [.command, .shift]))
         menu.addItem(item(String(localized: "CellRules.Menu"),
                           #selector(WorkbookViewController.editCellRules(_:))))
+        menu.addItem(.separator())
+        menu.addItem(item(String(localized: "Audit.TracePrecedents"), #selector(WorkbookViewController.tracePrecedents(_:))))
+        menu.addItem(item(String(localized: "Audit.TraceDependents"), #selector(WorkbookViewController.traceDependents(_:))))
+        menu.addItem(item(String(localized: "Audit.RemoveArrows"), #selector(WorkbookViewController.removeTraceArrows(_:))))
+        for (title, panel) in [("Toolbar.ErrorChecking", EditorPanel.errorChecking), ("Toolbar.EvaluateFormula", .evaluateFormula)] {
+            let entry = item(String(localized: String.LocalizationValue(title)), #selector(WorkbookViewController.showDataPanel(_:)))
+            entry.representedObject = panel.rawValue
+            menu.addItem(entry)
+        }
+        menu.addItem(.separator())
         menu.addItem(item(String(localized: "Toolbar.UnsupportedFeatures.Label"),
                           #selector(WorkbookViewController.showUnsupportedFeatures(_:))))
         return menu

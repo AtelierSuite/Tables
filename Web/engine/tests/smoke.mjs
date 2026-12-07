@@ -69,6 +69,14 @@ test("formats the selection", () => {
   assert.ok(call("render", { x: 0, y: 0, w: 500, h: 500 }).result.ops.some((op) => op.k === "line"));
 });
 
+test("pastes plain text into the formatting already there", () => {
+  call("selectRange", { row: 1, column: 0, endRow: 1, endColumn: 0 });
+  call("paste", { text: "32" });
+  const { state } = call("state");
+  assert.equal(state.style.bold, true);
+  assert.equal(state.editText, "32");
+});
+
 test("snaps gridlines and borders to device pixels at a fractional zoom", () => {
   // 80% on a 2× screen: a sheet point is 1.6 pixels, and a 72-point column 115.2.
   const scale = 1.6;
@@ -95,6 +103,23 @@ test("inserts rows and keeps formulas pointing at their cells", () => {
   call("insertRows", { above: true });
   call("select", { row: 3, column: 0 });
   assert.equal(call("state").state.editText, "=SUM(A2:A3)");
+});
+
+test("inserts and deletes cells, shifting their neighbours", () => {
+  call("select", { row: 1, column: 0 });
+  const before = texts().map((op) => op.t).join("|");
+  call("insertCells", { shift: "vertical" });
+  assert.equal(call("state").state.editText, "");
+  call("select", { row: 2, column: 0 });
+  assert.equal(call("state").state.editText, "11");
+  call("select", { row: 1, column: 0 });
+  call("deleteCells", { shift: "vertical" });
+  assert.equal(texts().map((op) => op.t).join("|"), before);
+});
+
+test("turns the reference at the caret absolute", () => {
+  assert.deepEqual(call("cycleReference", { text: "=A1+B2", caret: 3 }).result, { text: "=$A$1+B2", caret: 5 });
+  assert.equal(call("cycleReference", { text: "total", caret: 2 }).result, undefined);
 });
 
 test("saves as XLSX and reopens", () => {
@@ -169,6 +194,89 @@ test("lays tables out together on a canvas", () => {
   assert.equal(call("info").result.canvases[0].tables[1].x, 400);
   call("removeFromCanvas", { id });
   assert.equal(call("info").result.canvases.length, 0);
+});
+
+test("pastes an HTML table with its formatting, and values or formatting alone", () => {
+  call("new", { name: "Paste" });
+  call("selectRange", { row: 0, column: 0, endRow: 0, endColumn: 0 });
+  call("paste", { text: "7\tx", html: '<table><tr><td style="font-weight:bold">7</td><td>x</td></tr></table>' });
+  call("selectRange", { row: 0, column: 0, endRow: 0, endColumn: 0 });
+  let { state } = call("state");
+  assert.equal(state.style.bold, true);
+  assert.equal(state.editText, "7");
+  call("commit", { row: 1, column: 0, text: "=A1*2" });
+  call("selectRange", { row: 0, column: 0, endRow: 1, endColumn: 0 });
+  const copied = call("copy").result;
+  assert.ok(copied.html.startsWith("<table>"), copied.html);
+  call("selectRange", { row: 0, column: 2, endRow: 0, endColumn: 2 });
+  call("paste", { text: copied.text, part: "values" });
+  call("selectRange", { row: 1, column: 2, endRow: 1, endColumn: 2 });
+  state = call("state").state;
+  assert.equal(state.editText, "14");
+  call("selectRange", { row: 0, column: 2, endRow: 0, endColumn: 2 });
+  assert.equal(call("state").state.style.bold, false);
+  call("selectRange", { row: 0, column: 0, endRow: 0, endColumn: 0 });
+  call("copyFormat");
+  call("selectRange", { row: 0, column: 2, endRow: 1, endColumn: 2 });
+  call("pasteFormat");
+  assert.equal(call("state").state.style.bold, true);
+});
+
+test("finishes typing from the column and flash fills from an example", () => {
+  call("new", { name: "Fill" });
+  call("commit", { row: 0, column: 0, text: "Mori Aiko" });
+  call("commit", { row: 1, column: 0, text: "Sato Ken" });
+  assert.equal(call("completion", { row: 2, column: 0, text: "Mo" }).result.suffix, "ri Aiko");
+  assert.equal(call("completion", { row: 2, column: 0, text: "x" }).result, undefined);
+  call("commit", { row: 0, column: 1, text: "Mori" });
+  call("selectRange", { row: 1, column: 1, endRow: 1, endColumn: 1 });
+  call("flashFill");
+  assert.equal(call("state").state.editText, "Sato");
+  call("selectRange", { row: 0, column: 3, endRow: 0, endColumn: 3 });
+  const { response } = engine.call({ cmd: "flashFill" });
+  assert.equal(response.ok, false);
+});
+
+test("describes the cells around the active one for the accessible grid", () => {
+  call("new", { name: "Read" });
+  call("commit", { row: 0, column: 0, text: "Total" });
+  call("commit", { row: 1, column: 0, text: "=1+2" });
+  call("selectRange", { row: 1, column: 0, endRow: 1, endColumn: 0 });
+  const { result } = call("cellTexts");
+  assert.equal(result.row, 0);
+  assert.equal(result.names[0], "A");
+  assert.equal(result.rows[0].texts[0], "Total");
+  assert.equal(result.rows[1].texts[0], "3");
+  assert.equal(result.formula, "=1+2");
+});
+
+test("charts the selection, reads the chart's data back and keeps it through a save", () => {
+  call("new", { name: "Chart" });
+  const rows = [["Month", "North", "South"], ["Jan", "12", "7"], ["Feb", "15", "9"], ["Mar", "9", "14"]];
+  rows.forEach((row, r) => row.forEach((text, c) => call("commit", { row: r, column: c, text })));
+  call("selectRange", { row: 0, column: 0, endRow: 3, endColumn: 2 });
+  const { result: added } = call("addChart", { kind: "column" });
+  let chart = call("charts").result.charts[0];
+  assert.equal(chart.id, added.chart);
+  assert.deepEqual(chart.categories, ["Jan", "Feb", "Mar"]);
+  assert.deepEqual(chart.series.map((series) => series.name), ["North", "South"]);
+  assert.deepEqual(chart.series[1].values, [7, 9, 14]);
+  call("commit", { row: 1, column: 1, text: "20" });
+  call("updateChart", { chart: chart.id, kind: "line", title: "Sales", legend: "r" });
+  call("placeChart", { chart: chart.id, x: 400, y: 20, w: 300, h: 200 });
+  chart = call("charts").result.charts[0];
+  assert.equal(chart.kind, "line");
+  assert.equal(chart.title, "Sales");
+  assert.equal(chart.legend, "r");
+  assert.equal(chart.series[0].values[0], 20);
+  assert.deepEqual(chart.frame.map(Math.round), [400, 20, 300, 200]);
+  const { payload } = call("save", { format: "xlsx", keep: true });
+  call("open", { name: "Chart.xlsx" }, payload);
+  assert.equal(call("charts").result.charts[0].title, "Sales");
+  call("deleteChart", { chart: call("charts").result.charts[0].id });
+  assert.equal(call("charts").result.charts.length, 0);
+  call("select", { row: 10, column: 0 });
+  assert.equal(engine.call({ cmd: "addChart", kind: "pie" }).response.ok, false);
 });
 
 for (const path of process.argv.slice(2)) {

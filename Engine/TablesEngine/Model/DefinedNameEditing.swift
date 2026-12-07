@@ -112,6 +112,11 @@ extension DefinedName {
 public struct DefinedNameTarget: Hashable, Sendable {
     public var sheetID: Worksheet.ID
     public var range: CellRange
+
+    public init(sheetID: Worksheet.ID, range: CellRange) {
+        self.sheetID = sheetID
+        self.range = range
+    }
 }
 
 extension Workbook {

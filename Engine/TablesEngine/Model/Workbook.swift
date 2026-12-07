@@ -88,6 +88,8 @@ public enum UnsupportedFeature: String, CaseIterable, Hashable, Sendable, Compar
     case cellPictures
     /// Rows past `Worksheet.maximumRowCount` or columns past `maximumColumnCount`.
     case cellsBeyondSheetLimits
+    /// Formulas of a legacy workbook that could only be read as their results.
+    case formulasAsValues
 
     public var label: String {
         switch self {
@@ -120,6 +122,7 @@ public enum UnsupportedFeature: String, CaseIterable, Hashable, Sendable, Compar
         case .dataModel: return String(localized: "UnsupportedFeature.DataModel", bundle: .engine)
         case .cellPictures: return String(localized: "UnsupportedFeature.CellPictures", bundle: .engine)
         case .cellsBeyondSheetLimits: return String(localized: "UnsupportedFeature.CellsBeyondSheetLimits", bundle: .engine)
+        case .formulasAsValues: return String(localized: "UnsupportedFeature.FormulasAsValues", bundle: .engine)
         }
     }
 
@@ -415,6 +418,7 @@ public struct Workbook: Hashable, Sendable {
     /// Calculation, protection and window settings carried through from the
     /// file's workbook part.
     public var settings = WorkbookSettings()
+    var calculationMemo = CalculationMemoBox()
 
     /// Whether the file came with macros that a save can carry through.
     public var hasMacros: Bool { preservedPackage.macroProjectPath != nil }

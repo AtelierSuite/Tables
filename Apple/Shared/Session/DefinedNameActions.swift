@@ -48,6 +48,22 @@ extension EditorState {
         return true
     }
 
+    /// Goes to what was typed in the name box: a name, or a place such as `B2:C4` or `Sheet2!A1`.
+    @discardableResult
+    func go(toPlace text: String, in workbook: Workbook) -> Bool {
+        let place = text.trimmingCharacters(in: .whitespaces)
+        guard let target = workbook.destination(ofLocation: place, from: activeSheet(in: workbook).id),
+              let sheet = workbook[target.sheet], !sheet.isChartSheet else { return false }
+        let box = target.range.normalized
+        guard sheet.contains(box.start) else { return false }
+        if activeSheetID != target.sheet { selectSheet(target.sheet, in: workbook) }
+        select(box.start, in: sheet)
+        let end = CellAddress(row: min(box.end.row, sheet.rowCount - 1), column: min(box.end.column, sheet.columnCount - 1))
+        if end != box.start { select(end, extending: true, in: sheet) }
+        scrollTarget = box.start
+        return true
+    }
+
     /// Where a name's scope is shown: "Workbook", or its sheet's name.
     static func scopeLabel(_ scope: Worksheet.ID?, in workbook: Workbook) -> String {
         guard let scope else { return String(localized: "Names.Scope.Workbook") }
@@ -77,5 +93,22 @@ extension EditorState {
         let result = FormulaCompletion.replacing(word, with: suggestion.insertion, in: editingText)
         editingText = result.text
         return result.caret
+    }
+
+    /// The syntax of the function being written at `caret`, cut around the
+    /// argument the caret is in.
+    func formulaHint(caret: Int? = nil) -> (before: String, current: String, after: String)? {
+        guard isEnteringFormula, let call = FormulaCallContext.call(in: editingText, caret: caret),
+              let entry = FunctionReference.named[call.name] else { return nil }
+        return FormulaCallContext.parts(ofSyntax: entry.syntax, argument: call.argument)
+    }
+
+    /// Turns the reference that ends the formula being typed absolute, then mixed, then relative.
+    @discardableResult
+    func cycleLastReference() -> Bool {
+        guard isEnteringFormula,
+              let cycled = FormulaReferenceCycler.cycled(editingText, caret: editingText.count) else { return false }
+        editingText = cycled.text
+        return true
     }
 }

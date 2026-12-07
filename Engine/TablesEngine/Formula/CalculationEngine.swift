@@ -33,6 +33,9 @@ public final class CalculationEngine: FormulaContext {
     private let iterates: Bool
     /// Whether this pass ran into a formula that reads its own result.
     private var metCycle = false
+    /// The formulas this pass works out, the rest answering with the value
+    /// they hold. Nil when it works out all of them.
+    private var dirty: Set<CalculationMemo.Place>?
 
     private struct FormulaParseFailure: Error { var message: String }
 
@@ -78,6 +81,7 @@ public final class CalculationEngine: FormulaContext {
     }
 
     private static func recalculatedInPlace(_ workbook: Workbook) -> Workbook {
+        if let quick = recalculatedWhereChanged(workbook) { return quick }
         var hints = storedSpills(of: workbook)
         var engine = CalculationEngine(workbook: workbook, hints: hints)
         for _ in 0..<4 {
@@ -89,6 +93,7 @@ public final class CalculationEngine: FormulaContext {
         }
         engine.evaluateAllFormulas()
         var result = engine.apply(to: workbook)
+        workbook.calculationMemo.memo.keep(engine.memoState(of: result))
         // A cycle under iterative calculation runs again from the results
         // just found, until they stop moving or the passes run out.
         guard engine.metCycle, let iteration = workbook.settings.iteration else { return result }
@@ -100,6 +105,187 @@ public final class CalculationEngine: FormulaContext {
             if largestChange(from: previous, to: result) <= iteration.maximumChange { break }
         }
         return result
+    }
+
+    // MARK: - Recalculating what an edit reaches
+
+    private static let dynamicFunctions: Set<String> = [
+        "NOW", "TODAY", "RAND", "RANDBETWEEN", "RANDARRAY", "OFFSET", "INDIRECT", "INFO", "CELL",
+        "SUBTOTAL", "AGGREGATE", "SHEET", "SHEETS", "GETPIVOTDATA",
+    ]
+
+    /// The workbook with only the formulas an edit since the last pass reaches
+    /// worked out again, or nil when that pass left nothing to go by or the
+    /// workbook has something only a whole pass settles.
+    private static func recalculatedWhereChanged(_ workbook: Workbook) -> Workbook? {
+        typealias Place = CalculationMemo.Place
+        let memo = workbook.calculationMemo.memo
+        guard var state = memo.take(), workbook.settings.iteration == nil,
+              state.signature == CalculationMemo.Signature(workbook),
+              !workbook.sheets.contains(where: { !$0.dataTables.isEmpty || !$0.spills.isEmpty }) else { return nil }
+        var changed: [Place] = []
+        var formulas = Set<Place>()
+        var rewritten = Set<Place>()
+        for (index, sheet) in workbook.sheets.enumerated() {
+            let old = state.cells[index]
+            var added = 0
+            for (address, cell) in sheet.cells {
+                let before = old[address]
+                if before == nil { added += 1 }
+                guard before != cell else { continue }
+                guard cell.arrayExtent == nil, !cell.isSpilled else { return nil }
+                let place = Place(sheet: index, address: address)
+                changed.append(place)
+                if cell.formula != nil { formulas.insert(place) }
+                if before?.formula != cell.formula { rewritten.insert(place) }
+            }
+            if sheet.cells.count - added < old.count {
+                for (address, before) in old where sheet.cells[address] == nil {
+                    let place = Place(sheet: index, address: address)
+                    changed.append(place)
+                    if before.formula != nil { rewritten.insert(place) }
+                }
+            }
+            guard changed.count <= 20_000 else { return nil }
+        }
+
+        let engine = CalculationEngine(workbook: workbook, hints: [:])
+        state.unindex(rewritten)
+        for place in rewritten {
+            guard let formula = workbook.sheets[place.sheet].cells[place.address]?.formula else { continue }
+            state.index(place, engine.dependencies(of: formula, at: place))
+        }
+        guard let dirty = state.reached(from: changed, formulas: formulas) else { return nil }
+        engine.dirty = dirty
+        for place in dirty {
+            engine.activeSheetIndex = place.sheet
+            _ = engine.value(at: place.address, sheetIndex: place.sheet)
+        }
+        guard !engine.metCycle, !engine.results.values.contains(where: \.isArray) else { return nil }
+        let result = engine.apply(to: workbook)
+        state.cells = result.sheets.map(\.cells)
+        memo.keepPartial(state)
+        return result
+    }
+
+    /// What the next pass needs to go by, or nil when this workbook has
+    /// something only a whole pass settles: arrays, data tables or iteration.
+    private func memoState(of result: Workbook) -> CalculationMemo.State? {
+        guard !iterates, !results.values.contains(where: \.isArray),
+              !result.sheets.contains(where: { !$0.dataTables.isEmpty || !$0.spills.isEmpty }) else { return nil }
+        var state = CalculationMemo.State(
+            signature: CalculationMemo.Signature(result), cells: result.sheets.map(\.cells),
+            ranges: Array(repeating: [], count: result.sheets.count))
+        for (index, sheet) in result.sheets.enumerated() {
+            for (address, cell) in sheet.cells {
+                guard let formula = cell.formula else { continue }
+                guard cell.arrayExtent == nil, !cell.isSpilled else { return nil }
+                let place = CalculationMemo.Place(sheet: index, address: address)
+                state.index(place, dependencies(of: formula, at: place))
+            }
+        }
+        return state
+    }
+
+    /// The cells a formula reads, or nil when its text alone doesn't say.
+    private func dependencies(of formula: String, at place: CalculationMemo.Place) -> CalculationMemo.Dependencies? {
+        guard case .success(let node) = parsed(formula) else { return nil }
+        var found = CalculationMemo.Dependencies()
+        guard collect(node, sheet: place.sheet, address: place.address, bound: [], depth: 0, into: &found) else {
+            return nil
+        }
+        return found
+    }
+
+    private func collect(
+        _ node: FormulaNode, sheet: Int, address: CellAddress?, bound: Set<String>, depth: Int,
+        into found: inout CalculationMemo.Dependencies
+    ) -> Bool {
+        func visit(_ child: FormulaNode, _ bound: Set<String>) -> Bool {
+            collect(child, sheet: sheet, address: address, bound: bound, depth: depth, into: &found)
+        }
+        func index(_ name: String?) -> Int? {
+            name.map { sheetIndicesByName[$0.lowercased()] } ?? sheet
+        }
+        func add(_ range: CellRange, on target: Int) {
+            if range.isSingleCell {
+                found.cells.append(CalculationMemo.Place(sheet: target, address: range.start))
+            } else {
+                found.ranges.append((target, range))
+            }
+        }
+        func named(_ name: String, on scope: Int) -> Bool {
+            guard let definition = workbook.definedName(name, visibleFrom: workbook.sheets[scope].id),
+                  case .success(let inner) = parsed(definition.formula) else { return true }
+            guard depth < 6 else { return false }
+            return collect(
+                inner, sheet: definition.scope.flatMap { workbook.index(of: $0) } ?? scope, address: nil,
+                bound: [], depth: depth + 1, into: &found)
+        }
+        switch node {
+        case .number, .text, .boolean, .errorLiteral, .missing:
+            return true
+        case .reference(let name, let cell):
+            if let target = index(name) { add(CellRange(cell), on: target) }
+            return true
+        case .range(let name, let start, let end):
+            if let target = index(name) { add(CellRange(start: start, end: end), on: target) }
+            return true
+        case .sheetSpan, .spill:
+            return false
+        case .structured(let table, let specifier):
+            guard let address else { return false }
+            let previous = activeSheetIndex
+            activeSheetIndex = sheet
+            defer { activeSheetIndex = previous }
+            if let reference = structuredReference(table: table, specifier: specifier, at: address),
+               let target = index(reference.sheet) {
+                add(reference.range, on: target)
+            }
+            return true
+        case .definedName(let name, let variable):
+            if name == nil, bound.contains(variable.lowercased()) { return true }
+            guard let scope = index(name) else { return true }
+            return named(variable, on: scope)
+        case .call(let name, let arguments):
+            let upper = name.uppercased()
+            let lowered = name.lowercased()
+            if Self.dynamicFunctions.contains(upper) { return false }
+            if !FormulaFunctions.isKnown(name), !bound.contains(lowered) {
+                guard workbook.definedName(name, visibleFrom: workbook.sheets[sheet].id) != nil,
+                      named(name, on: sheet) else { return false }
+            }
+            var inner = bound
+            if upper == "LET" {
+                // A variable is bound only after its own value: that may read a name it shadows.
+                var pending: String?
+                for (index, argument) in arguments.enumerated() {
+                    if index % 2 == 0, index < arguments.count - 1, case .definedName(nil, let variable) = argument {
+                        pending = variable.lowercased()
+                        continue
+                    }
+                    guard visit(argument, inner) else { return false }
+                    if let variable = pending { inner.insert(variable) }
+                    pending = nil
+                }
+                return true
+            } else if upper == "LAMBDA" {
+                for argument in arguments.dropLast() {
+                    if case .definedName(nil, let variable) = argument { inner.insert(variable.lowercased()) }
+                }
+            }
+            return arguments.allSatisfy { visit($0, inner) }
+        case .invoke(let target, let arguments):
+            return visit(target, bound) && arguments.allSatisfy { visit($0, bound) }
+        case .unary(_, let operand), .postfixPercent(let operand), .intersect(let operand):
+            return visit(operand, bound)
+        case .binary(let symbol, let lhs, let rhs):
+            return symbol != ":" && visit(lhs, bound) && visit(rhs, bound)
+        case .array(let rows):
+            return rows.allSatisfy { $0.allSatisfy { visit($0, bound) } }
+        case .union(let parts):
+            return parts.allSatisfy { visit($0, bound) }
+        }
     }
 
     /// How far the furthest formula result moved between two passes, with
@@ -204,19 +390,27 @@ public final class CalculationEngine: FormulaContext {
     private func apply(to workbook: Workbook) -> Workbook {
         var result = workbook
         let layouts = actualSpills()
+        let pending = dirty.map { Dictionary(grouping: $0, by: \.sheet) }
         for (sheetIndex, sheet) in workbook.sheets.enumerated() {
-            for (address, cell) in sheet.cells where cell.formula != nil {
+            func refresh(_ address: CellAddress, _ cell: Cell) {
                 let value = value(at: address, sheetIndex: sheetIndex)
                 let fingerprint = inputFingerprints[.cell(sheet: sheetIndex, address: address)]
                 let fingerprintChanged = fingerprint.map { $0 != cell.savedResultInputs } ?? false
                 // Most of a recalculation lands on the value already there.
                 // Writing it back anyway would copy the sheet's whole cell
                 // dictionary for nothing and tell the view every cell moved.
-                guard value != cell.value || fingerprintChanged else { continue }
+                guard value != cell.value || fingerprintChanged else { return }
                 var updated = cell
                 updated.value = value
                 if let fingerprint { updated.savedResultInputs = fingerprint }
                 result.sheets[sheetIndex].cells[address] = updated
+            }
+            if let pending {
+                for place in pending[sheetIndex] ?? [] {
+                    if let cell = sheet.cells[place.address], cell.formula != nil { refresh(place.address, cell) }
+                }
+            } else {
+                for (address, cell) in sheet.cells where cell.formula != nil { refresh(address, cell) }
             }
 
             let spills = layouts[sheetIndex] ?? [:]
@@ -227,7 +421,7 @@ public final class CalculationEngine: FormulaContext {
                     covered[address] = spilledValue(sheetIndex: sheetIndex, owner: anchor, at: address)
                 }
             }
-            for (address, cell) in sheet.cells where cell.isSpilled && covered[address] == nil {
+            for (address, cell) in sheet.cells where dirty == nil && cell.isSpilled && covered[address] == nil {
                 var cleared = cell
                 cleared.value = .empty
                 cleared.isSpilled = false
@@ -268,6 +462,16 @@ public final class CalculationEngine: FormulaContext {
         guard !sheet.conditionalRules.isEmpty else { return [:] }
         var styles: [CellAddress: ConditionalStyle] = [:]
         var stopped = Set<CellAddress>()
+        /// Every cell of a range, or only those holding something when it is
+        /// too large to walk, as a whole column of a tall sheet is.
+        func each(in range: CellRange, _ body: (CellAddress) -> Void) {
+            guard Int64(range.rowRange.count) * Int64(range.columnRange.count) > 250_000 else {
+                return range.forEachAddress(body)
+            }
+            for address in sheet.cells.keys.filter(range.contains).sorted(by: { ($0.row, $0.column) < ($1.row, $1.column) }) {
+                body(address)
+            }
+        }
         for rule in sheet.conditionalRules {
             guard let base = rule.base else { continue }
             if rule.kind != .test {
@@ -277,9 +481,9 @@ public final class CalculationEngine: FormulaContext {
                 for range in rule.ranges {
                     let box = range.normalized
                     guard box.start.row < sheet.rowCount, box.start.column < sheet.columnCount else { continue }
-                    CellRange(start: box.start, end: CellAddress(
+                    each(in: CellRange(start: box.start, end: CellAddress(
                         row: min(box.end.row, sheet.rowCount - 1), column: min(box.end.column, sheet.columnCount - 1)
-                    )).forEachAddress { address in
+                    ))) { address in
                         if seen.insert(address).inserted { cells.append((address, sheet[address].value)) }
                     }
                 }
@@ -303,7 +507,7 @@ public final class CalculationEngine: FormulaContext {
                     row: min(box.end.row, sheet.rowCount - 1),
                     column: min(box.end.column, sheet.columnCount - 1)
                 ))
-                shown.forEachAddress { address in
+                each(in: shown) { address in
                     guard !stopped.contains(address) else { return }
                     let result: FormulaValue
                     if let node = fill?.node(
@@ -597,6 +801,9 @@ public final class CalculationEngine: FormulaContext {
     private func formulaResult(sheetIndex: Int, address: CellAddress, formula: String) -> FormulaValue {
         let key = Key.cell(sheet: sheetIndex, address: address)
         if let cached = results[key] { return cached }
+        if let dirty, !dirty.contains(CalculationMemo.Place(sheet: sheetIndex, address: address)) {
+            return .scalar(workbook.sheets[sheetIndex].cells[address]?.value ?? .empty)
+        }
         if let saved = savedResult(sheetIndex: sheetIndex, address: address, formula: formula) {
             results[key] = saved
             return saved
@@ -783,6 +990,10 @@ extension Workbook {
     /// Refreshes every cached formula result in place.
     public mutating func recalculate() {
         self = CalculationEngine.recalculated(self)
+        // What reads a data table's results is worked out once more with them.
+        if sheets.contains(where: { !$0.dataTables.isEmpty }), recalculateDataTables() {
+            self = CalculationEngine.recalculated(self)
+        }
     }
 }
 
@@ -797,8 +1008,11 @@ public enum CellInputParser {
         // array block or saved result survives stepping through the cell.
         if input == existing.entryText { return existing }
         var cell = cell(from: input, inheriting: existing.style)
-        if existing.formula == nil, cell.formula == nil, case .text(let text) = cell.value {
-            cell.richText = existing.richText?.edited(to: text)
+        if existing.formula == nil, cell.formula == nil, case .text(let text) = cell.value,
+           let runs = existing.richText?.edited(to: text) {
+            cell.richText = runs
+        } else if let font = existing.richText?.uniformFont {
+            cell.style = font.applied(to: cell.style)
         }
         return cell
     }

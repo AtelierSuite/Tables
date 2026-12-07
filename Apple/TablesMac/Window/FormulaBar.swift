@@ -101,6 +101,7 @@ final class FormulaBar: NSView, NSTextFieldDelegate {
         document.notify()
         if let textView = formulaField.currentEditor() as? NSTextView {
             FormulaAutocomplete.textDidChange(in: textView, document: document)
+            FormulaAutocomplete.completeFromColumn(in: textView, document: document)
         }
     }
 
@@ -151,20 +152,12 @@ final class FormulaBar: NSView, NSTextFieldDelegate {
     /// Selects the cell or range typed into the name box: `B7`, `A1:C4`.
     private func go(to reference: String) {
         guard let document else { return }
-        let text = reference.trimmingCharacters(in: .whitespaces).uppercased()
-        let parts = text.split(separator: ":").map(String.init)
-        let sheet = document.activeSheet
-        let state = document.state
-        guard let first = parts.first.flatMap(CellAddress.init(a1:)), sheet.contains(first) else {
+        guard document.state.go(toPlace: reference, in: document.workbook) else {
             NSSound.beep()
             return
         }
-        state.select(first, in: sheet)
-        if parts.count == 2, let last = CellAddress(a1: parts[1]), sheet.contains(last) {
-            state.select(last, extending: true, in: sheet)
-        }
-        state.scrollTarget = first
         window?.makeFirstResponder(grid)
+        document.refreshCapabilities()
         document.notify()
     }
 }

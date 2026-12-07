@@ -431,6 +431,195 @@ struct SortFilterTests {
         #expect(try savedSheet(book).contains(body))
     }
 
+    @Test("Columns sort from left to right by a row")
+    func sortsLeftToRight() throws {
+        var book = workbook(["A1": "c", "B1": "a", "C1": "b", "A2": "3", "B2": "=A2*2", "C2": "2"])
+        try book.sheets[0].sortColumns(in: range("A1:C2"), by: [SortKey(column: 0)])
+        #expect(column("A", rows: 1...2, in: book.sheets[0]) == ["a", "6"])
+        #expect(column("B", rows: 1...1, in: book.sheets[0]) == ["b"])
+        #expect(column("C", rows: 1...1, in: book.sheets[0]) == ["c"])
+        // The formula went one column left, and so did what it reads.
+        #expect(book.sheets[0][CellAddress(a1: "A2")!].formula == "#REF!*2")
+        #expect(book.sheets[0].sortState == SortState(
+            range: range("A1:C2"), keys: [SortKey(column: 0)], isLeftToRight: true))
+        #expect(try savedSheet(book).contains(
+            "<sortState columnSort=\"1\" ref=\"A1:C2\"><sortCondition ref=\"A1:C1\"/></sortState>"))
+    }
+
+    @Test("A custom list orders its items as listed, and the rest after them")
+    func sortsByCustomList() throws {
+        var book = workbook(["A1": "Day", "A2": "Wed", "A3": "zebra", "A4": "Mon", "A5": "apple", "A6": "tue"])
+        let days = SortKey(column: 0, order: .customList(["Mon", "Tue", "Wed"]))
+        try book.sheets[0].sortRows(in: range("A1:A6"), by: [days], hasHeader: true)
+        #expect(column("A", rows: 2...6, in: book.sheets[0]) == ["Mon", "tue", "Wed", "apple", "zebra"])
+
+        var descending = days
+        descending.isAscending = false
+        try book.sheets[0].sortRows(in: range("A1:A6"), by: [descending], hasHeader: true)
+        #expect(column("A", rows: 2...6, in: book.sheets[0]) == ["Wed", "tue", "Mon", "apple", "zebra"])
+
+        let reopened = try XLSXReader.workbook(from: try XLSXWriter.data(from: book))
+        #expect(reopened.sheets[0].sortState?.keys == [descending])
+    }
+
+    @Test("Sorting by colour gathers the cells of that colour")
+    func sortsByColour() throws {
+        var book = workbook(["A1": "1", "A2": "2", "A3": "3", "A4": "4"])
+        book.sheets[0][CellAddress(a1: "A2")!].style.fillColorHex = "FFFFFF00"
+        book.sheets[0][CellAddress(a1: "A4")!].style.fillColorHex = "ffffff00"
+        book.sheets[0][CellAddress(a1: "A3")!].style.textColorHex = "FFFF0000"
+        try book.sheets[0].sortRows(
+            in: range("A1:A4"), by: [SortKey(column: 0, order: .cellColor("FFFFFF00"))], hasHeader: false)
+        #expect(column("A", rows: 1...4, in: book.sheets[0]) == ["2", "4", "1", "3"])
+        try book.sheets[0].sortRows(
+            in: range("A1:A4"), by: [SortKey(column: 0, isAscending: false, order: .fontColor("FFFF0000"))], hasHeader: false)
+        #expect(column("A", rows: 1...4, in: book.sheets[0]) == ["2", "4", "1", "3"])
+        try book.sheets[0].sortRows(
+            in: range("A1:A4"), by: [SortKey(column: 0, order: .cellColor(nil))], hasHeader: false)
+        #expect(column("A", rows: 1...4, in: book.sheets[0]) == ["1", "3", "2", "4"])
+        // A sort by colour has no place in the file without a style record.
+        #expect(book.sheets[0].sortState == nil)
+    }
+
+    @MainActor
+    @Test("The sort panel reads a typed list and the colours of a column")
+    func sortPanelHelpers() {
+        #expect(SortKey.listItems(from: " Low,Medium ,, High、Top") == ["Low", "Medium", "High", "Top"])
+        #expect(SortKey.presetLists.map(\.count) == [7, 7, 12, 12])
+        #expect(SortOnKind(SortOnKind.cellColor.order(colors: ["FF00FF00", nil])) == .cellColor)
+        #expect(SortOnKind.cellColor.order(colors: ["FF00FF00", nil]) == .cellColor("FF00FF00"))
+
+        var book = workbook()
+        book.sheets[0][CellAddress(a1: "C3")!].style.fillColorHex = "ff00ff00"
+        book.sheets[0][CellAddress(a1: "C5")!].style.fillColorHex = "FFFF0000"
+        book.sheets[0][CellAddress(a1: "B3")!].style.textColorHex = "FF0000FF"
+        let sheet = book.sheets[0]
+        #expect(sheet.sortColors(ofLine: 2, in: range("A1:C6"), isLeftToRight: false, text: false)
+            == [nil, "FF00FF00", "FFFF0000"])
+        #expect(sheet.sortColors(ofLine: 2, in: range("A1:C6"), isLeftToRight: true, text: true)
+            == [nil, "FF0000FF"])
+
+        let state = EditorState()
+        state.activeSheetID = sheet.id
+        state.sort(range("A1:C2"), by: [SortKey(column: 1)], hasHeader: false, isLeftToRight: true, in: &book)
+        #expect(column("A", rows: 1...2, in: book.sheets[0]) == ["Amount", "30"])
+    }
+
+    @Test("Above and below average are measured against the column's numbers")
+    func filtersAgainstTheAverage() {
+        var book = workbook()
+        book.sheets[0].setAutoFilter(on: range("A1:C6"))
+        book.sheets[0].setFilter(.dynamic(.aboveAverage), forColumn: 2)
+        // 30, 10, 20, 40 average 25; the blank is neither above nor below.
+        #expect(book.sheets[0].hiddenRows == [2, 3, 5])
+        book.sheets[0].setFilter(.dynamic(.belowAverage), forColumn: 2)
+        #expect(book.sheets[0].hiddenRows == [1, 4, 5])
+    }
+
+    @Test("A date filter's period is counted from today")
+    func dynamicDatePeriods() {
+        // Wednesday 9 December 2026.
+        let today = FormulaDates.serial(year: 2026, month: 12, day: 9)
+        func period(_ kind: DynamicFilter) -> [String]? {
+            kind.period(today: today).map { period in
+                [period.lowerBound, period.upperBound - 1].map {
+                    let date = FormulaDates.components(fromSerial: $0)
+                    return "\(date.year)-\(date.month)-\(date.day)"
+                }
+            }
+        }
+        #expect(period(.today) == ["2026-12-9", "2026-12-9"])
+        #expect(period(.yesterday) == ["2026-12-8", "2026-12-8"])
+        #expect(period(.tomorrow) == ["2026-12-10", "2026-12-10"])
+        #expect(period(.thisWeek) == ["2026-12-6", "2026-12-12"])
+        #expect(period(.lastWeek) == ["2026-11-29", "2026-12-5"])
+        #expect(period(.nextWeek) == ["2026-12-13", "2026-12-19"])
+        #expect(period(.thisMonth) == ["2026-12-1", "2026-12-31"])
+        #expect(period(.lastMonth) == ["2026-11-1", "2026-11-30"])
+        #expect(period(.nextMonth) == ["2027-1-1", "2027-1-31"])
+        #expect(period(.thisQuarter) == ["2026-10-1", "2026-12-31"])
+        #expect(period(.lastQuarter) == ["2026-7-1", "2026-9-30"])
+        #expect(period(.nextQuarter) == ["2027-1-1", "2027-3-31"])
+        #expect(period(.thisYear) == ["2026-1-1", "2026-12-31"])
+        #expect(period(.lastYear) == ["2025-1-1", "2025-12-31"])
+        #expect(period(.nextYear) == ["2027-1-1", "2027-12-31"])
+        #expect(period(.yearToDate) == ["2026-1-1", "2026-12-9"])
+        #expect(period(.march) == nil)
+    }
+
+    @Test("A date filter shows the rows whose dates fall in its period")
+    func filtersByDatePeriod() {
+        var book = workbook(["A1": "When", "A2": "2026-12-09", "A3": "2026-11-30", "A4": "2025-03-14", "A5": "soon"])
+        book.sheets[0].setAutoFilter(on: range("A1:A5"))
+        let today = FormulaDates.serial(year: 2026, month: 12, day: 9)
+        func hidden(_ kind: DynamicFilter) -> Set<Int> {
+            var filter = book.sheets[0].autoFilter!
+            filter.columns[0] = .dynamic(kind)
+            return book.sheets[0].rowsFilteredOut(by: filter, today: today)
+        }
+        #expect(hidden(.today) == [2, 3, 4])
+        #expect(hidden(.lastMonth) == [1, 3, 4])
+        #expect(hidden(.thisYear) == [3, 4])
+        #expect(hidden(.march) == [1, 2, 4])
+        #expect(hidden(.firstQuarter) == [1, 2, 4])
+        #expect(hidden(.fourthQuarter) == [3, 4])
+    }
+
+    @Test("A dynamic filter in a file is applied and written back")
+    func readsDynamicFilter() throws {
+        let body = "<autoFilter ref=\"A1:B6\"><filterColumn colId=\"1\">"
+            + "<dynamicFilter type=\"aboveAverage\" val=\"2\"/></filterColumn></autoFilter>"
+        let book = try XLSXReader.workbook(from: try cityPackage(body, hidden: []))
+        #expect(book.sheets[0].autoFilter?.columns[1] == .dynamic(.aboveAverage))
+        #expect(book.sheets[0].autoFilter?.isEvaluable == true)
+        #expect(try savedSheet(book).contains("<dynamicFilter type=\"aboveAverage\"/>"))
+    }
+
+    @Test("Rows a dynamic filter hid when the file was saved come back if they pass now")
+    func dynamicFilterDropsStaleRows() throws {
+        let body = "<autoFilter ref=\"A1:B6\"><filterColumn colId=\"1\">"
+            + "<dynamicFilter type=\"aboveAverage\"/></filterColumn></autoFilter>"
+        var book = try XLSXReader.workbook(from: try cityPackage(body, hidden: [6]))
+        #expect(book.sheets[0].hiddenRows == [1, 2, 3])
+        book.sheets[0].clearFilterCriteria()
+        #expect(book.sheets[0].hiddenRows.isEmpty)
+    }
+
+    @Test("A colour filter keeps the cells of one fill, and survives a save")
+    func colorFilter() throws {
+        var book = workbook()
+        book.sheets[0].setAutoFilter(on: range("A1:C6"))
+        for reference in ["A2", "A4"] { book.sheets[0][CellAddress(a1: reference)!].style.fillColorHex = "FFFFCC00" }
+        book.sheets[0][CellAddress(a1: "A3")!].style.textColorHex = "FFFF0000"
+        book.setColorFilter("ffffcc00", isText: false, forColumn: 0, onSheetAt: 0)
+        #expect(book.sheets[0].hiddenRows == [2, 4, 5])
+
+        let read = try XLSXReader.workbook(from: try XLSXWriter.data(from: book))
+        #expect(read.sheets[0].hiddenRows == [2, 4, 5])
+        guard case .color(let color, false, _)? = read.sheets[0].filterCriterion(forColumn: 0) else {
+            Issue.record("the colour filter was not read back")
+            return
+        }
+        #expect(color?.uppercased() == "FFFFCC00")
+
+        book.setColorFilter("FFFF0000", isText: true, forColumn: 0, onSheetAt: 0)
+        #expect(book.sheets[0].hiddenRows == [1, 3, 4, 5])
+        book.setColorFilter(nil, isText: false, forColumn: 0, onSheetAt: 0)
+        #expect(book.sheets[0].hiddenRows == [1, 3])
+        book.sheets[0].clearFilterCriteria()
+        #expect(book.sheets[0].hiddenRows.isEmpty)
+    }
+
+    @Test("The filter panel offers the dynamic filters without a value")
+    func panelOffersDynamicFilters() {
+        #expect(FilterConditionKind.thisMonth.criterion(for: "") == .dynamic(.thisMonth))
+        #expect(FilterConditionKind.aboveAverage.criterion(for: "ignored") == .dynamic(.aboveAverage))
+        #expect(FilterConditionKind.equals.criterion(for: "") == nil)
+        let shown = FilterConditionKind.described(.dynamic(.yearToDate))
+        #expect(shown?.kind == .yearToDate)
+        for kind in FilterConditionKind.allCases { #expect(!kind.title.hasPrefix("Filter.")) }
+    }
+
     @Test("A filter Tables cannot work out keeps the file's hidden rows and its XML")
     func keepsUnknownCriteria() throws {
         let body = "<autoFilter ref=\"A1:B6\"><filterColumn colId=\"1\">"

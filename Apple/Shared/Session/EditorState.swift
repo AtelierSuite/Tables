@@ -14,6 +14,15 @@ enum EditorPanel: String, Identifiable, Hashable {
     case sort
     case filter
     case names
+    case goalSeek
+    case removeDuplicates
+    case textToColumns
+    case subtotals
+    case consolidate
+    case dataTable
+    case scenarios
+    case errorChecking
+    case evaluateFormula
 
     var id: String { rawValue }
 
@@ -29,6 +38,15 @@ enum EditorPanel: String, Identifiable, Hashable {
         case .sort: return String(localized: "Panel.Sort.Title")
         case .filter: return String(localized: "Panel.Filter.Title")
         case .names: return String(localized: "Panel.Names.Title")
+        case .goalSeek: return String(localized: "Panel.GoalSeek.Title")
+        case .removeDuplicates: return String(localized: "Panel.RemoveDuplicates.Title")
+        case .textToColumns: return String(localized: "Panel.TextToColumns.Title")
+        case .subtotals: return String(localized: "Panel.Subtotals.Title")
+        case .consolidate: return String(localized: "Panel.Consolidate.Title")
+        case .dataTable: return String(localized: "Panel.DataTable.Title")
+        case .scenarios: return String(localized: "Panel.Scenarios.Title")
+        case .errorChecking: return String(localized: "Panel.ErrorChecking.Title")
+        case .evaluateFormula: return String(localized: "Panel.EvaluateFormula.Title")
         }
     }
 }
@@ -91,6 +109,8 @@ final class EditorState {
     var pendingReferenceRange: CellRange?
 
     var presentedPanel: EditorPanel?
+    /// The ranges gathered for Consolidate, kept while the panel is away so more can be selected.
+    var consolidateSources = ""
     /// The sheet column whose filter the filter panel shows.
     var filterColumn: Int?
     /// The kind of comment the comment panel starts when a cell has none.
@@ -117,6 +137,10 @@ final class EditorState {
     var validationAlert: ValidationAlert?
     /// Whether the cell rules editor is up, where it is shown as a sheet.
     var isEditingCellRules = false
+    /// The PivotTable whose fields are being edited, where that is shown as a sheet.
+    var editingPivotTable: PivotTable.ID?
+    /// The picture or shape being formatted, where that is shown as a sheet.
+    var editingDrawing: PreservedDrawingAnchor.ID?
     /// Delimited text and Numbers documents have nowhere to keep grouped
     /// rows and columns either.
     var allowsOutlines: Bool { allowsFreezingPanes }
@@ -144,6 +168,12 @@ final class EditorState {
     /// The system pasteboard's change count right after that copy: once it
     /// moves on, something else was copied and the cells are stale.
     var clipboardChangeCount: Int?
+    var copiedFormats: [[CellStyle]]?
+    var traceArrows: [TraceArrow] = []
+    /// The likely mistakes found on `auditedSheetID` while Error Checking is open.
+    var auditProblems: [FormulaProblem] = []
+    var auditedSheetID: Worksheet.ID?
+    var ignoredProblems: [Worksheet.ID: Set<FormulaProblem>] = [:]
     /// Whether the toolbar's popover about parts of the file we cannot edit is up.
     var isShowingUnsupportedFeatureNotice = false
     /// The protection question waiting on a password, where the editor asks

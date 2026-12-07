@@ -44,6 +44,8 @@ echo "Converting strings…"
 "$SWIFT" run -c release strings-tool "$WEB/build/strings" \
     "app=$WEB/strings/Localizable.xcstrings,$ROOT/Engine/TablesEngine/Localizable.xcstrings,$ROOT/Engine/TablesMacros/Localizable.xcstrings"
 
+cp "$ROOT/Apple/Shared/Resources/FunctionReference.json" "$WEB/build/function-reference.json"
+
 echo "Listing files for offline use…"
 cd "$WEB"
 FILES=$( { echo index.html; echo manifest.webmanifest;

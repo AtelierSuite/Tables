@@ -109,7 +109,7 @@ public sealed partial class MainWindow : Window
 
     readonly MenuFlyoutSubItem numberFormatsItem = new(), hiddenSheetsItem = new();
     readonly ToggleMenuFlyoutItem gridLinesItem = new(), headingsItem = new(), zerosItem = new(), formulasItem = new(), filterItem = new();
-    readonly MenuFlyoutItem protectSheetItem = new(), protectWorkbookItem = new(), pivotsItem = new();
+    readonly MenuFlyoutItem protectSheetItem = new(), protectWorkbookItem = new(), pivotsItem = new(), passwordItem = new();
     readonly List<MenuFlyoutItem> linkItems = new(), commentItems = new(), filterItems = new();
 
     void BuildMenus()
@@ -134,7 +134,7 @@ public sealed partial class MainWindow : Window
             Command("Web.Menu.Save", "save", "Ctrl+S"), Command("Web.Menu.SaveAs", "saveAs", "Ctrl+Shift+S"),
             Sub("Mac.Menu.ExportTo", Command("Mac.Menu.Export.Workbook", "export:xlsx"), Command("Mac.Menu.Export.CSV", "export:csv"), Command("Mac.Menu.Export.TSV", "export:tsv")),
             Line(), Command("Mac.Menu.PageSetup", "pageSetup"), Command("Mac.Menu.Print", "print", "Ctrl+P"),
-            Line(), Command("Mac.Menu.Properties", "properties"),
+            Line(), Configure(passwordItem, "Mac.Menu.SetPassword", "setPassword"), Command("Mac.Menu.Properties", "properties"),
             Line(), Command("Mac.Menu.Close", "close", "Alt+F4"));
 
         var edit = Bar("Mac.Menu.Edit",
@@ -184,7 +184,7 @@ public sealed partial class MainWindow : Window
                 Command("Outline.GroupRows", "group:row"), Command("Outline.UngroupRows", "ungroup:row"), Line(),
                 Command("Outline.GroupColumns", "group:column"), Command("Outline.UngroupColumns", "ungroup:column"), Line(),
                 Command("Outline.Collapse", "fold:true"), Command("Outline.Expand", "fold:false")),
-            Command("HeaderMenu.Column.FitToContents", "fitColumns"), Line(),
+            Command("HeaderMenu.Column.FitToContents", "fitColumns"), Command("HeaderMenu.Row.FitToContents", "fitRows"), Line(),
             Sub("Windows.Menu.Sheet",
                 Command("SheetTabBar.Menu.Rename", "renameSheet"), Command("SheetTabBar.Menu.Duplicate", "duplicateSheet"),
                 Command("SheetTabBar.Menu.Hide", "hideSheet"), Command("SheetTabBar.Menu.Delete", "deleteSheet"), hiddenSheetsItem),
@@ -259,6 +259,7 @@ public sealed partial class MainWindow : Window
         pivotsItem.IsEnabled = Allows("hasPivots");
         validationItem.IsEnabled = rulesItem.IsEnabled = Allows("allowsValidation");
         protectSheetItem.IsEnabled = protectWorkbookItem.IsEnabled = comments;
+        passwordItem.IsEnabled = Allows("allowsPassword");
     }
 
     static readonly (string Preset, string Key)[] BorderPresets =
@@ -622,9 +623,19 @@ public sealed partial class MainWindow : Window
             Call("HeaderMenu.Column.InsertBefore", "insertColumns", new JsonObject { ["before"] = true }, structure);
             Call("HeaderMenu.Column.InsertAfter", "insertColumns", new JsonObject { ["before"] = false }, structure);
         }
-        if (kind == "cell") Separator();
+        if (kind == "cell")
+        {
+            Call("CellMenu.ShiftRight", "insertCells", new JsonObject { ["shift"] = "horizontal" }, structure);
+            Call("CellMenu.ShiftDown", "insertCells", new JsonObject { ["shift"] = "vertical" }, structure);
+            Separator();
+        }
         if (kind != "column") Call("HeaderMenu.Row.Delete", "deleteRows", enabled: structure);
         if (kind != "row") Call("HeaderMenu.Column.Delete", "deleteColumns", enabled: structure);
+        if (kind == "cell")
+        {
+            Call("CellMenu.ShiftLeft", "deleteCells", new JsonObject { ["shift"] = "horizontal" }, structure);
+            Call("CellMenu.ShiftUp", "deleteCells", new JsonObject { ["shift"] = "vertical" }, structure);
+        }
         Separator();
         switch (kind)
         {
@@ -656,13 +667,17 @@ public sealed partial class MainWindow : Window
                 break;
             case "column":
                 Call("HeaderMenu.Column.Hide", "hideColumns", new JsonObject { ["hidden"] = true });
+                Call("HeaderMenu.Column.Unhide", "hideColumns", new JsonObject { ["hidden"] = false });
                 Call("Mac.Menu.UnhideAll", "unhideAll");
                 Separator();
                 Add("HeaderMenu.Column.FitToContents", FitColumns);
                 break;
             default:
                 Call("HeaderMenu.Row.Hide", "hideRows", new JsonObject { ["hidden"] = true });
+                Call("HeaderMenu.Row.Unhide", "hideRows", new JsonObject { ["hidden"] = false });
                 Call("Mac.Menu.UnhideAll", "unhideAll");
+                Separator();
+                Call("HeaderMenu.Row.FitToContents", "fitRows");
                 break;
         }
         menu.ShowAt(grid, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = point });
@@ -776,6 +791,7 @@ public sealed partial class MainWindow : Window
             case "functions": _ = ShowFunctions(); return;
             case "protectSheet": _ = ToggleProtection(false); return;
             case "protectWorkbook": _ = ToggleProtection(true); return;
+            case "setPassword": _ = SetPassword(); return;
             case "properties": _ = ShowProperties(); return;
             case "cut": grid.Copy(true); break;
             case "copy": grid.Copy(false); break;
@@ -789,6 +805,7 @@ public sealed partial class MainWindow : Window
             case "hideRows": _ = engine.Call("hideRows", new JsonObject { ["hidden"] = true }); break;
             case "hideColumns": _ = engine.Call("hideColumns", new JsonObject { ["hidden"] = true }); break;
             case "fitColumns": FitColumns(); break;
+            case "fitRows": _ = engine.Call("fitRows"); break;
             case "wrap": _ = engine.Call("style", new JsonObject { ["toggle"] = "wrap" }); break;
             case "indent": _ = engine.Call("style", new JsonObject { ["indentDelta"] = 1 }); break;
             case "outdent": _ = engine.Call("style", new JsonObject { ["indentDelta"] = -1 }); break;
@@ -872,6 +889,35 @@ public sealed partial class MainWindow : Window
         ("csv", "Web.FileType.CSV"), ("tsv", "Web.FileType.TSV"),
     ];
 
+    /// Kinds that are read but never written: one opens as a new workbook.
+    static readonly string[] ImportedTypes = ["xltx", "xltm", "ods", "xls"];
+
+    /// Asks for the password a locked workbook opens with; null when given up on.
+    async Task<string?> AskPassword(string name, bool wasWrong)
+    {
+        var field = new PasswordBox { PlaceholderText = Loc.T("Protection.Password") };
+        var panel = new StackPanel { Spacing = 12 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = Loc.T(wasWrong ? "Password.Open.Wrong" : "Password.Open.Message"), TextWrapping = TextWrapping.Wrap,
+        });
+        panel.Children.Add(field);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot, Title = Loc.T("Password.Open.Title", name), Content = panel,
+            PrimaryButtonText = Loc.T("Password.Open.Confirm"), CloseButtonText = Loc.T("Common.Cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        try
+        {
+            return await dialog.ShowAsync() == ContentDialogResult.Primary ? field.Password : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     /// Whether the document can go: it has no changes, they were saved, or the user chose to lose them.
     async Task<bool> ConfirmDiscard()
     {
@@ -929,6 +975,7 @@ public sealed partial class MainWindow : Window
         var picker = new FileOpenPicker();
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
         foreach (var (format, _) in FileTypes) picker.FileTypeFilter.Add("." + format);
+        foreach (var format in ImportedTypes) picker.FileTypeFilter.Add("." + format);
         var file = await picker.PickSingleFileAsync();
         if (file != null) await Open(file.Path);
         grid.FocusGrid();
@@ -946,11 +993,20 @@ public sealed partial class MainWindow : Window
             await ShowMessage(error.Message);
             return;
         }
-        var result = await engine.Call("open", new JsonObject { ["name"] = Path.GetFileName(path) }, bytes);
-        if (!result.Ok)
+        string? password = null;
+        EngineResult result;
+        while (true)
         {
-            await ShowMessage(result.Error ?? "");
-            return;
+            result = await engine.Call("open", new JsonObject { ["name"] = Path.GetFileName(path), ["password"] = password }, bytes);
+            if (!result.Ok)
+            {
+                await ShowMessage(result.Error ?? "");
+                return;
+            }
+            if (result.Result.ValueKind != JsonValueKind.Object || !result.Result.TryGetProperty("locked", out var locked)
+                || !locked.GetBoolean()) break;
+            password = await AskPassword(Path.GetFileName(path), result.Result.GetProperty("wrong").GetBoolean());
+            if (password == null) return;
         }
         documentPath = path;
         NoteRecent(path);

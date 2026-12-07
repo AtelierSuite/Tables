@@ -108,6 +108,8 @@ extension Bridge {
             session.setProperties(r)
         case "refreshPivots":
             try session.refreshPivotTables()
+        case "pivotBegin", "pivotApply", "pivotRefresh":
+            return try performPivot(command, r)
 
         default:
             return try performData(command, r)
@@ -146,6 +148,7 @@ extension Bridge {
             return .values(Set(values), includesBlanks: r["blanks"] as? Bool ?? false)
         }
         guard let kind = r["condition"] as? String else { return nil }
+        if let dynamic = DynamicFilter(rawValue: kind) { return .dynamic(dynamic) }
         let value = (r["value"] as? String ?? "").trimmingCharacters(in: .whitespaces)
         guard !value.isEmpty else { return nil }
         func escaped(_ text: String) -> String {
@@ -224,6 +227,8 @@ extension Bridge {
             info["condition"] = ["comparison": condition.comparison.rawValue, "value": condition.value]
         case .top(let count, false, let isBottom)?:
             info["condition"] = ["comparison": isBottom ? "bottom" : "top", "value": CellValue.plainNumberString(count)]
+        case .dynamic(let kind)?:
+            info["condition"] = ["comparison": kind.rawValue, "value": ""]
         case .some:
             info["kept"] = true
         case nil:
@@ -394,6 +399,21 @@ extension WebSession {
         }
     }
 
+    /// Fills the blanks of the selected cell's column after its examples. False when they show no pattern.
+    func flashFill() -> Bool {
+        let (range, hasHeader) = dataRange
+        let index = activeIndex
+        let column = selectedAddress.column
+        guard range.normalized.columnRange.contains(column) else { return false }
+        var sheet = workbook.sheets[index]
+        guard let filled = sheet.flashFill(column: column, in: range, hasHeader: hasHeader), filled > 0 else { return false }
+        change {
+            workbook.sheets[index] = sheet
+            workbook.recalculate()
+        }
+        return true
+    }
+
     func sortSelection(ascending: Bool) {
         let (range, hasHeader) = dataRange
         let column = min(max(selectedAddress.column, range.start.column), range.end.column)
@@ -491,11 +511,13 @@ extension WebSession {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         let sheet = activeSheet
         if let name = workbook.definedName(named: trimmed, scope: sheet.id) ?? workbook.definedName(named: trimmed, scope: nil),
-           let target = workbook.target(of: name, from: sheet.id) {
+           let target = workbook.target(of: name, from: sheet.id),
+           workbook[target.sheetID]?.contains(target.range.normalized.start) == true {
             reveal(target.range, onSheet: target.sheetID)
             return true
         }
-        guard let place = workbook.destination(ofLocation: trimmed, from: sheet.id) else { return false }
+        guard let place = workbook.destination(ofLocation: trimmed, from: sheet.id),
+              workbook[place.sheet]?.contains(place.range.normalized.start) == true else { return false }
         reveal(place.range, onSheet: place.sheet)
         return true
     }

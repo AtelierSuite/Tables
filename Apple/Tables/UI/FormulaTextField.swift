@@ -18,6 +18,10 @@ struct FormulaTextField: UIViewRepresentable {
     /// Formulas are code: corrections and capitals only get in the way.
     var isPlainInput = false
     var onTab: ((_ backwards: Bool) -> Void)?
+    /// True while the multi-line editor is taking over, when losing the caret is not the edit ending.
+    var isBeingReplaced: () -> Bool = { false }
+    /// What finishes the typed text, shown selected after it so typing on replaces it.
+    var completion: (String) -> String? = { _ in nil }
     var onSubmit: () -> Void
 
     func makeUIView(context: Context) -> ReferenceCapsuleTextField {
@@ -41,6 +45,7 @@ struct FormulaTextField: UIViewRepresentable {
         field.spellCheckingType = isPlainInput ? .no : .default
 
         if field.text != text {
+            context.coordinator.typed = text
             Self.style(field, text: text, font: font)
             // Text arriving from outside is a reference pointed at on the grid;
             // the next keystroke belongs after it.
@@ -118,11 +123,25 @@ struct FormulaTextField: UIViewRepresentable {
             self.parent = parent
         }
 
+        var typed = ""
+
         @objc func textChanged(_ field: ReferenceCapsuleTextField) {
-            let text = field.text ?? ""
+            var text = field.text ?? ""
             // Restyling mid-composition would commit half-converted kana.
             if field.markedTextRange == nil {
-                FormulaTextField.style(field, text: text, font: parent.font)
+                let grew = text.count > typed.count && text.hasPrefix(typed)
+                typed = text
+                if grew, let caret = field.selectedTextRange, caret.isEmpty, caret.end == field.endOfDocument,
+                   let suffix = parent.completion(text), !suffix.isEmpty {
+                    let length = (text as NSString).length
+                    text += suffix
+                    FormulaTextField.style(field, text: text, font: parent.font)
+                    if let start = field.position(from: field.beginningOfDocument, offset: length) {
+                        field.selectedTextRange = field.textRange(from: start, to: field.endOfDocument)
+                    }
+                } else {
+                    FormulaTextField.style(field, text: text, font: parent.font)
+                }
             }
             parent.text = text
         }
@@ -133,7 +152,7 @@ struct FormulaTextField: UIViewRepresentable {
         }
 
         func textFieldDidEndEditing(_ field: UITextField) {
-            if parent.isFocused { parent.isFocused = false }
+            if parent.isFocused, !parent.isBeingReplaced() { parent.isFocused = false }
             restyle(field, editing: false)
         }
 
@@ -171,17 +190,46 @@ final class ReferenceCapsuleTextField: UITextField {
 
     // Without priority, iPadOS spends Tab on moving focus between controls.
     override var keyCommands: [UIKeyCommand]? {
-        guard onTab != nil else { return super.keyCommands }
-        let commands = [
-            UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(tabForward)),
-            UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(tabBackward)),
+        var commands = [
+            UIKeyCommand(input: UIKeyCommand.f4, modifierFlags: [], action: #selector(cycleReference)),
+            UIKeyCommand(input: "t", modifierFlags: .command, action: #selector(cycleReference)),
+            UIKeyCommand(input: "\r", modifierFlags: .alternate, action: #selector(breakLine)),
         ]
+        if onTab != nil {
+            commands += [
+                UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(tabForward)),
+                UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(tabBackward)),
+            ]
+        }
         commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
         return commands + (super.keyCommands ?? [])
     }
 
     @objc private func tabForward() { onTab?(false) }
     @objc private func tabBackward() { onTab?(true) }
+
+    /// Option-Return, as on the Mac: the text goes on on a new line.
+    @objc private func breakLine() {
+        guard markedTextRange == nil, let text, !text.hasPrefix("="), let selection = selectedTextRange else { return }
+        let start = offset(from: beginningOfDocument, to: selection.start)
+        let end = offset(from: beginningOfDocument, to: selection.end)
+        self.text = (text as NSString).replacingCharacters(in: NSRange(location: start, length: end - start), with: "\n")
+        sendActions(for: .editingChanged)
+    }
+
+    /// F4, as in Excel: the reference at the caret turns absolute, then mixed, then relative.
+    @objc private func cycleReference() {
+        guard markedTextRange == nil, let text, let selection = selectedTextRange else { return }
+        let offset = self.offset(from: beginningOfDocument, to: selection.end)
+        let caret = (text as NSString).substring(to: offset).count
+        guard let cycled = FormulaReferenceCycler.cycled(text, caret: caret) else { return }
+        self.text = cycled.text
+        sendActions(for: .editingChanged)
+        let end = (String(cycled.text.prefix(cycled.caret)) as NSString).length
+        if let position = position(from: beginningOfDocument, offset: end) {
+            selectedTextRange = textRange(from: position, to: position)
+        }
+    }
 
     private let capsuleLayer = CALayer()
     private weak var observedScroller: UIScrollView?

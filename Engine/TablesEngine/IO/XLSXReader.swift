@@ -8,8 +8,10 @@ public enum XLSXReader {
     }
 
     public static func workbook(from data: Data) throws -> Workbook {
-        let entries = try ZipArchive.entries(in: data)
+        try workbook(from: try ZipArchive.entries(in: data))
+    }
 
+    static func workbook(from entries: [String: Data]) throws -> Workbook {
         guard let workbookEntry = entries["xl/workbook.xml"] else {
             throw ReadError(message: "The workbook is missing its main part.")
         }
@@ -893,7 +895,7 @@ public enum XLSXReader {
         )
         sheet.conditionalRules = conditionalRules(in: root, styles: differentialStyles, theme: theme)
         readFrozenPanes(into: &sheet)
-        sheet.readAutoFilter()
+        sheet.readAutoFilter(styles: differentialStyles)
         readViewOptions(into: &sheet)
         return sheet
     }

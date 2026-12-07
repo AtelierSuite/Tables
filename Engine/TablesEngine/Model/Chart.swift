@@ -625,6 +625,8 @@ public struct DrawingPicture: Hashable, Sendable {
     public var cropTop = 0.0
     public var cropRight = 0.0
     public var cropBottom = 0.0
+    /// Degrees clockwise the picture is turned about its centre.
+    public var rotation = 0.0
 }
 
 public struct PreservedDrawingRelationship: Hashable, Sendable {

@@ -49,6 +49,14 @@ struct CellMenuBuilder {
                 state.paste(in: &workbook.wrappedValue)
             },
             HeaderMenuAction(
+                title: String(localized: "PasteSpecial.Menu"), symbol: "doc.on.clipboard.fill", isEnabled: canPaste,
+                children: PasteSpecialKind.allCases.map { kind in
+                    HeaderMenuAction(title: kind.title, symbol: "doc.on.clipboard") {
+                        target()
+                        state.paste(kind.options, in: &workbook.wrappedValue)
+                    }
+                }),
+            HeaderMenuAction(
                 title: String(localized: "CellMenu.Autofill"), symbol: "arrow.down.forward.square",
                 isEnabled: !state.hasMultipleSelections
             ) {
@@ -80,6 +88,9 @@ struct CellMenuBuilder {
                 ]
             }
         }
+        if state.allowsInsertingAndDeleting, !state.hasMultipleSelections {
+            actions += shiftActions()
+        }
         actions += sortAndFilterActions()
         actions += hyperlinkActions()
         if state.formatting.contains(.merging) {
@@ -88,6 +99,17 @@ struct CellMenuBuilder {
         if !state.formatting.isEmpty {
             actions += [
                 .separator,
+                HeaderMenuAction(title: String(localized: "Format.CopyFormatting"), symbol: "eyedropper") {
+                    target()
+                    state.copyFormatting(in: workbook.wrappedValue)
+                },
+                HeaderMenuAction(
+                    title: String(localized: "Format.PasteFormatting"), symbol: "paintbrush.pointed",
+                    isEnabled: state.copiedFormats != nil
+                ) {
+                    target()
+                    state.pasteFormatting(in: &workbook.wrappedValue)
+                },
                 HeaderMenuAction(
                     title: String(localized: "CellMenu.ResetFormatting"), symbol: "paintbrush"
                 ) {
@@ -110,6 +132,10 @@ struct CellMenuBuilder {
                 target()
                 state.isEditingCellRules = true
             })
+            actions.append(HeaderMenuAction(title: String(localized: "Pivot.Menu"), symbol: "tablecells.badge.ellipsis") {
+                target()
+                state.beginEditingPivotTable(in: &workbook.wrappedValue)
+            })
         }
         return actions
     }
@@ -119,6 +145,33 @@ struct CellMenuBuilder {
         (state.dropDownItems(in: workbook.wrappedValue) ?? []).map { entry in
             HeaderMenuAction(title: entry) { state.enter(entry, in: &workbook.wrappedValue) }
         }
+    }
+
+    /// Inserting cells at the selection and deleting the selected cells,
+    /// with their neighbours moved along.
+    private func shiftActions() -> [HeaderMenuAction] {
+        func action(_ title: String.LocalizationValue, _ symbol: String, _ direction: CellShiftDirection, inserting: Bool)
+            -> HeaderMenuAction {
+            HeaderMenuAction(title: String(localized: title), symbol: symbol) {
+                target()
+                state.shiftCells(direction, inserting: inserting, in: &workbook.wrappedValue)
+            }
+        }
+        return [
+            .separator,
+            HeaderMenuAction(
+                title: String(localized: "CellMenu.InsertCells"), symbol: "plus.square",
+                children: [
+                    action("CellMenu.ShiftRight", "arrow.right", .horizontal, inserting: true),
+                    action("CellMenu.ShiftDown", "arrow.down", .vertical, inserting: true),
+                ]),
+            HeaderMenuAction(
+                title: String(localized: "CellMenu.DeleteCells"), symbol: "minus.square",
+                children: [
+                    action("CellMenu.ShiftLeft", "arrow.left", .horizontal, inserting: false),
+                    action("CellMenu.ShiftUp", "arrow.up", .vertical, inserting: false),
+                ]),
+        ]
     }
 
     /// Sorting the data around the cell, and its filter.

@@ -115,19 +115,25 @@ public struct SheetMetrics: Equatable, Sendable {
         return rowOffsets[row + 1] - rowOffsets[row]
     }
 
+    /// Where frames are measured from. A tile far down a tall sheet moves it
+    /// to its own corner, so its frames keep their precision where a
+    /// `CGFloat` is 32 bits wide.
+    public var frameOriginX = 0.0
+    public var frameOriginY = 0.0
+
     public func frame(for address: CellAddress) -> CGRect {
         CGRect(
-            x: x(ofColumn: address.column), y: y(ofRow: address.row),
+            x: x(ofColumn: address.column) - frameOriginX, y: y(ofRow: address.row) - frameOriginY,
             width: width(ofColumn: address.column), height: height(ofRow: address.row)
         )
     }
 
     public func frame(for range: CellRange) -> CGRect {
         let box = range.normalized
-        let origin = CGPoint(x: x(ofColumn: box.start.column), y: y(ofRow: box.start.row))
-        let corner = CGPoint(x: x(ofColumn: box.end.column) + width(ofColumn: box.end.column),
-                             y: y(ofRow: box.end.row) + height(ofRow: box.end.row))
-        return CGRect(x: origin.x, y: origin.y, width: corner.x - origin.x, height: corner.y - origin.y)
+        let left = x(ofColumn: box.start.column), top = y(ofRow: box.start.row)
+        let right = x(ofColumn: box.end.column) + width(ofColumn: box.end.column)
+        let bottom = y(ofRow: box.end.row) + height(ofRow: box.end.row)
+        return CGRect(x: left - frameOriginX, y: top - frameOriginY, width: right - left, height: bottom - top)
     }
 
     /// Columns intersecting a horizontal span, with a little overscan.

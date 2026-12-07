@@ -1,0 +1,114 @@
+import Foundation
+import Testing
+import UniformTypeIdentifiers
+@testable import Tables
+@testable import TablesEngine
+
+@Suite("Opening workbooks of every kind")
+struct WorkbookImportTests {
+    private let a1 = CellAddress(a1: "A1")!
+
+    private func plain() throws -> Data {
+        var workbook = Workbook()
+        workbook.sheets[0][a1].value = .text("kept")
+        return try XLSXWriter.data(from: workbook)
+    }
+
+    private func wrapper(_ data: Data, named name: String) -> FileWrapper {
+        let wrapper = FileWrapper(regularFileWithContents: data)
+        wrapper.preferredFilename = name
+        return wrapper
+    }
+
+    @Test("Each kind of file is told apart by what it holds")
+    func kinds() throws {
+        #expect(try WorkbookImport.open(try plain()).origin == .workbook)
+        let ods = try OpenDocumentTests().package("<table:table table:name=\"One\"/>")
+        #expect(try WorkbookImport.open(ods).origin == .openDocument)
+        let legacy = try WorkbookImport.open(try LegacyWorkbookTests().book())
+        #expect(legacy.origin == .legacyWorkbook)
+        #expect(legacy.workbook.sheets.map(\.name) == ["First", "Second"])
+        #expect(throws: WorkbookImport.Failure.tooOld) {
+            try WorkbookImport.open(try LegacyWorkbookTests().book(version: 0x0500))
+        }
+        #expect(throws: WorkbookImport.Failure.unsupportedLock) {
+            try WorkbookImport.open(try LegacyWorkbookTests().book(locked: true))
+        }
+    }
+
+    @Test("A locked workbook opens with its password and is locked again on save")
+    func locked() throws {
+        let locked = OfficeEncryption.locked(try plain(), password: "open sesame")
+        #expect(WorkbookImport.isLocked(locked))
+        #expect(!WorkbookImport.isLocked(try plain()))
+        #expect(throws: WorkbookImport.Failure.passwordNeeded) { try WorkbookImport.open(locked) }
+        #expect(throws: WorkbookImport.Failure.wrongPassword) { try WorkbookImport.open(locked, password: "no") }
+        let opened = try WorkbookImport.open(locked, password: "open sesame")
+        #expect(opened.password == "open sesame")
+        #expect(opened.workbook.sheets[0][a1].value == .text("kept"))
+
+        let saved = try WorkbookImport.data(from: opened.workbook, password: opened.password)
+        #expect(WorkbookImport.isLocked(saved))
+        #expect(try WorkbookImport.open(saved, password: "open sesame").workbook.sheets[0][a1].value == .text("kept"))
+        #expect(!WorkbookImport.isLocked(try WorkbookImport.data(from: opened.workbook, password: nil)))
+    }
+
+    @Test("A locked file waits for its password, and is left alone until it has it")
+    func lockedFile() throws {
+        let locked = OfficeEncryption.locked(try plain(), password: "pw")
+        var file = try WorkbookFile(file: wrapper(locked, named: "Book.xlsx"), contentType: .openXMLWorkbook)
+        #expect(file.isLocked)
+        let untouched = try file.fileWrapper(contentType: .openXMLWorkbook, existing: nil, exportSheetIndex: 0)
+        #expect(untouched.regularFileContents == locked)
+
+        #expect(throws: WorkbookImport.Failure.wrongPassword) { try file.unlock(with: "nope") }
+        #expect(file.isLocked)
+        try file.unlock(with: "pw")
+        #expect(!file.isLocked)
+        #expect(file.password == "pw")
+        #expect(file.workbook.sheets[0][a1].value == .text("kept"))
+
+        let saved = try file.fileWrapper(contentType: .openXMLWorkbook, existing: nil, exportSheetIndex: 0)
+        #expect(WorkbookImport.isLocked(saved.regularFileContents ?? Data()))
+        file.password = nil
+        let open = try file.fileWrapper(contentType: .openXMLWorkbook, existing: nil, exportSheetIndex: 0)
+        #expect(try XLSXReader.workbook(from: open.regularFileContents ?? Data()).sheets[0][a1].value == .text("kept"))
+    }
+
+    @Test("Asked for a password, a file opens once the right one is given")
+    func asking() throws {
+        let locked = OfficeEncryption.locked(try plain(), password: "pw")
+        var answers = ["wrong", "pw"]
+        var wrongs: [Bool] = []
+        let file = try WorkbookFile(file: wrapper(locked, named: "Book.xlsx"), contentType: .openXMLWorkbook) { wasWrong in
+            wrongs.append(wasWrong)
+            return answers.removeFirst()
+        }
+        #expect(wrongs == [false, true])
+        #expect(!file.isLocked)
+        #expect(file.password == "pw")
+        #expect(throws: CocoaError.self) {
+            try WorkbookFile(file: wrapper(locked, named: "Book.xlsx"), contentType: .openXMLWorkbook) { _ in nil }
+        }
+    }
+
+    @Test("A template, .ods or .xls file is read, and never written over")
+    func imported() throws {
+        let legacy = try LegacyWorkbookTests().book()
+        var file = try WorkbookFile(file: wrapper(legacy, named: "Old.xls"), contentType: .legacyWorkbook)
+        #expect(file.isImported)
+        file.workbook.sheets[0][a1].value = .text("changed")
+        let same = try file.fileWrapper(contentType: .legacyWorkbook, existing: nil, exportSheetIndex: 0)
+        #expect(same.regularFileContents == legacy)
+        let converted = try file.fileWrapper(contentType: .openXMLWorkbook, existing: nil, exportSheetIndex: 0)
+        #expect(try XLSXReader.workbook(from: converted.regularFileContents ?? Data()).sheets[0][a1].value == .text("changed"))
+        file.finishImport()
+        #expect(!file.isImported)
+
+        let template = try WorkbookFile(file: wrapper(try plain(), named: "Form.xltx"), contentType: .workbookTemplate)
+        #expect(template.isImported)
+        #expect(template.workbook.sheets[0][a1].value == .text("kept"))
+        let ods = try OpenDocumentTests().package("<table:table table:name=\"One\"/>")
+        #expect(try WorkbookFile(file: wrapper(ods, named: "Sheet.ods"), contentType: .openDocumentSpreadsheet).isImported)
+    }
+}

@@ -33,6 +33,7 @@ struct SheetGridView: View {
     private let selectionHandleDiameter: Double = 18
 
     @State private var scrollPosition = ScrollPosition()
+    @Namespace private var rotorNamespace
     /// Where the pinch in progress began. Nil when no pinch is running.
     @State private var zoomAnchor: ZoomAnchor?
     /// The grid point the selection handle started from, in content coordinates.
@@ -317,6 +318,7 @@ struct SheetGridView: View {
 
             tiles
             if !state.isTableUnfocused { selectionOverlay() }
+            auditOverlay
             validationOverlay
             floatingObjects(in: scrollingWindow, pane: nil)
             editorOverlay
@@ -377,12 +379,23 @@ struct SheetGridView: View {
                     hiddenColumns: sheet.hiddenColumns,
                     contents: contents(of: plan, in: sheet, drawing: drawing, metrics: metrics),
                     metrics: metrics,
-                    scheme: scheme
+                    scheme: scheme,
+                    rotor: rotorNamespace
                 )
                 .equatable()
             }
         }
         .frame(width: metrics.totalWidth, height: metrics.totalHeight, alignment: .topLeading)
+        .accessibilityRotor(Text("Grid.Rotor.Row")) {
+            ForEach(Array(visibleColumns), id: \.self) { column in
+                rotorEntry(CellAddress(row: state.selectedAddress.row, column: column), in: sheet)
+            }
+        }
+        .accessibilityRotor(Text("Grid.Rotor.Column")) {
+            ForEach(Array(visibleRows), id: \.self) { row in
+                rotorEntry(CellAddress(row: row, column: state.selectedAddress.column), in: sheet)
+            }
+        }
         .contentShape(.rect)
         .onTapGesture(coordinateSpace: .local) { point in
             // SwiftUI hands a tap to a view the finger only came near, and the
@@ -1160,6 +1173,24 @@ struct SheetGridView: View {
         }
     }
 
+    /// A stop on the row or column rotor: a cell of the selected cell's row or column.
+    private func rotorEntry(_ address: CellAddress, in sheet: Worksheet) -> AccessibilityRotorEntry<CellAddress> {
+        AccessibilityRotorEntry(
+            Text(verbatim: CellSpeech.description(of: sheet.displayedCell(at: address), at: address)),
+            id: address, in: rotorNamespace)
+    }
+
+    /// The trace arrows and error marks on the sheet in view.
+    @ViewBuilder
+    private var auditOverlay: some View {
+        let sheet = activeSheet
+        let arrows = state.arrows(on: sheet)
+        let problems = state.problems(on: sheet)
+        if !arrows.isEmpty || !problems.isEmpty {
+            AuditOverlay(metrics: metrics, arrows: arrows, problems: problems)
+        }
+    }
+
     // MARK: - Selection
 
     /// Everything selected: the active range with its fill and drag handle, and
@@ -1580,6 +1611,12 @@ struct SheetGridView: View {
             }
             .frame(width: size.width, height: size.height)
         } menu: {
+            if anchor.isEditable {
+                Button("Object.Format", systemImage: "slider.horizontal.3") {
+                    state.selectDrawing(anchor.id)
+                    state.beginEditingDrawing(in: workbook)
+                }
+            }
             Button(image != nil ? "Picture.Menu.Delete" : "Drawing.Menu.Delete", systemImage: "trash", role: .destructive) {
                 state.selectDrawing(anchor.id)
                 state.deleteSelectedDrawing(in: &workbook)
@@ -1597,27 +1634,50 @@ struct SheetGridView: View {
             let frame = metrics.frame(
                 for: activeSheet.mergedRange(containing: address) ?? CellRange(address)
             )
-            // Single-line on purpose: a vertical-axis field treats Return as a
-            // newline instead of committing the cell.
-            FormulaTextField(
-                text: $state.editingText,
-                isFocused: $isCellEditorFocused,
-                font: editorFont(for: activeSheet[address].style),
-                accessibilityIdentifier: "cellEditor",
-                returnKeyType: .done,
-                onTab: { backwards in
-                    state.commitEditing(in: &workbook, then: backwards ? .left : .right, keepingEditor: true)
+            let font = editorFont(for: activeSheet[address].style)
+            let isMultiline = state.editingText.contains("\n")
+            let height = isMultiline
+                ? max(frame.height, MultilineCellEditor.height(for: state.editingText, font: font) + 6) : frame.height
+            Group {
+                if isMultiline {
+                    MultilineCellEditor(
+                        text: $state.editingText,
+                        isFocused: $isCellEditorFocused,
+                        font: font,
+                        accessibilityIdentifier: "cellEditor",
+                        isBeingReplaced: { state.editingAddress != nil && !state.editingText.contains("\n") },
+                        onTab: { backwards in
+                            state.commitEditing(in: &workbook, then: backwards ? .left : .right, keepingEditor: true)
+                        }
+                    ) {
+                        state.commitEditing(in: &workbook, then: .down, keepingEditor: true)
+                    }
+                } else {
+                    // Single-line until a line is broken: a vertical-axis field
+                    // treats Return as a newline instead of committing the cell.
+                    FormulaTextField(
+                        text: $state.editingText,
+                        isFocused: $isCellEditorFocused,
+                        font: font,
+                        accessibilityIdentifier: "cellEditor",
+                        returnKeyType: .done,
+                        onTab: { backwards in
+                            state.commitEditing(in: &workbook, then: backwards ? .left : .right, keepingEditor: true)
+                        },
+                        isBeingReplaced: { state.editingAddress != nil && state.editingText.contains("\n") },
+                        completion: { state.completionSuffix(for: $0, in: workbook) }
+                    ) {
+                        // A finished formula stays put so its result can be checked.
+                        state.commitEditing(in: &workbook, then: state.isEnteringFormula ? nil : .down, keepingEditor: true)
+                    }
                 }
-            ) {
-                // A finished formula stays put so its result can be checked.
-                state.commitEditing(in: &workbook, then: state.isEnteringFormula ? nil : .down, keepingEditor: true)
             }
                 // Exactly the cell, padded exactly as the cell paints its text,
                 // so opening the editor neither grows the box nor shifts the
                 // glyphs. A field too narrow to hold what is being typed scrolls
                 // its own contents, which is what a spreadsheet does anyway.
                 .padding(.horizontal, 6 * metrics.zoom)
-                .frame(width: frame.width, height: frame.height, alignment: .leading)
+                .frame(width: frame.width, height: height, alignment: .leading)
                 .background(Color.sheetBackground)
                 .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Color.accentColor, lineWidth: 2.5))
                 .offset(x: frame.minX, y: frame.minY)
@@ -1889,6 +1949,7 @@ struct SheetGridView: View {
                     .equatable()
                 }
                 if !state.isTableUnfocused { selectionOverlay(interactive: false) }
+                auditOverlay
             }
             // The cells and the selection take no touches of their own: the
             // pane hands taps on them to the cell beneath.

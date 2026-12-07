@@ -1075,6 +1075,7 @@ struct PreservedPictureView: View {
         if let image = PictureCache.shared.image(for: picture, data: data) {
             Image(decorative: image, scale: 1)
                 .resizable()
+                .rotationEffect(.degrees(picture.rotation))
         } else {
             PreservedDrawingPlaceholder(isChart: false)
         }

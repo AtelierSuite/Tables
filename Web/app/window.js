@@ -10,6 +10,9 @@ import * as storage from "./storage.js";
 import { attachMenuBar, attachToolbarOverflow, openMenu } from "../design/menus.js";
 import { dismissSheet } from "../design/sheets.js";
 import * as fonts from "./fonts.js";
+import { FormulaAssist } from "./formula-assist.js";
+import * as tools from "./tools.js";
+import * as print from "./print.js";
 
 const isApple = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 /** Tables for iPhone, iPad and Mac: one App Store listing, opened in the visitor's own storefront. */
@@ -103,7 +106,10 @@ export class WorkbookWindow {
     this.grid = new GridView(this.root.querySelector(".app__grid"), engine, {
       t,
       contextMenu: (kind, event, hit) => this.contextMenu(kind, hit),
+      editChart: (id) => tools.showChart(this, id).catch((error) => this.showMessage(error.message, "error")),
+      editObject: (id) => tools.showObject(this, id).catch((error) => this.showMessage(error.message, "error")),
     });
+    this.grid.autoComplete = readSetting("autoComplete", "1") === "1";
     this.bindEngine();
     this.bindKeyboard();
     this.applyAppearance(readSetting("appearance", ""));
@@ -115,7 +121,7 @@ export class WorkbookWindow {
       this.root.classList.toggle("is-dropping", hovering);
     });
     window.addEventListener("beforeunload", (event) => {
-      if (this.hasUnkeptChanges) {
+      if (this.hasUnkeptChanges && !this.hasCrashed) {
         event.preventDefault();
         event.returnValue = "";
       }
@@ -241,8 +247,14 @@ export class WorkbookWindow {
       if (!this.document) return;
       if (!this.grid.isEditing) this.grid.beginEdit({ mode: "edit", focusEditor: false });
     });
-    formula.addEventListener("input", () => this.grid.setEditText(formula.value));
+    formula.addEventListener("input", (event) => {
+      const caret = formula.selectionStart;
+      this.grid.setEditText(formula.value);
+      if (event.inputType === "insertText" && !event.isComposing && caret === formula.value.length) this.grid.completeFromColumn(formula);
+    });
+    const assist = new FormulaAssist(formula);
     formula.addEventListener("keydown", async (event) => {
+      if (assist.handleKey(event)) return;
       if (event.key === "Enter" && !event.altKey) {
         event.preventDefault();
         await this.grid.commitEdit(event.shiftKey ? "up" : "down");
@@ -252,6 +264,9 @@ export class WorkbookWindow {
       } else if (event.key === "Escape") {
         event.preventDefault();
         this.grid.cancelEdit();
+      } else if (event.key === "F4" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        event.preventDefault();
+        await this.grid.cycleReference(formula);
       }
     });
     this.nameBox.addEventListener("focus", () => this.nameBox.select());
@@ -262,13 +277,14 @@ export class WorkbookWindow {
       }
       if (event.key !== "Enter") return;
       event.preventDefault();
-      const range = parseReference(this.nameBox.value);
-      if (!range) {
+      try {
+        await this.engine.call("goTo", { text: this.nameBox.value });
+      } catch {
         this.nameBox.select();
         return;
       }
-      await this.engine.call("selectRange", { row: range[0], column: range[1], endRow: range[2], endColumn: range[3] });
-      this.grid.reveal(range[0], range[1]);
+      const [row, column] = this.engine.state.selection;
+      this.grid.reveal(row, column);
       this.grid.focus();
     });
     const functionButton = this.root.querySelector(".app__function-button");
@@ -291,13 +307,71 @@ export class WorkbookWindow {
       save: { label: t("Web.Menu.Save"), shortcut: shortcut("S"), enabled: hasDocument, run: () => this.save() },
       saveAs: { label: t("Web.Menu.SaveAs"), shortcut: shortcut("S", { shift: true }), enabled: hasDocument, run: () => this.saveAs() },
       rename: { label: t("Mac.Menu.Rename"), enabled: hasDocument, run: () => this.renameDocument() },
+      setPassword: {
+        label: t("Mac.Menu.SetPassword"), enabled: hasDocument && Boolean(this.engine.info?.allowsPassword),
+        run: () => tools.showPassword(this),
+      },
       undo: { label: t("Toolbar.Undo"), shortcut: shortcut("Z"), enabled: hasDocument && state?.canUndo, run: () => this.engine.call("undo") },
       redo: { label: t("Toolbar.Redo"), shortcut: shortcut("Z", { shift: true }), enabled: hasDocument && state?.canRedo, run: () => this.engine.call("redo") },
       cut: { label: t("CellMenu.Cut"), shortcut: shortcut("X"), enabled: hasDocument, run: () => this.grid.copy(true) },
       copy: { label: t("CellMenu.Copy"), shortcut: shortcut("C"), enabled: hasDocument, run: () => this.grid.copy(false) },
       paste: { label: t("CellMenu.Paste"), shortcut: shortcut("V"), enabled: hasDocument, run: () => this.grid.pasteFromClipboard() },
+      pasteValues: { label: t("PasteSpecial.Values"), enabled: hasDocument, run: () => this.grid.pasteFromClipboard({ part: "values" }) },
+      pasteFormulas: { label: t("PasteSpecial.Formulas"), enabled: hasDocument, run: () => this.grid.pasteFromClipboard({ part: "formulas" }) },
+      pasteFormats: { label: t("PasteSpecial.Formats"), enabled: hasDocument, run: () => this.grid.pasteFromClipboard({ part: "formats" }) },
+      pasteTransposed: { label: t("PasteSpecial.Transposed"), enabled: hasDocument, run: () => this.grid.pasteFromClipboard({ transpose: true }) },
+      pasteSkipBlanks: { label: t("PasteSpecial.SkipBlanks"), enabled: hasDocument, run: () => this.grid.pasteFromClipboard({ skipBlanks: true }) },
+      flashFill: { label: t("Toolbar.FlashFill"), enabled: hasDocument, run: () => this.engine.call("flashFill") },
+      autoComplete: { label: t("Settings.AutoComplete"), checked: this.grid.autoComplete, run: () => {
+        this.grid.autoComplete = !this.grid.autoComplete;
+        writeSetting("autoComplete", this.grid.autoComplete ? "1" : "0");
+      } },
+      copyFormat: { label: t("Format.CopyFormatting"), enabled: formatting.styles, run: () => this.engine.call("copyFormat") },
+      pasteFormat: { label: t("Format.PasteFormatting"), enabled: formatting.styles, run: () => this.engine.call("pasteFormat") },
       clear: { label: t("Mac.Menu.ClearContents"), enabled: hasDocument, run: () => this.engine.call("clear") },
       selectAll: { label: t("Mac.Menu.SelectAll"), shortcut: shortcut("A"), enabled: hasDocument, run: () => this.engine.call("selectAll") },
+      sortAscending: { label: t("Sort.Ascending"), enabled: hasDocument, run: () => this.engine.call("sort", { ascending: true }) },
+      sortDescending: { label: t("Sort.Descending"), enabled: hasDocument, run: () => this.engine.call("sort", { ascending: false }) },
+      sortCustom: { label: t("Sort.Custom"), enabled: hasDocument, run: () => tools.showSort(this) },
+      toggleFilter: { label: t("Mac.Menu.Filter"), checked: Boolean(state?.flags?.filter), enabled: hasDocument, run: () => this.engine.call("toggleFilter") },
+      filterColumn: { label: t("Filter.Show"), enabled: hasDocument, run: () => tools.showFilter(this) },
+      clearFilters: { label: t("Filter.ClearAll"), enabled: hasDocument && Boolean(state?.flags?.filtering), run: () => this.engine.call("clearFilters") },
+      rules: { label: `${t("CellRules.Formatting")}…`, enabled: hasDocument && formatting.styles, run: () => tools.showRules(this) },
+      validation: { label: `${t("DataValidation.Title")}…`, enabled: hasDocument, run: () => tools.showValidation(this) },
+      comment: {
+        label: t(state?.flags?.comment ? "CellMenu.ShowComment" : "CellMenu.NewComment"), enabled: hasDocument,
+        run: () => tools.showComment(this, { note: false }),
+      },
+      note: { label: t("CellMenu.NewNote"), enabled: hasDocument && !state?.flags?.comment, run: () => tools.showComment(this, { note: true }) },
+      link: {
+        label: t(state?.flags?.link ? "Hyperlink.Menu.EditExisting" : "Hyperlink.Menu.Add"), shortcut: shortcut("K"), enabled: hasDocument,
+        run: () => tools.showLink(this),
+      },
+      openLink: { label: t("Hyperlink.Menu.Open"), enabled: hasDocument && Boolean(state?.flags?.linked), run: () => tools.openLink(this) },
+      names: { label: t("Mac.Menu.Names"), enabled: hasDocument, run: () => tools.showNames(this) },
+      groupRows: { label: t("Outline.GroupRows"), enabled: hasDocument, run: () => this.engine.call("group", { axis: "row" }) },
+      groupColumns: { label: t("Outline.GroupColumns"), enabled: hasDocument, run: () => this.engine.call("group", { axis: "column" }) },
+      ungroupRows: { label: t("Outline.UngroupRows"), enabled: hasDocument, run: () => this.engine.call("ungroup", { axis: "row" }) },
+      ungroupColumns: { label: t("Outline.UngroupColumns"), enabled: hasDocument, run: () => this.engine.call("ungroup", { axis: "column" }) },
+      toggleGroup: {
+        label: t(tools.foldTarget(this)?.group.collapsed ? "Outline.Expand" : "Outline.Collapse"),
+        enabled: hasDocument && Boolean(tools.foldTarget(this)), run: () => tools.toggleGroup(this),
+      },
+      protectSheet: {
+        label: t(state?.flags?.sheetProtected ? "Protection.UnprotectSheet" : "Protection.ProtectSheet"), enabled: hasDocument,
+        run: () => tools.showProtection(this, "sheet"),
+      },
+      pivotTable: {
+        label: t("Pivot.Menu"), enabled: hasDocument && Boolean(this.engine.info?.allowsPassword),
+        run: () => tools.showPivotTable(this),
+      },
+      protectWorkbook: {
+        label: t(state?.flags?.workbookLocked ? "Protection.UnprotectWorkbook" : "Protection.ProtectWorkbook"), enabled: hasDocument,
+        run: () => tools.showProtection(this, "workbook"),
+      },
+      pageSetup: { label: t("Mac.Menu.PageSetup"), enabled: hasDocument, run: () => print.showPageSetup(this) },
+      print: { label: t("Mac.Menu.Print"), shortcut: shortcut("P"), enabled: hasDocument, run: () => print.printSheet(this) },
+      find: { label: t("Mac.Menu.Find"), shortcut: shortcut("F"), enabled: hasDocument, run: () => tools.showFind(this) },
       edit: { label: t("CellMenu.Edit"), enabled: hasDocument, run: () => this.grid.beginEdit() },
       bold: { label: t("Toolbar.Bold"), shortcut: shortcut("B"), enabled: formatting.styles, checked: state?.style.bold, run: () => this.style({ toggle: "bold" }) },
       italic: { label: t("Toolbar.Italic"), shortcut: shortcut("I"), enabled: formatting.styles, checked: state?.style.italic, run: () => this.style({ toggle: "italic" }) },
@@ -317,12 +391,18 @@ export class WorkbookWindow {
       insertRowBelow: { label: t("HeaderMenu.Row.InsertBelow"), enabled: info?.allowsInsertDelete, run: () => this.engine.call("insertRows", { above: false }) },
       insertColumnBefore: { label: t("HeaderMenu.Column.InsertBefore"), enabled: info?.allowsInsertDelete, run: () => this.engine.call("insertColumns", { before: true }) },
       insertColumnAfter: { label: t("HeaderMenu.Column.InsertAfter"), enabled: info?.allowsInsertDelete, run: () => this.engine.call("insertColumns", { before: false }) },
+      insertCellsRight: { label: t("CellMenu.ShiftRight"), enabled: info?.allowsInsertDelete, run: () => this.engine.call("insertCells", { shift: "horizontal" }) },
+      insertCellsDown: { label: t("CellMenu.ShiftDown"), enabled: info?.allowsInsertDelete, run: () => this.engine.call("insertCells", { shift: "vertical" }) },
+      deleteCellsLeft: { label: t("CellMenu.ShiftLeft"), enabled: info?.allowsInsertDelete, run: () => this.engine.call("deleteCells", { shift: "horizontal" }) },
+      deleteCellsUp: { label: t("CellMenu.ShiftUp"), enabled: info?.allowsInsertDelete, run: () => this.engine.call("deleteCells", { shift: "vertical" }) },
       addRow: { label: t("HeaderMenu.Row.AddAtEnd"), enabled: hasDocument, run: () => this.engine.call("addRows", { count: 1 }) },
       addColumn: { label: t("HeaderMenu.Column.AddAtEnd"), enabled: hasDocument, run: () => this.engine.call("addColumns", { count: 1 }) },
       deleteRow: { label: t("HeaderMenu.Row.Delete"), enabled: info?.allowsInsertDelete, run: () => this.engine.call("deleteRows") },
       deleteColumn: { label: t("HeaderMenu.Column.Delete"), enabled: info?.allowsInsertDelete, run: () => this.engine.call("deleteColumns") },
       hideRow: { label: t("HeaderMenu.Row.Hide"), enabled: hasDocument, run: () => this.engine.call("hideRows", { hidden: true }) },
       hideColumn: { label: t("HeaderMenu.Column.Hide"), enabled: hasDocument, run: () => this.engine.call("hideColumns", { hidden: true }) },
+      unhideRow: { label: t("HeaderMenu.Row.Unhide"), enabled: hasDocument, run: () => this.engine.call("hideRows", { hidden: false }) },
+      unhideColumn: { label: t("HeaderMenu.Column.Unhide"), enabled: hasDocument, run: () => this.engine.call("hideColumns", { hidden: false }) },
       unhideAll: { label: t("Mac.Menu.UnhideAll"), enabled: hasDocument, run: () => this.engine.call("unhideAll") },
       fitColumn: {
         label: t("HeaderMenu.Column.FitToContents"), enabled: hasDocument,
@@ -331,6 +411,7 @@ export class WorkbookWindow {
           for (let c = s.selection[1]; c <= s.selection[3]; c++) await this.grid.fitColumn(c);
         },
       },
+      fitRow: { label: t("HeaderMenu.Row.FitToContents"), enabled: hasDocument, run: () => this.engine.call("fitRows") },
       newSheet: { label: t("Mac.Menu.NewSheet"), shortcut: shortcut("N", { shift: true }), enabled: hasDocument, run: () => this.engine.call("addSheet") },
       newTable: { label: t("Canvas.NewTable"), enabled: hasDocument && info?.allowsArrangingCanvases && !this.engine.layout?.chart, run: () => this.engine.call("addTable") },
       previousSheet: { label: t("Mac.Menu.PreviousSheet"), enabled: hasDocument, run: () => this.stepSheet(-1) },
@@ -361,7 +442,8 @@ export class WorkbookWindow {
 
   run(id) {
     const command = this.commands[id];
-    if (!command || command.enabled === false) return;
+    if (!command || command.enabled === false || this.hasCrashed) return;
+    if (this.root.querySelector(".app__sheet-backdrop:not(.is-closing)")) return;
     return Promise.resolve(command.run()).catch((error) => this.showMessage(error.message, "error"));
   }
 
@@ -401,18 +483,23 @@ export class WorkbookWindow {
     const appearance = readSetting("appearance", "");
     const menus = [
       { label: t("Mac.Menu.File"), get items() { return self.fileMenu(); } },
-      { label: t("Mac.Menu.Edit"), get items() { return self.items("undo", "redo", "-", "cut", "copy", "paste", "clear", "selectAll"); } },
+      { label: t("Mac.Menu.Edit"), get items() { return [...self.items("undo", "redo", "-", "cut", "copy", "paste"), self.pasteSpecialMenu(), ...self.items("copyFormat", "pasteFormat", "-", "clear", "selectAll", "-", "find", "-", "flashFill", "autoComplete")]; } },
       { label: t("Mac.Menu.Insert"), get items() {
         return [
-          ...self.items("insertRowAbove", "insertRowBelow", "insertColumnBefore", "insertColumnAfter", "-", "addRow", "addColumn", "-", "newSheet", "newTable"),
+          ...self.items("insertRowAbove", "insertRowBelow", "insertColumnBefore", "insertColumnAfter", "-", "addRow", "addColumn", "-", "newSheet", "newTable", "-", "comment", "note", "-", "link", "openLink"),
           { separator: true },
+          { label: t("Toolbar.InsertChart"), submenu: tools.chartKindItems(self) },
+          ...tools.objectItems(self),
           { label: t("Toolbar.InsertFunction"), submenu: self.aggregateItems() },
         ];
       } },
       { label: t("Mac.Menu.Format"), get items() { return self.formatMenu(); } },
       { label: t("Mac.Menu.Table"), get items() {
-        return self.items("deleteRow", "deleteColumn", "-", "hideRow", "hideColumn", "unhideAll", "-", "fitColumn");
+        return self.items("sortAscending", "sortDescending", "sortCustom", "-", "toggleFilter", "filterColumn", "clearFilters", "-",
+          "deleteRow", "deleteColumn", "-", "hideRow", "hideColumn", "unhideRow", "unhideColumn", "unhideAll", "-",
+          "groupRows", "groupColumns", "ungroupRows", "ungroupColumns", "toggleGroup", "-", "fitColumn", "fitRow");
       } },
+      { label: t("Mac.Menu.Tools"), get items() { return self.items("names", "pivotTable", "-", "protectSheet", "protectWorkbook"); } },
       { label: t("Mac.Menu.View"), get items() {
         const current = readSetting("appearance", "");
         return [
@@ -464,13 +551,19 @@ export class WorkbookWindow {
       ...this.items("new", "open"),
       { label: t("Mac.Menu.OpenRecent"), submenu: this.recentItems() },
       { separator: true },
-      ...this.items("close", "save", "saveAs", "rename"),
+      ...this.items("close", "save", "saveAs", "rename", "setPassword"),
       { separator: true },
       {
         label: t("Mac.Menu.ExportTo"),
         disabled: !this.document,
-        submenu: formats.map((format) => ({ label: exportLabels[format], action: () => this.exportAs(format) })),
+        submenu: [
+          ...formats.map((format) => ({ label: exportLabels[format], action: () => this.exportAs(format) })),
+          { separator: true },
+          { label: t("Web.Menu.Export.PDF"), action: () => this.exportPDF() },
+        ],
       },
+      { separator: true },
+      ...this.items("pageSetup", "print"),
     ];
   }
 
@@ -512,7 +605,7 @@ export class WorkbookWindow {
       })) },
       { label: t("Mac.Menu.Borders"), submenu: this.borderItems() },
       { separator: true },
-      ...this.items("noFill", "-", "merge", "unmerge", "-", "resetFormatting"),
+      ...this.items("noFill", "-", "merge", "unmerge", "-", "resetFormatting", "-", "rules", "validation"),
     ];
   }
 
@@ -531,24 +624,50 @@ export class WorkbookWindow {
     return this.engine.call("border", { preset, style: lineStyle, color });
   }
 
+  pasteSpecialMenu() {
+    return { label: t("PasteSpecial.Menu"), submenu: this.items("pasteValues", "pasteFormulas", "pasteFormats", "pasteTransposed", "pasteSkipBlanks") };
+  }
+
   contextMenu(kind, hit) {
+    if (kind === "chart" && this.grid.charts.some((entry) => entry.id === hit.id && entry.object)) {
+      const object = this.grid.charts.find((entry) => entry.id === hit.id);
+      const allowed = Boolean(this.engine.info?.allowsCharts);
+      return [
+        { label: t("Object.Format"), disabled: !allowed || !object.editable, action: () => tools.showObject(this, hit.id).catch((error) => this.showMessage(error.message, "error")) },
+        { label: t(object.picture ? "Picture.Menu.Delete" : "Drawing.Menu.Delete"), disabled: !allowed, action: () => this.engine.call("deleteObject", { object: hit.id }).catch((error) => this.showMessage(error.message, "error")) },
+      ];
+    }
+    if (kind === "chart") {
+      const allowed = Boolean(this.engine.info?.allowsCharts);
+      return [
+        { label: t("Chart.Menu.Edit"), disabled: !allowed, action: () => tools.showChart(this, hit.id).catch((error) => this.showMessage(error.message, "error")) },
+        { label: t("Chart.Menu.Delete"), disabled: !allowed, action: () => this.engine.call("deleteChart", { chart: hit.id }).catch((error) => this.showMessage(error.message, "error")) },
+      ];
+    }
     if (!this.document) return null;
     if (kind === "table") return this.tableMenu(hit.id);
     const clipboard = this.items("cut", "copy", "paste");
     if (kind === "cell") {
       return [
         ...clipboard,
+        this.pasteSpecialMenu(),
+        ...this.items("copyFormat", "pasteFormat"),
         { separator: true },
-        ...this.items("insertRowAbove", "insertRowBelow", "insertColumnBefore", "insertColumnAfter", "-", "deleteRow", "deleteColumn", "-", "clear", "resetFormatting"),
+        ...this.items("insertRowAbove", "insertRowBelow", "insertColumnBefore", "insertColumnAfter"),
+        { label: t("CellMenu.InsertCells"), submenu: this.items("insertCellsRight", "insertCellsDown") },
+        ...this.items("-", "deleteRow", "deleteColumn"),
+        { label: t("CellMenu.DeleteCells"), submenu: this.items("deleteCellsLeft", "deleteCellsUp") },
+        ...this.items("-", "clear", "resetFormatting", "-", "comment", "link"),
+        ...(this.engine.state?.flags?.linked ? this.items("openLink") : []),
         ...(this.engine.state?.canMerge ? this.items("merge") : []),
         ...(this.engine.state?.canUnmerge ? this.items("unmerge") : []),
       ];
     }
     if (kind === "column") {
       return [...clipboard, { separator: true },
-        ...this.items("insertColumnBefore", "insertColumnAfter", "deleteColumn", "-", "hideColumn", "unhideAll", "-", "fitColumn")];
+        ...this.items("insertColumnBefore", "insertColumnAfter", "deleteColumn", "-", "hideColumn", "unhideColumn", "unhideAll", "-", "fitColumn")];
     }
-    return [...clipboard, { separator: true }, ...this.items("insertRowAbove", "insertRowBelow", "deleteRow", "-", "hideRow", "unhideAll")];
+    return [...clipboard, { separator: true }, ...this.items("insertRowAbove", "insertRowBelow", "deleteRow", "-", "hideRow", "unhideRow", "unhideAll", "-", "fitRow")];
   }
 
   /** The menu for a table on a canvas: its name, which canvas it is on, and deleting it. */
@@ -1063,10 +1182,7 @@ export class WorkbookWindow {
       this.renderTabs();
       this.updateTitle();
     });
-    this.engine.addEventListener("fatal", () => this.showMessage(t("Web.Error.Engine"), "error", {
-      action: { label: t("Web.Error.Reload"), run: () => location.reload() },
-      sticky: true,
-    }));
+    this.engine.addEventListener("fatal", () => this.showCrash());
     this.grid.addEventListener("edit", (event) => {
       if (document.activeElement !== this.formula) this.formula.value = event.detail;
     });
@@ -1139,8 +1255,34 @@ export class WorkbookWindow {
 
   // MARK: - Messages
 
+  /** The engine is gone and nothing works until a reload: says so once, over everything, with no way past it. */
+  showCrash() {
+    if (this.hasCrashed) return;
+    this.hasCrashed = true;
+    clearTimeout(this.autosaveTimer);
+    for (const sheet of this.root.querySelectorAll(".app__sheet-backdrop")) sheet.remove();
+    this.banners.replaceChildren();
+    for (const child of this.root.children) child.inert = true;
+    const backdrop = document.createElement("div");
+    backdrop.className = "ds-sheet-backdrop app__sheet-backdrop";
+    backdrop.innerHTML = `
+      <div class="ds-sheet ds-alert" role="alertdialog" aria-describedby="crash-message">
+        <div class="ds-sheet__body">
+          ${icon("warning", "ds-alert__icon")}
+          <p class="ds-sheet__message" id="crash-message"></p>
+        </div>
+        <div class="ds-sheet__buttons">
+          <button class="ds-button ds-button--primary" type="button">${escapeHTML(t("Web.Error.Reload"))}</button>
+        </div>
+      </div>`;
+    backdrop.querySelector("#crash-message").textContent = t("Web.Error.Engine");
+    backdrop.querySelector("button").addEventListener("click", () => location.reload());
+    this.root.append(backdrop);
+    backdrop.querySelector("button").focus();
+  }
+
   showMessage(text, kind = "info", { action = null, sticky = false } = {}) {
-    if (!text) return;
+    if (!text || this.hasCrashed) return;
     const banner = document.createElement("div");
     banner.className = `ds-notification ds-notification--${kind === "info" ? "info" : kind} app__banner`;
     banner.setAttribute("role", kind === "error" ? "alert" : "status");
@@ -1334,7 +1476,7 @@ export class WorkbookWindow {
       const map = {
         n: event.shiftKey ? "newSheet" : "new", o: "open", s: event.shiftKey ? "saveAs" : "save", w: "close",
         z: event.shiftKey ? "redo" : "undo", y: "redo", b: "bold", i: "italic", u: "underline", t: "showFonts",
-        "=": "zoomIn", "+": "zoomIn", "-": "zoomOut", "0": "actualSize", a: "selectAll",
+        "=": "zoomIn", "+": "zoomIn", "-": "zoomOut", "0": "actualSize", a: "selectAll", f: "find", k: "link", p: "print",
       };
       const command = sizeKey ?? map[key];
       if (!command) return;
@@ -1449,12 +1591,24 @@ export class WorkbookWindow {
   /** @param {{ name: string, bytes: Uint8Array, handle?: FileSystemFileHandle }} file */
   async openFile(file, { id = null, draftOf = null } = {}) {
     await this.flushAutosave();
+    let opened;
     try {
-      await this.engine.call("open", { name: file.name }, file.bytes);
+      // A locked workbook is a compound file, sent again with each password
+      // tried, so the bytes handed over are a copy.
+      const isCompound = [0xd0, 0xcf, 0x11, 0xe0].every((byte, index) => file.bytes[index] === byte);
+      let password;
+      for (;;) {
+        opened = await this.engine.call("open", { name: file.name, password }, isCompound ? file.bytes.slice() : file.bytes);
+        if (!opened?.locked) break;
+        password = await tools.askPassword(this, file.name, opened.wrong);
+        if (password === null) return false;
+      }
     } catch (error) {
       this.showMessage(t("Web.Error.Open", file.name, error.message), "error");
-      return;
+      return false;
     }
+    // A template, or a file of a kind that is only read, opens as a new workbook.
+    if (opened?.imported) file = { name: opened.fileName, bytes: file.bytes };
     const recents = await storage.recentDocuments();
     const existing = file.handle
       ? await (async () => {
@@ -1465,13 +1619,15 @@ export class WorkbookWindow {
     const record = draftOf ?? existing ?? { id: id ?? crypto.randomUUID() };
     this.showDocument({ ...record, name: file.name, handle: file.handle ?? record.handle, openedAt: Date.now() });
     this.showUnsupported();
+    return true;
   }
 
   async openRecord(record) {
     if (record.draftAt) {
       const bytes = await storage.readDraft(record.id);
       if (bytes) {
-        await this.openFile({ name: record.draftName ?? record.name, bytes, handle: record.handle }, { draftOf: record });
+        const opened = await this.openFile({ name: record.draftName ?? record.name, bytes, handle: record.handle }, { draftOf: record });
+        if (!opened) return;
         // The draft has unsaved changes: show it as edited.
         this.engine.state.dirty = true;
         this.updateTitle();
@@ -1575,6 +1731,16 @@ export class WorkbookWindow {
     }
   }
 
+  async exportPDF() {
+    if (!this.document) return;
+    try {
+      const bytes = await print.sheetPDF(this);
+      await files.saveFileAs(bytes, `${this.document.name.replace(/\.[^.]+$/, "")}.pdf`, "pdf");
+    } catch (error) {
+      this.showMessage(error.message, "error");
+    }
+  }
+
   async saved(record) {
     clearTimeout(this.autosaveTimer);
     this.autosaveTimer = null;
@@ -1606,15 +1772,4 @@ export class WorkbookWindow {
     await storage.saveRecord(record);
     this.updateTitle();
   }
-}
-
-/** "B3" or "B3:D9" as [row1, column1, row2, column2], or null. */
-function parseReference(text) {
-  const match = /^\s*\$?([A-Za-z]{1,3})\$?(\d+)(?:\s*:\s*\$?([A-Za-z]{1,3})\$?(\d+))?\s*$/.exec(text);
-  if (!match) return null;
-  const column = (letters) => [...letters.toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;
-  const r1 = Number(match[2]) - 1, c1 = column(match[1]);
-  const r2 = match[4] ? Number(match[4]) - 1 : r1, c2 = match[3] ? column(match[3]) : c1;
-  if (r1 < 0 || r2 < 0) return null;
-  return [Math.min(r1, r2), Math.min(c1, c2), Math.max(r1, r2), Math.max(c1, c2)];
 }

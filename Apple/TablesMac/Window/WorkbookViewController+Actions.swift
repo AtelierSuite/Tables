@@ -82,6 +82,19 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
     @objc func cut(_ sender: Any?) { edit { $0.cutSelection(in: &$1) } }
     @objc func paste(_ sender: Any?) { edit { $0.paste(in: &$1) } }
 
+    @objc func pasteSpecial(_ sender: Any?) {
+        guard let raw = (sender as? NSMenuItem)?.representedObject as? String,
+              let kind = PasteSpecialKind(rawValue: raw) else { return }
+        edit { $0.paste(kind.options, in: &$1) }
+    }
+
+    @objc func copyFormatting(_ sender: Any?) {
+        guard let document else { return }
+        document.state.copyFormatting(in: document.workbook)
+    }
+
+    @objc func pasteFormatting(_ sender: Any?) { edit { $0.pasteFormatting(in: &$1) } }
+
     @objc func delete(_ sender: Any?) {
         edit { state, workbook in
             if state.selectedChartID != nil {
@@ -238,6 +251,24 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
     @objc func deleteColumns(_ sender: Any?) { edit { $0.deleteSelectedColumns(in: &$1) } }
     @objc func hideRows(_ sender: Any?) { edit { $0.setSelectedRows(hidden: true, in: &$1) } }
     @objc func hideColumns(_ sender: Any?) { edit { $0.setSelectedColumns(hidden: true, in: &$1) } }
+    @objc func insertCellsShiftingRight(_ sender: Any?) { edit { $0.shiftCells(.horizontal, inserting: true, in: &$1) } }
+    @objc func insertCellsShiftingDown(_ sender: Any?) { edit { $0.shiftCells(.vertical, inserting: true, in: &$1) } }
+    @objc func deleteCellsShiftingLeft(_ sender: Any?) { edit { $0.shiftCells(.horizontal, inserting: false, in: &$1) } }
+    @objc func deleteCellsShiftingUp(_ sender: Any?) { edit { $0.shiftCells(.vertical, inserting: false, in: &$1) } }
+
+    /// The Insert Cells and Delete Cells submenus.
+    static func shiftCellsItems() -> [NSMenuItem] {
+        let insert = NSMenu(title: String(localized: "CellMenu.InsertCells"))
+        insert.addItem(MainMenu.item(String(localized: "CellMenu.ShiftRight"), #selector(insertCellsShiftingRight(_:))))
+        insert.addItem(MainMenu.item(String(localized: "CellMenu.ShiftDown"), #selector(insertCellsShiftingDown(_:))))
+        let delete = NSMenu(title: String(localized: "CellMenu.DeleteCells"))
+        delete.addItem(MainMenu.item(String(localized: "CellMenu.ShiftLeft"), #selector(deleteCellsShiftingLeft(_:))))
+        delete.addItem(MainMenu.item(String(localized: "CellMenu.ShiftUp"), #selector(deleteCellsShiftingUp(_:))))
+        return [MainMenu.submenu(insert), MainMenu.submenu(delete)]
+    }
+
+    @objc func unhideRows(_ sender: Any?) { edit { $0.setSelectedRows(hidden: false, in: &$1) } }
+    @objc func unhideColumns(_ sender: Any?) { edit { $0.setSelectedColumns(hidden: false, in: &$1) } }
     @objc func unhideAll(_ sender: Any?) { edit { $0.unhideEverything(in: &$1) } }
     @objc func groupRows(_ sender: Any?) { edit { $0.groupSelection(.row, in: &$1) } }
     @objc func ungroupRows(_ sender: Any?) { edit { $0.ungroupSelection(.row, in: &$1) } }
@@ -258,6 +289,56 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         document.notify()
     }
 
+    @objc func showGoalSeekPanel(_ sender: Any?) {
+        guard let document else { return }
+        if document.state.editingAddress != nil { grid.commitEditing(then: nil) }
+        document.state.presentedPanel = .goalSeek
+        document.notify()
+    }
+
+    /// Shows the panel a menu item names in its represented object.
+    @objc func showDataPanel(_ sender: Any?) {
+        guard let document, let panel = representedString(sender).flatMap(EditorPanel.init(rawValue:)) else { return }
+        if document.state.editingAddress != nil { grid.commitEditing(then: nil) }
+        document.state.presentedPanel = panel
+        document.notify()
+    }
+
+    @objc func flashFill(_ sender: Any?) {
+        guard let document else { return }
+        if document.state.editingAddress != nil { grid.commitEditing(then: nil) }
+        edit { $0.flashFill(in: &$1) }
+    }
+
+    @objc func toggleAutoComplete(_ sender: Any?) {
+        EditorState.isAutoCompleteEnabled.toggle()
+    }
+
+    @objc func tracePrecedents(_ sender: Any?) {
+        guard let document else { return }
+        document.state.tracePrecedents(in: document.workbook)
+        document.notify()
+    }
+
+    @objc func traceDependents(_ sender: Any?) {
+        guard let document else { return }
+        document.state.traceDependents(in: document.workbook)
+        document.notify()
+    }
+
+    @objc func removeTraceArrows(_ sender: Any?) {
+        guard let document else { return }
+        document.state.clearTraceArrows()
+        document.notify()
+    }
+
+    @objc func showRemoveDuplicatesPanel(_ sender: Any?) {
+        guard let document else { return }
+        if document.state.editingAddress != nil { grid.commitEditing(then: nil) }
+        document.state.presentedPanel = .removeDuplicates
+        document.notify()
+    }
+
     @objc func showFilterPanel(_ sender: Any?) {
         guard let document else { return }
         if document.state.editingAddress != nil { grid.commitEditing(then: nil) }
@@ -269,6 +350,10 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         edit { state, workbook in
             for column in state.selection.normalized.columnRange { state.fitColumn(column, in: &workbook) }
         }
+    }
+
+    @objc func fitRowHeight(_ sender: Any?) {
+        edit { $0.fitSelectedRows(in: &$1) }
     }
 
     // MARK: - Sheets
@@ -380,9 +465,54 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
 
     // MARK: - Insert
 
+    /// Tells the shared session what is on screen, so new objects land there.
+    private func noteVisibleArea() {
+        guard let state = document?.state else { return }
+        let visible = grid.visibleRect
+        state.scrollOffset = visible.origin
+        state.viewportSize = CGSize(width: visible.width + 60, height: visible.height + 40)
+    }
+
     @objc func insertChart(_ sender: Any?) {
         guard let raw = representedString(sender), let kind = ChartKind(rawValue: raw) else { return }
+        noteVisibleArea()
         edit { $0.insertChart(kind, in: &$1) }
+    }
+
+    @objc func insertShape(_ sender: Any?) {
+        guard let raw = representedString(sender), let kind = DrawingShape.Kind(rawValue: raw) else { return }
+        noteVisibleArea()
+        edit { $0.insertShape(kind, in: &$1) }
+    }
+
+    @objc func insertPicture(_ sender: Any?) {
+        guard let window = view.window else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            let data = (try? Data(contentsOf: url)) ?? Data()
+            self?.noteVisibleArea()
+            self?.edit { $0.insertPicture(data, in: &$1) }
+        }
+    }
+
+    @objc func formatObject(_ sender: Any?) {
+        guard let document else { return }
+        let state = document.state
+        state.beginEditingDrawing(in: document.workbook)
+        guard let id = state.editingDrawing,
+              let anchor = document.activeSheet.preservedDrawingAnchors.first(where: { $0.id == id }) else { return }
+        weak var sheet: NSViewController?
+        let host = NSHostingController(rootView: DrawingPanel(anchor: anchor) { [weak self, weak document] edit in
+            document?.edit { state.finishEditingDrawing(edit, in: &$0) }
+            document?.notify()
+            if let sheet { self?.dismiss(sheet) }
+        })
+        host.sizingOptions = .preferredContentSize
+        sheet = host
+        presentAsSheet(host)
     }
 
     @objc func editChart(_ sender: Any?) {
@@ -400,6 +530,26 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
     @objc func insertFunction(_ sender: Any?) {
         guard let name = representedString(sender) else { return }
         edit { $0.insertAggregate(name, in: &$1) }
+    }
+
+    @objc func toggleAbsoluteReference(_ sender: Any?) {
+        guard let textView = formulaEditor else { return }
+        let text = textView.string
+        let caret = (text as NSString).substring(to: textView.selectedRange().upperBound).count
+        guard let cycled = FormulaReferenceCycler.cycled(text, caret: caret) else { return NSSound.beep() }
+        let whole = NSRange(location: 0, length: (text as NSString).length)
+        guard textView.shouldChangeText(in: whole, replacementString: cycled.text) else { return }
+        textView.replaceCharacters(in: whole, with: cycled.text)
+        textView.didChangeText()
+        let end = (String(cycled.text.prefix(cycled.caret)) as NSString).length
+        textView.setSelectedRange(NSRange(location: end, length: 0))
+    }
+
+    /// The field editor a formula is being typed in, in the cell or the formula bar.
+    var formulaEditor: NSTextView? {
+        guard document?.state.editingAddress != nil, let textView = view.window?.firstResponder as? NSTextView,
+              textView.isFieldEditor, textView.string.hasPrefix("=") else { return nil }
+        return textView
     }
 
     /// Starts a function from the function reference: in the formula being
@@ -503,6 +653,28 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         edit { _, workbook in workbook = refreshed }
     }
 
+    /// Shows the fields of the PivotTable the selection is in, making one
+    /// of the cells around it first when it is in none.
+    @objc func editPivotTable(_ sender: Any?) {
+        guard let document else { return }
+        let state = document.state
+        if state.editingAddress != nil { grid.commitEditing(then: nil) }
+        document.edit { state.beginEditingPivotTable(in: &$0) }
+        document.refreshCapabilities()
+        document.notify()
+        guard let pivot = state.editingPivotTable.flatMap(document.workbook.pivotTable) else { return }
+        weak var sheet: NSViewController?
+        let host = NSHostingController(rootView: PivotTablePanel(
+            workbook: document.workbook, pivot: pivot
+        ) { [weak self, weak document] outcome in
+            document?.edit { state.finishEditingPivotTable(outcome, in: &$0) }
+            if let sheet { self?.dismiss(sheet) }
+        })
+        host.sizingOptions = .preferredContentSize
+        sheet = host
+        presentAsSheet(host)
+    }
+
     // MARK: - Context menus
 
     /// The menu for a right-click on a cell.
@@ -511,6 +683,9 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         menu.addItem(MainMenu.item(String(localized: "CellMenu.Cut"), #selector(cut(_:))))
         menu.addItem(MainMenu.item(String(localized: "CellMenu.Copy"), #selector(copy(_:))))
         menu.addItem(MainMenu.item(String(localized: "CellMenu.Paste"), #selector(paste(_:))))
+        menu.addItem(MainMenu.submenu(MainMenu.pasteSpecialMenu()))
+        menu.addItem(MainMenu.item(String(localized: "Format.CopyFormatting"), #selector(copyFormatting(_:))))
+        menu.addItem(MainMenu.item(String(localized: "Format.PasteFormatting"), #selector(pasteFormatting(_:))))
         menu.addItem(MainMenu.item(String(localized: "Mac.Menu.ClearContents"), #selector(clearContents(_:))))
         if let document, document.state.allowsComments {
             menu.addItem(.separator())
@@ -537,6 +712,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         menu.addItem(.separator())
         menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Row.InsertAbove"), #selector(insertRowsAbove(_:))))
         menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Column.InsertBefore"), #selector(insertColumnsBefore(_:))))
+        Self.shiftCellsItems().forEach(menu.addItem)
         menu.addItem(.separator())
         menu.addItem(MainMenu.item(String(localized: "Format.Merge.Merge"), #selector(mergeCells(_:))))
         menu.addItem(MainMenu.item(String(localized: "Format.Merge.Unmerge"), #selector(unmergeCells(_:))))
@@ -557,6 +733,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
             menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Column.AddAtEnd"), #selector(addColumnAtEnd(_:))))
             menu.addItem(.separator())
             menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Column.Hide"), #selector(hideColumns(_:))))
+            menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Column.Unhide"), #selector(unhideColumns(_:))))
             menu.addItem(MainMenu.item(String(localized: "Mac.Menu.UnhideAll"), #selector(unhideAll(_:))))
             menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Column.FitToContents"), #selector(fitColumnWidth(_:))))
             menu.addItem(.separator())
@@ -570,7 +747,10 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
             menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Row.AddAtEnd"), #selector(addRowAtEnd(_:))))
             menu.addItem(.separator())
             menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Row.Hide"), #selector(hideRows(_:))))
+            menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Row.Unhide"), #selector(unhideRows(_:))))
             menu.addItem(MainMenu.item(String(localized: "Mac.Menu.UnhideAll"), #selector(unhideAll(_:))))
+            menu.addItem(.separator())
+            menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Row.FitToContents"), #selector(fitRowHeight(_:))))
             menu.addItem(.separator())
             menu.addItem(MainMenu.item(String(localized: "Outline.GroupRows"), #selector(groupRows(_:))))
             menu.addItem(MainMenu.item(String(localized: "Outline.UngroupRows"), #selector(ungroupRows(_:))))
@@ -604,6 +784,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         case #selector(freezeFirstColumn(_:)):
             menuItem.state = sheet.frozenRows == 0 && sheet.frozenColumns == 1 ? .on : .off
         case #selector(toggleFilter(_:)): menuItem.state = sheet.autoFilter != nil ? .on : .off
+        case #selector(toggleAutoComplete(_:)): menuItem.state = EditorState.isAutoCompleteEnabled ? .on : .off
         case #selector(toggleGridLines(_:)): menuItem.state = sheet.showsGridLines ? .on : .off
         case #selector(toggleHeadings(_:)): menuItem.state = sheet.showsHeadings ? .on : .off
         case #selector(toggleZeros(_:)): menuItem.state = sheet.showsZeros ? .on : .off
@@ -664,12 +845,22 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         case #selector(clearFormatting(_:)):
             return isCells && !formatting.isEmpty
         case #selector(insertRowsAbove(_:)), #selector(insertRowsBelow(_:)), #selector(insertColumnsBefore(_:)),
-             #selector(insertColumnsAfter(_:)), #selector(deleteRows(_:)), #selector(deleteColumns(_:)):
+             #selector(insertColumnsAfter(_:)), #selector(deleteRows(_:)), #selector(deleteColumns(_:)),
+             #selector(showRemoveDuplicatesPanel(_:)), #selector(showDataPanel(_:)), #selector(insertCellsShiftingRight(_:)),
+             #selector(insertCellsShiftingDown(_:)), #selector(deleteCellsShiftingLeft(_:)),
+             #selector(deleteCellsShiftingUp(_:)):
             return isCells && state.allowsInsertingAndDeleting
-        case #selector(sortAscending(_:)), #selector(sortDescending(_:)), #selector(showSortPanel(_:)):
+        case #selector(unhideRows(_:)):
+            return isCells && state.selectionHasHiddenLines(columns: false, in: document.workbook)
+        case #selector(unhideColumns(_:)):
+            return isCells && state.selectionHasHiddenLines(columns: true, in: document.workbook)
+        case #selector(sortAscending(_:)), #selector(sortDescending(_:)), #selector(showSortPanel(_:)),
+             #selector(showGoalSeekPanel(_:)):
             return isCells
         case #selector(toggleFilter(_:)), #selector(showFilterPanel(_:)):
             return isCells && state.allowsFiltering
+        case #selector(toggleAbsoluteReference(_:)):
+            return formulaEditor != nil
         case #selector(clearFilters(_:)):
             return isCells && sheet.autoFilter?.isFiltering == true
         case #selector(groupRows(_:)), #selector(groupColumns(_:)):
@@ -680,6 +871,12 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
             return isCells && state.canUngroupSelection(.column, in: document.workbook)
         case #selector(insertChart(_:)):
             return isCells && !document.isPlainText && !document.isNumbers
+        case #selector(insertShape(_:)), #selector(insertPicture(_:)):
+            return isCells && !document.isPlainText && !document.isNumbers
+        case #selector(formatObject(_:)):
+            return state.selectedDrawingLocation(in: document.workbook).map {
+                document.workbook.sheets[$0.sheet].preservedDrawingAnchors[$0.drawing].isEditable
+            } ?? false
         case #selector(editChart(_:)):
             return state.selectedChartID != nil || (sheet.isChartSheet && !sheet.charts.isEmpty)
         case #selector(moveChartToNewSheet(_:)):
@@ -692,7 +889,13 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
             return isCells && !document.isPlainText && !document.isNumbers
         case #selector(toggleWorkbookProtection(_:)):
             return !document.isPlainText && !document.isNumbers
-        case #selector(paste(_:)):
+        case #selector(removeTraceArrows(_:)):
+            return !state.traceArrows.isEmpty
+        case #selector(copyFormatting(_:)):
+            return isCells && !state.formatting.isEmpty
+        case #selector(pasteFormatting(_:)):
+            return isCells && !state.formatting.isEmpty && state.copiedFormats != nil
+        case #selector(paste(_:)), #selector(pasteSpecial(_:)):
             return isCells && (state.clipboard?.isEmpty == false
                 || NSPasteboard.general.canReadObject(forClasses: [NSString.self]))
         case #selector(newComment(_:)), #selector(newNote(_:)), #selector(showCommentPanel(_:)):
@@ -713,6 +916,8 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
                 && state.selection.normalized.start != CellAddress(row: 0, column: 0)
         case #selector(unfreezePanes(_:)):
             return isCells && state.allowsFreezingPanes && !onCanvas && (sheet.frozenRows > 0 || sheet.frozenColumns > 0)
+        case #selector(editPivotTable(_:)):
+            return isCells && !document.isPlainText && !document.isNumbers
         case #selector(editCellRules(_:)):
             return isCells && state.allowsDataValidation
         case #selector(toggleGridLines(_:)), #selector(toggleHeadings(_:)), #selector(toggleZeros(_:)),

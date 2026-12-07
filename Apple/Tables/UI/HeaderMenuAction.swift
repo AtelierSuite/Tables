@@ -168,6 +168,15 @@ struct HeaderMenuBuilder {
                 state.setSelectedRows(hidden: false, in: &workbook.wrappedValue)
             })
         }
+        actions.append(contentsOf: [
+            .separator,
+            HeaderMenuAction(
+                title: String(localized: "HeaderMenu.Row.FitToContents"), symbol: "arrow.up.and.down"
+            ) {
+                target()
+                state.fitSelectedRows(in: &workbook.wrappedValue)
+            },
+        ])
         actions += outlineActions()
         actions.append(.separator)
         actions.append(HeaderMenuAction(

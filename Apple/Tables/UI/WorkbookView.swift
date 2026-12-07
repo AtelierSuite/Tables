@@ -19,6 +19,13 @@ struct WorkbookView: View {
     @State private var macroInput = ""
     @State private var isShowingDocumentProperties = false
     @State private var isShowingPageSetup = false
+    @State private var isSettingPassword = false
+    /// The workbook has just been swapped for the one a password unlocked,
+    /// which is no edit to undo.
+    @State private var isAdoptingFile = false
+    #if os(iOS)
+    @State private var sharedPDF: SharedPDF?
+    #endif
     /// A conversion waiting on the user's say-so because it would drop macros.
     @State private var pendingConversion: DocumentConversion.Target?
     /// A change to a Numbers document with what it couldn't keep taken out,
@@ -43,6 +50,19 @@ struct WorkbookView: View {
                 .focusable(state.editingAddress == nil && !state.isFormulaBarActive)
                 .focusEffectDisabled()
                 .onKeyPress(action: handleKeyPress)
+                .focusedSceneValue(
+                    \.workbookContext,
+                    document.isLocked ? nil : WorkbookCommandContext(document: $document, state: state))
+                #if os(iOS)
+                .onChange(of: state.selection) { announceSelection() }
+                .onChange(of: state.editingAddress) { edited, now in
+                    // The cell just entered says what it came to.
+                    guard let edited, now == nil, UIAccessibility.isVoiceOverRunning else { return }
+                    let sheet = activeSheet
+                    AccessibilityNotification.Announcement(
+                        CellSpeech.description(of: sheet.displayedCell(at: edited), at: edited)).post()
+                }
+                #endif
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     #if os(iOS)
                     FloatingActionBar(
@@ -86,7 +106,13 @@ struct WorkbookView: View {
         } message: { _ in
             Text("Macros.Confirm.Message")
         }
-        .toolbarTitleMenu { titleMenu }
+        .toolbarTitleMenu { if !document.isLocked { titleMenu } }
+        .modifier(PivotTableEditor(workbook: workbook, state: state))
+        .modifier(DrawingEditor(workbook: workbook, state: state))
+        .modifier(DocumentPassword(
+            isLocked: document.isLocked, fileName: fileName, current: document.password,
+            isSetting: $isSettingPassword, unlock: unlock(with:), set: { document.password = $0 }
+        ))
         .sheet(isPresented: $isShowingDocumentProperties) {
             NavigationStack {
                 DocumentPropertiesPanel(properties: document.workbook.documentProperties) { edited in
@@ -95,6 +121,11 @@ struct WorkbookView: View {
                 }
             }
         }
+        #if os(iOS)
+        .sheet(item: $sharedPDF) { shared in
+            ActivitySheet(items: [shared.url])
+        }
+        #endif
         .sheet(isPresented: $isShowingPageSetup) {
             NavigationStack {
                 let sheetID = activeSheet.id
@@ -260,6 +291,15 @@ struct WorkbookView: View {
         case .sort: SortPanel(workbook: workbook, state: state)
         case .filter: FilterPanel(workbook: workbook, state: state)
         case .names: NamesPanel(workbook: workbook, state: state)
+        case .goalSeek: GoalSeekPanel(workbook: workbook, state: state)
+        case .removeDuplicates: RemoveDuplicatesPanel(workbook: workbook, state: state)
+        case .textToColumns: TextToColumnsPanel(workbook: workbook, state: state)
+        case .subtotals: SubtotalsPanel(workbook: workbook, state: state)
+        case .consolidate: ConsolidatePanel(workbook: workbook, state: state)
+        case .dataTable: DataTablePanel(workbook: workbook, state: state)
+        case .scenarios: ScenariosPanel(workbook: workbook, state: state)
+        case .errorChecking: ErrorCheckingPanel(workbook: workbook, state: state)
+        case .evaluateFormula: EvaluateFormulaPanel(workbook: workbook, state: state)
         }
     }
 
@@ -267,8 +307,49 @@ struct WorkbookView: View {
     /// Formatting panels stay at half height so the cells they change stay in view.
     private func panelDetents(_ panel: EditorPanel) -> Set<PresentationDetent> {
         switch panel {
-        case .format, .numberFormat, .rowsAndColumns: return [.medium]
-        case .functions, .chart, .comment, .find, .sort, .filter, .names: return [.medium, .large]
+        case .format, .numberFormat, .rowsAndColumns, .goalSeek, .dataTable: return [.medium]
+        case .functions, .chart, .comment, .find, .sort, .filter, .names, .removeDuplicates, .textToColumns, .subtotals,
+             .consolidate, .scenarios, .errorChecking, .evaluateFormula:
+            return [.medium, .large]
+        }
+    }
+    #endif
+
+    #if os(iOS)
+    private func announceSelection() {
+        guard UIAccessibility.isVoiceOverRunning, state.editingAddress == nil else { return }
+        AccessibilityNotification.Announcement(
+            CellSpeech.selection(state.selection, anchor: state.selectedAddress, in: activeSheet)).post()
+    }
+
+    // MARK: - Printing
+
+    private var printedName: String {
+        fileURL?.deletingPathExtension().lastPathComponent ?? export.name
+    }
+
+    private func printSheet() {
+        let data = SheetPDF.data(for: .sheet, of: activeSheet, in: document.workbook, fileName: fileName ?? printedName)
+        let info = UIPrintInfo(dictionary: nil)
+        info.jobName = printedName
+        info.outputType = .general
+        info.orientation = activeSheet.pageSetup.orientation == .landscape ? .landscape : .portrait
+        let controller = UIPrintInteractionController.shared
+        controller.printInfo = info
+        controller.printingItem = data
+        controller.present(animated: true)
+    }
+
+    private func exportPDF(_ scope: SheetPDF.Scope) {
+        let data = SheetPDF.data(for: scope, of: activeSheet, in: document.workbook, fileName: fileName ?? printedName)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let url = folder.appending(path: printedName + ".pdf")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data.write(to: url)
+            sharedPDF = SharedPDF(url: url)
+        } catch {
+            state.errorMessage = error.localizedDescription
         }
     }
     #endif
@@ -288,8 +369,27 @@ struct WorkbookView: View {
             Button("TitleMenu.PageSetup", systemImage: "doc.badge.gearshape") {
                 isShowingPageSetup = true
             }
+            if !document.isImported {
+                Button("TitleMenu.Password", systemImage: document.password == nil ? "lock.open" : "lock") {
+                    isSettingPassword = true
+                }
+                .accessibilityIdentifier("setPassword")
+            }
         }
-        if let fileURL, document.isNumbers {
+        #if os(iOS)
+        Button("TitleMenu.Print", systemImage: "printer") { printSheet() }
+            .disabled(activeSheet.isChartSheet)
+            .accessibilityIdentifier("print")
+        Menu("TitleMenu.ExportPDF", systemImage: "doc.richtext") {
+            Button("TitleMenu.ExportPDF.Workbook") { exportPDF(.workbook) }
+            Button("TitleMenu.ExportPDF.Sheet") { exportPDF(.sheet) }
+                .disabled(activeSheet.isChartSheet)
+            Button("TitleMenu.ExportPDF.Selection") { exportPDF(.selection(state.selection)) }
+                .disabled(activeSheet.isChartSheet)
+        }
+        .accessibilityIdentifier("exportPDF")
+        #endif
+        if let fileURL, document.isNumbers || document.isImported && Self.isTemplate(fileURL) {
             Section {
                 Button("TitleMenu.SaveAsXLSX", systemImage: "square.and.arrow.down.on.square") {
                     saveCopy(besideFileAt: fileURL)
@@ -297,7 +397,9 @@ struct WorkbookView: View {
             }
         } else if let fileURL {
             Section {
-                ForEach(DocumentConversion.targets(for: fileURL)) { target in
+                ForEach(DocumentConversion.targets(for: fileURL).filter {
+                    !document.isImported || $0 == .workbook
+                }) { target in
                     Button(conversionTitle(for: target), systemImage: "arrow.triangle.2.circlepath") {
                         // An `.xlsx` has nowhere to keep macros; say so first.
                         if target == .workbook, document.workbook.hasMacros {
@@ -311,6 +413,26 @@ struct WorkbookView: View {
         }
     }
 
+    private static func isTemplate(_ url: URL) -> Bool {
+        ["xltx", "xltm"].contains(url.pathExtension.lowercased())
+    }
+
+    /// Opens a locked workbook, or says why it stays shut.
+    private func unlock(with password: String) -> String? {
+        var opened = document
+        do {
+            try opened.unlock(with: password)
+        } catch {
+            return error.localizedDescription
+        }
+        isAdoptingFile = true
+        document = opened
+        state.activeSheetID = opened.workbook.openingSheetID
+        state.adoptSavedZoom(in: opened.workbook)
+        state.refreshMetrics(in: opened.workbook)
+        return nil
+    }
+
     private func conversionTitle(for target: DocumentConversion.Target) -> LocalizedStringKey {
         switch target {
         case .workbook: return "TitleMenu.ConvertToXLSX"
@@ -322,13 +444,16 @@ struct WorkbookView: View {
         guard let fileURL else { return }
         state.commitEditing(in: &document.workbook, then: nil)
         let workbook = document.workbook
+        let password = document.password
         Task {
             do {
-                _ = try await DocumentConversion.convert(fileAt: fileURL, workbook: workbook, to: target)
+                _ = try await DocumentConversion.convert(
+                    fileAt: fileURL, workbook: workbook, to: target, password: password)
             } catch {
                 state.errorMessage = error.localizedDescription
                 return
             }
+            document.finishImport()
             document.isPlainText = false
             document.isMacroEnabled = target == .macroEnabledWorkbook
             state.formatting = document.formatting(in: state.activeSheetID)
@@ -346,9 +471,10 @@ struct WorkbookView: View {
     private func saveCopy(besideFileAt fileURL: URL) {
         state.commitEditing(in: &document.workbook, then: nil)
         let workbook = document.workbook
+        let password = document.password
         Task {
             do {
-                _ = try await DocumentConversion.saveCopy(of: workbook, besideFileAt: fileURL)
+                _ = try await DocumentConversion.saveCopy(of: workbook, besideFileAt: fileURL, password: password)
             } catch {
                 state.errorMessage = error.localizedDescription
             }
@@ -362,6 +488,17 @@ struct WorkbookView: View {
         if let reconciled = pendingReconciliation {
             pendingReconciliation = nil
             if reconciled == new { return }
+        }
+        if isAdoptingFile {
+            isAdoptingFile = false
+            return
+        }
+        // A file Tables only reads stays as it is until saved as a workbook.
+        if document.isImported, !new.differsOnlyInZoom(from: old) {
+            state.errorMessage = String(localized: "Import.ReadOnly")
+            pendingReconciliation = old
+            document.workbook = old
+            return
         }
         // An undo or redo puts back a workbook that was let through once already.
         guard !history.isRestoring(new) else { return history.record(from: old, to: new) }
@@ -459,6 +596,23 @@ struct WorkbookView: View {
             state.paste(in: &document.workbook)
         }
         .accessibilityIdentifier("paste")
+        Menu("PasteSpecial.Menu", systemImage: "doc.on.clipboard.fill") {
+            ForEach(PasteSpecialKind.allCases) { kind in
+                Button(kind.title) { state.paste(kind.options, in: &document.workbook) }
+            }
+        }
+        .accessibilityIdentifier("pasteSpecial")
+        if !state.formatting.isEmpty {
+            Button("Format.CopyFormatting", systemImage: "eyedropper") {
+                state.copyFormatting(in: document.workbook)
+            }
+            .accessibilityIdentifier("copyFormatting")
+            Button("Format.PasteFormatting", systemImage: "paintbrush.pointed") {
+                state.pasteFormatting(in: &document.workbook)
+            }
+            .disabled(state.copiedFormats == nil)
+            .accessibilityIdentifier("pasteFormatting")
+        }
     }
 
     private var shareButton: some View {
@@ -494,6 +648,69 @@ struct WorkbookView: View {
                         state.presentedPanel = .names
                     }
                     .accessibilityIdentifier("names")
+                }
+            }
+            if !activeSheet.isChartSheet {
+                Section {
+                    Button("Toolbar.GoalSeek", systemImage: "scope") {
+                        state.presentedPanel = .goalSeek
+                    }
+                    .accessibilityIdentifier("goalSeek")
+                    Button("Toolbar.DataTable", systemImage: "tablecells.badge.ellipsis") {
+                        state.presentedPanel = .dataTable
+                    }
+                    .accessibilityIdentifier("dataTable")
+                    Button("Toolbar.Scenarios", systemImage: "square.stack") {
+                        state.presentedPanel = .scenarios
+                    }
+                    .accessibilityIdentifier("scenarios")
+                    Menu("Audit.Menu", systemImage: "arrow.triangle.branch") {
+                        Button("Audit.TracePrecedents", systemImage: "arrow.down.right") {
+                            state.tracePrecedents(in: document.workbook)
+                        }
+                        .accessibilityIdentifier("tracePrecedents")
+                        Button("Audit.TraceDependents", systemImage: "arrow.up.left") {
+                            state.traceDependents(in: document.workbook)
+                        }
+                        .accessibilityIdentifier("traceDependents")
+                        Button("Audit.RemoveArrows", systemImage: "xmark") { state.clearTraceArrows() }
+                            .disabled(state.traceArrows.isEmpty)
+                        Divider()
+                        Button("Toolbar.ErrorChecking", systemImage: "exclamationmark.triangle") {
+                            state.presentedPanel = .errorChecking
+                        }
+                        .accessibilityIdentifier("errorChecking")
+                        Button("Toolbar.EvaluateFormula", systemImage: "function") {
+                            state.presentedPanel = .evaluateFormula
+                        }
+                        .accessibilityIdentifier("evaluateFormula")
+                    }
+                    .accessibilityIdentifier("audit")
+                    Button("Toolbar.FlashFill", systemImage: "bolt") {
+                        state.flashFill(in: &document.workbook)
+                    }
+                    .accessibilityIdentifier("flashFill")
+                    Toggle("Settings.AutoComplete", systemImage: "text.cursor", isOn: Binding(
+                        get: { EditorState.isAutoCompleteEnabled }, set: { EditorState.isAutoCompleteEnabled = $0 }))
+                        .accessibilityIdentifier("autoComplete")
+                    if state.allowsInsertingAndDeleting {
+                        Button("Toolbar.RemoveDuplicates", systemImage: "rectangle.on.rectangle.slash") {
+                            state.presentedPanel = .removeDuplicates
+                        }
+                        .accessibilityIdentifier("removeDuplicates")
+                        Button("Toolbar.TextToColumns", systemImage: "rectangle.split.3x1") {
+                            state.presentedPanel = .textToColumns
+                        }
+                        .accessibilityIdentifier("textToColumns")
+                        Button("Toolbar.Subtotals", systemImage: "sum") {
+                            state.presentedPanel = .subtotals
+                        }
+                        .accessibilityIdentifier("subtotals")
+                        Button("Toolbar.Consolidate", systemImage: "square.stack.3d.down.right") {
+                            state.presentedPanel = .consolidate
+                        }
+                        .accessibilityIdentifier("consolidate")
+                    }
                 }
             }
             Section {
@@ -840,6 +1057,28 @@ struct WorkbookView: View {
         }
 
         let toEdge = press.modifiers.contains(.command)
+        if !isEditing {
+            switch press.key {
+            case .home, .end:
+                state.jumpToEnd(ofRow: press.key == .end, wholeSheet: toEdge, extending: extending, in: sheet)
+                return .handled
+            case .pageUp, .pageDown:
+                state.page(by: press.key == .pageDown ? 1 : -1, extending: extending, in: sheet)
+                return .handled
+            case .space where extending && !toEdge:
+                state.selectRowsOfSelection(in: sheet)
+                return .handled
+            case .space where press.modifiers.contains(.control):
+                state.selectColumnsOfSelection(in: sheet)
+                return .handled
+            // F2 edits the cell in place, as it does in Excel.
+            case KeyEquivalent(Character(UIKeyCommand.f2)) :
+                state.beginEditing(state.selectedAddress, in: document.workbook)
+                return .handled
+            default:
+                break
+            }
+        }
         switch press.key {
         case .upArrow where !isEditing && toEdge:
             state.moveToEdge(.up, extending: extending, in: sheet)

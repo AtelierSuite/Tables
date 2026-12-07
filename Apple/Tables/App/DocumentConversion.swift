@@ -38,8 +38,11 @@ enum DocumentConversion {
     /// Off the main actor: the open document has to give the file up before
     /// the coordinator lets this touch it, and it does that on the main thread.
     @concurrent
-    static func convert(fileAt url: URL, workbook: Workbook, to target: Target) async throws -> URL {
-        let data = try XLSXWriter.data(from: workbook, macroEnabled: target == .macroEnabledWorkbook)
+    static func convert(
+        fileAt url: URL, workbook: Workbook, to target: Target, password: String? = nil
+    ) async throws -> URL {
+        let data = try WorkbookImport.data(
+            from: workbook, macroEnabled: target == .macroEnabledWorkbook, password: password)
         let destination = availableURL(
             for: url.deletingPathExtension().lastPathComponent,
             extension: target.pathExtension,
@@ -75,8 +78,8 @@ enum DocumentConversion {
     /// converting those in place would throw away everything Tables did not
     /// read from them, so the copy is where changes are kept instead.
     @concurrent
-    static func saveCopy(of workbook: Workbook, besideFileAt url: URL) async throws -> URL {
-        let data = try XLSXWriter.data(from: workbook, macroEnabled: false)
+    static func saveCopy(of workbook: Workbook, besideFileAt url: URL, password: String? = nil) async throws -> URL {
+        let data = try WorkbookImport.data(from: workbook, macroEnabled: false, password: password)
         let destination = availableURL(
             for: url.deletingPathExtension().lastPathComponent,
             extension: Target.workbook.pathExtension,

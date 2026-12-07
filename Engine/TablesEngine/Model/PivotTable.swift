@@ -185,6 +185,33 @@ public struct PivotDataField: Hashable, Sendable {
     }
 }
 
+/// A value shown as its share of a total, the ways of showing values a
+/// refresh works out.
+public enum PivotShare: String, CaseIterable, Hashable, Sendable {
+    case ofTotal = "percentOfTotal"
+    case ofRow = "percentOfRow"
+    case ofColumn = "percentOfCol"
+
+    public var label: String {
+        switch self {
+        case .ofTotal: return String(localized: "Pivot.ShowAs.Total", bundle: .engine)
+        case .ofRow: return String(localized: "Pivot.ShowAs.Row", bundle: .engine)
+        case .ofColumn: return String(localized: "Pivot.ShowAs.Column", bundle: .engine)
+        }
+    }
+}
+
+extension PivotDataField {
+    public var share: PivotShare? {
+        get { showDataAs.flatMap(PivotShare.init(rawValue:)) }
+        set { showDataAs = newValue?.rawValue }
+    }
+}
+
+extension PivotTable {
+    static let shareFormat = "0.00%"
+}
+
 /// A PivotTable: a summary of a cache's records laid out on a sheet.
 public struct PivotTable: Hashable, Sendable, Identifiable {
     public var id = UUID()

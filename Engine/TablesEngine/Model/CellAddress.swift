@@ -34,7 +34,9 @@ public struct CellAddress: Hashable, Comparable, Sendable, Codable {
         var value = 0
         for scalar in name.uppercased().unicodeScalars {
             guard scalar.value >= 65, scalar.value <= 90 else { return nil }
-            value = value * 26 + Int(scalar.value - 64)
+            let (scaled, overflowed) = value.multipliedReportingOverflow(by: 26)
+            guard !overflowed, scaled <= Int.max - 26 else { return nil }
+            value = scaled + Int(scalar.value - 64)
         }
         return value - 1
     }

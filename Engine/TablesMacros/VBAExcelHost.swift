@@ -256,7 +256,7 @@ public final class VBAExcelHost: VBAHost {
             cell.value = .empty
             cell.formula = nil
         case .string(let text):
-            cell = CellInputParser.cell(from: text, inheriting: cell.style)
+            cell = CellInputParser.cell(from: text, replacing: cell)
             if cell.formula != nil { noteFormulaWritten() }
         case .integer(let number):
             cell.value = .number(Double(number))

@@ -302,10 +302,14 @@ struct SaveAndOpenTests {
         open.workbook = try #require(try await create.perform().value)
         _ = try await open.perform()
         try await Task.sleep(for: .seconds(2))
-        let opened = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .compactMap { ($0.rootViewController as? UINavigationController)?.viewControllers.first as? UIDocumentViewController }
-            .first?.document?.fileURL
+        func documents(in controller: UIViewController?) -> [UIDocumentViewController] {
+            guard let controller else { return [] }
+            return [controller as? UIDocumentViewController].compactMap { $0 }
+                + (controller.children + [controller.presentedViewController].compactMap { $0 }).flatMap { documents(in: $0) }
+        }
+        let all = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows).flatMap { documents(in: $0.rootViewController) }
+        let opened = all.compactMap { $0.document?.fileURL }.first
         #expect(opened?.lastPathComponent.hasPrefix("From Shortcuts") == true)
         if let opened { try? FileManager.default.removeItem(at: opened) }
     }
@@ -381,8 +385,8 @@ struct FillRangeTests {
         var workbook = Workbook(sheets: [Worksheet(name: "Data")])
         #expect(throws: WorkbookAutomation.Failure.invalidRange("B2:")) { try range("B2:", in: workbook) }
         #expect(throws: WorkbookAutomation.Failure.invalidRange("SUM(A1)")) { try range("SUM(A1)", in: workbook) }
-        let tooFar = try range("A99999:A100001", in: workbook)
-        #expect(throws: WorkbookAutomation.Failure.outsideSheet("A100001")) {
+        let tooFar = try range("A1048575:A1048577", in: workbook)
+        #expect(throws: WorkbookAutomation.Failure.outsideSheet("A1048577")) {
             try WorkbookAutomation.fill(tooFar, with: "1", sheet: 0, in: &workbook)
         }
         #expect(workbook.sheets[0].cells.isEmpty)

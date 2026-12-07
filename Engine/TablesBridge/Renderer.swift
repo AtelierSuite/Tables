@@ -11,13 +11,13 @@ import TablesEngine
 /// snapped to them, as on the Mac.
 struct Renderer {
     let sheet: Worksheet
-    let metrics: SheetMetrics
+    var metrics: SheetMetrics
     /// The appearance colours are adapted for, corrected for a sheet whose author made it dark.
     let scheme: ColorScheme
 
-    init(sheet: Worksheet, viewer: ColorScheme, pixelScale: Double? = nil) {
+    init(sheet: Worksheet, viewer: ColorScheme, pixelScale: Double? = nil, metrics: SheetMetrics? = nil) {
         self.sheet = sheet
-        metrics = SheetMetrics(sheet: sheet, pixelScale: pixelScale)
+        self.metrics = metrics ?? SheetMetrics(sheet: sheet, pixelScale: pixelScale)
         scheme = sheet.colorScheme(for: viewer)
     }
 
@@ -29,10 +29,14 @@ struct Renderer {
             : AdaptiveColor.resolve(hex: sheet.backgroundColorHex, for: scheme, isText: false)?.argbHex
     }
 
-    mutating func render(_ rect: CGRect) -> [[String: Any]] {
+    /// The operations for a part of the sheet, placed from the sheet's corner
+    /// or, when `local`, from the part's own.
+    mutating func render(x: Double, y: Double, width: Double, height: Double, local: Bool = false) -> [[String: Any]] {
         operations = []
-        let rows = metrics.rows(in: Double(rect.minY)...Double(max(rect.minY, rect.maxY)), overscan: 0)
-        let columns = metrics.columns(in: Double(rect.minX)...Double(max(rect.minX, rect.maxX)), overscan: 0)
+        metrics.frameOriginX = local ? x : 0
+        metrics.frameOriginY = local ? y : 0
+        let rows = metrics.rows(in: y...(y + max(0, height)), overscan: 0)
+        let columns = metrics.columns(in: x...(x + max(0, width)), overscan: 0)
         guard !rows.isEmpty, !columns.isEmpty else { return [] }
 
         let window = CellRange(
@@ -111,9 +115,10 @@ struct Renderer {
         }
 
         // An edge two cells share is drawn once, by the one whose border wins.
-        let shown = CGRect(x: metrics.snapped(rect.minX), y: metrics.snapped(rect.minY),
-                           width: metrics.snapped(rect.maxX) - metrics.snapped(rect.minX),
-                           height: metrics.snapped(rect.maxY) - metrics.snapped(rect.minY))
+        let shown = CGRect(
+            x: metrics.snapped(x) - metrics.frameOriginX, y: metrics.snapped(y) - metrics.frameOriginY,
+            width: metrics.snapped(x + width) - metrics.snapped(x),
+            height: metrics.snapped(y + height) - metrics.snapped(y))
         operations.append(["k": "clip", "r": frameArray(shown)])
         let resolver = BorderResolver(sheet: sheet, metrics: metrics, near: reach)
         for row in borderRows where !sheet.hiddenRows.contains(row) {

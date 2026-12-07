@@ -185,6 +185,7 @@ final class WorkbookViewController: NSViewController {
         }
         showCanvas(isChartSheet ? nil : document.state.activeCanvas(in: document.workbook))
         grid.refresh()
+        grid.announceSelection()
         layoutFrozenPanes()
         columnHeader?.refresh()
         rowHeader?.refresh()

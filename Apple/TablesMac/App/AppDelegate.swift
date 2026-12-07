@@ -23,7 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A plain launch should begin with the standard document picker.
         // Defer until AppKit has finished restoring or opening launch items.
         DispatchQueue.main.async { [weak self] in
-            guard let self, NSApp.orderedDocuments.isEmpty else { return }
+            guard let self, NSApp.orderedDocuments.isEmpty, !WorkbookDocument.isAskingForPassword else { return }
             DocumentController.shared.openDocument(self)
         }
         #if DEBUG
@@ -48,4 +48,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 final class DocumentController: NSDocumentController {
     /// The type a new workbook is saved as unless the user picks another.
     override var defaultType: String? { UTType.openXMLWorkbook.identifier }
+
+    /// A template, or a file of a kind Tables only reads, opens as a new
+    /// workbook holding what it held, and leaves the file alone.
+    override func makeDocument(withContentsOf url: URL, ofType typeName: String) throws -> NSDocument {
+        guard let type = UTType(typeName), WorkbookFile.isImported(type) else {
+            return try super.makeDocument(withContentsOf: url, ofType: typeName)
+        }
+        let document = try makeDocument(for: nil, withContentsOf: url, ofType: typeName)
+        let keepsMacros = type.conforms(to: .macroEnabledWorkbookTemplate)
+        document.fileType = (keepsMacros ? UTType.macroEnabledWorkbook : .openXMLWorkbook).identifier
+        document.displayName = url.deletingPathExtension().lastPathComponent
+        return document
+    }
 }

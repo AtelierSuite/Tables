@@ -10,6 +10,10 @@ const openTypes = () => [
     accept: {
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
       "application/vnd.ms-excel.sheet.macroEnabled.12": [".xlsm"],
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.template": [".xltx"],
+      "application/vnd.ms-excel.template.macroEnabled.12": [".xltm"],
+      "application/vnd.oasis.opendocument.spreadsheet": [".ods"],
+      "application/vnd.ms-excel": [".xls"],
       "application/vnd.apple.numbers": [".numbers"],
       "text/csv": [".csv"],
       "text/tab-separated-values": [".tsv", ".tab"],
@@ -24,6 +28,7 @@ export const SAVE_TYPES = {
   numbers: { descriptionKey: "Web.FileType.Numbers", mime: "application/vnd.apple.numbers", extension: ".numbers" },
   csv: { descriptionKey: "Web.FileType.CSV", mime: "text/csv", extension: ".csv" },
   tsv: { descriptionKey: "Web.FileType.TSV", mime: "text/tab-separated-values", extension: ".tsv" },
+  pdf: { descriptionKey: "Web.FileType.PDF", mime: "application/pdf", extension: ".pdf" },
 };
 
 export const canSaveInPlace = typeof window.showSaveFilePicker === "function";

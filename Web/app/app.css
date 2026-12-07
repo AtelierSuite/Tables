@@ -356,6 +356,153 @@ body {
   margin-top: var(--ds-spacing-04);
 }
 
+.app__tool {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - var(--ds-spacing-06));
+}
+
+.app__tool--wide {
+  width: min(640px, 100% - 32px);
+}
+
+.app__tool .ds-sheet__body {
+  overflow: auto;
+}
+
+.app__tool .ds-text-input {
+  margin-top: 0;
+}
+
+.app__tool textarea.ds-text-input {
+  height: auto;
+  min-height: 72px;
+  padding: var(--ds-spacing-03) var(--ds-spacing-04);
+  resize: vertical;
+}
+
+.app__tool-stack {
+  display: grid;
+  gap: var(--ds-spacing-04);
+}
+
+.app__tool-popup {
+  flex: 1;
+  min-width: 0;
+}
+
+.app__tool-status {
+  margin: 0;
+  min-height: 1lh;
+}
+
+.app__tool-list {
+  max-height: 200px;
+  overflow: auto;
+  border: 1px solid var(--ds-border-subtle-01);
+}
+
+.app__tool-list .ds-source-list__item {
+  flex: none;
+}
+
+.app__tool-checks {
+  display: grid;
+  padding: var(--ds-spacing-02) var(--ds-spacing-04);
+}
+
+.app__tool-level {
+  display: flex;
+  flex: 1;
+  gap: var(--ds-spacing-03);
+  min-width: 0;
+}
+
+.app__tool-rule {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-spacing-03);
+  padding: var(--ds-spacing-03) var(--ds-spacing-04);
+  border-bottom: 1px solid var(--ds-border-subtle-01);
+}
+
+.app__tool-rule-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  font: var(--ds-type-body-compact);
+}
+
+.app__tool-sample {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 24px;
+  border: 1px solid var(--ds-border-subtle-01);
+  font: var(--ds-type-label);
+}
+
+.app__tool-empty {
+  padding: var(--ds-spacing-04);
+}
+
+.app__tool .ds-group-box {
+  margin: 0;
+}
+
+.app__tool .ds-check {
+  white-space: nowrap;
+}
+
+.app__tool-thread {
+  display: grid;
+}
+
+.app__tool-entry {
+  padding: var(--ds-spacing-03) var(--ds-spacing-04);
+  border-bottom: 1px solid var(--ds-border-subtle-01);
+  font: var(--ds-type-body-compact);
+}
+
+.app__tool-entry p {
+  margin: var(--ds-spacing-02) 0 0;
+  white-space: pre-wrap;
+}
+
+.app__tool-entry-author {
+  margin-inline-end: var(--ds-spacing-03);
+  font-weight: 600;
+}
+
+.app__tool-names .ds-table td,
+.app__tool-names .ds-table th {
+  padding: 0 var(--ds-spacing-04);
+}
+
+.app__tool-formula {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app__tool-actions {
+  white-space: nowrap;
+  text-align: end;
+}
+
+.app__tool-number {
+  width: 96px;
+}
+
+.app__tool-list-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ds-text-secondary);
+}
+
 /* The Update button, at the menu bar's trailing end: borderless and the bar's
    full height like the menu titles. */
 .app__update {
@@ -406,5 +553,64 @@ body {
 
   .app__status-average {
     display: none;
+  }
+}
+
+.formula-assist {
+  position: fixed;
+  z-index: 50;
+  min-width: 240px;
+  max-width: min(520px, 100vw - 16px);
+  padding: var(--ds-spacing-02) 0;
+  background: var(--ds-layer-02);
+  border: 1px solid var(--ds-border-subtle-01);
+  box-shadow: var(--ds-shadow-float);
+  font: var(--ds-type-body-compact);
+  color: var(--ds-text-primary);
+}
+
+.formula-assist__row,
+.formula-assist__hint {
+  padding: 3px var(--ds-spacing-04);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.formula-assist__hint { color: var(--ds-text-secondary); }
+.formula-assist__hint strong { color: var(--ds-text-primary); }
+.formula-assist__syntax { color: var(--ds-text-secondary); }
+
+.formula-assist__row[data-highlighted] {
+  background: var(--ds-button-primary);
+  color: var(--ds-text-on-color);
+}
+
+.formula-assist__row[data-highlighted] .formula-assist__syntax { color: var(--ds-text-on-color); }
+
+/* MARK: - Printing */
+
+.app__print {
+  display: none;
+}
+
+@media print {
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  body > :not(.app__print) {
+    display: none !important;
+  }
+
+  .app__print {
+    display: block;
+  }
+
+  .app__print canvas {
+    display: block;
+    break-after: page;
   }
 }

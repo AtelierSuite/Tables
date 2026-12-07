@@ -15,10 +15,17 @@ extension EditorState {
 
     /// Sorts the rows of `range`, the first key counting most. Says why when
     /// it cannot.
-    func sort(_ range: CellRange, by keys: [SortKey], hasHeader: Bool, in workbook: inout Workbook) {
+    func sort(
+        _ range: CellRange, by keys: [SortKey], hasHeader: Bool, isLeftToRight: Bool = false,
+        in workbook: inout Workbook
+    ) {
         let index = activeIndex(in: workbook)
         do {
-            try workbook.sheets[index].sortRows(in: range, by: keys, hasHeader: hasHeader)
+            if isLeftToRight {
+                try workbook.sheets[index].sortColumns(in: range, by: keys)
+            } else {
+                try workbook.sheets[index].sortRows(in: range, by: keys, hasHeader: hasHeader)
+            }
         } catch {
             switch error {
             case .mergedCells: errorMessage = String(localized: "Sort.Failed.MergedCells")
@@ -27,6 +34,27 @@ extension EditorState {
             return
         }
         finishFilterEdit(in: &workbook)
+    }
+
+    /// Removes the rows of `range` that repeat an earlier one in `columns`,
+    /// and says how many went, or why none could.
+    func removeDuplicates(
+        in range: CellRange, comparing columns: [Int], hasHeader: Bool, in workbook: inout Workbook
+    ) -> String {
+        let index = activeIndex(in: workbook)
+        let removed: Int
+        do {
+            removed = try workbook.sheets[index].removeDuplicates(in: range, comparing: columns, hasHeader: hasHeader)
+        } catch {
+            switch error {
+            case .mergedCells: return String(localized: "Sort.Failed.MergedCells")
+            case .arrayFormula: return String(localized: "Sort.Failed.ArrayFormula")
+            }
+        }
+        guard removed > 0 else { return String(localized: "RemoveDuplicates.None") }
+        finishFilterEdit(in: &workbook)
+        let remaining = range.normalized.rowRange.count - (hasHeader ? 1 : 0) - removed
+        return String(format: String(localized: "RemoveDuplicates.Result"), removed, remaining)
     }
 
     /// Sorts the data around the selection by the selected cell's column.
@@ -58,6 +86,11 @@ extension EditorState {
         finishFilterEdit(in: &workbook)
     }
 
+    func setColorFilter(_ color: String?, isText: Bool, forColumn column: Int, in workbook: inout Workbook) {
+        workbook.setColorFilter(color, isText: isText, forColumn: column, onSheetAt: activeIndex(in: workbook))
+        finishFilterEdit(in: &workbook)
+    }
+
     /// Shows every row again, keeping the filter's buttons.
     func clearFilters(in workbook: inout Workbook) {
         workbook.sheets[activeIndex(in: workbook)].clearFilterCriteria()
@@ -84,12 +117,91 @@ extension EditorState {
     }
 }
 
+/// What a level of the sort panel orders by.
+enum SortOnKind: String, CaseIterable, Identifiable {
+    case values, cellColor, fontColor, customList
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .values: return String(localized: "Sort.SortOn.Values")
+        case .cellColor: return String(localized: "Sort.SortOn.CellColor")
+        case .fontColor: return String(localized: "Sort.SortOn.FontColor")
+        case .customList: return String(localized: "Sort.SortOn.CustomList")
+        }
+    }
+
+    init(_ order: SortKey.Order) {
+        switch order {
+        case .value: self = .values
+        case .cellColor: self = .cellColor
+        case .fontColor: self = .fontColor
+        case .customList: self = .customList
+        }
+    }
+
+    /// The order a level starts with on changing to this kind: the first of
+    /// the line's colours, or an empty list.
+    func order(colors: [String?]) -> SortKey.Order {
+        switch self {
+        case .values: return .value
+        case .cellColor: return .cellColor(colors.first ?? nil)
+        case .fontColor: return .fontColor(colors.first ?? nil)
+        case .customList: return .customList([])
+        }
+    }
+}
+
+extension SortKey {
+    /// A custom list as it is typed: its items between commas.
+    static func listItems(from text: String) -> [String] {
+        text.split(whereSeparator: { ",、，".contains($0) })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// The lists the panel offers ready-made: the days of the week and the
+    /// months of the year, short and in full.
+    static var presetLists: [[String]] {
+        let calendar = Calendar.current
+        return [calendar.shortWeekdaySymbols, calendar.weekdaySymbols, calendar.shortMonthSymbols, calendar.monthSymbols]
+    }
+}
+
+extension Worksheet {
+    /// The fill or text colours of the cells a sort level goes by, each
+    /// once, in the order they first appear; nil is no colour of its own.
+    func sortColors(ofLine line: Int, in range: CellRange, isLeftToRight: Bool, text: Bool) -> [String?] {
+        let box = range.normalized
+        var seen = Set<String?>()
+        var colors: [String?] = []
+        for address in storedAddresses(in: isLeftToRight
+            ? CellRange(start: CellAddress(row: line, column: box.start.column), end: CellAddress(row: line, column: box.end.column))
+            : CellRange(start: CellAddress(row: box.start.row, column: line), end: CellAddress(row: box.end.row, column: line)))
+            .sorted(by: { ($0.row, $0.column) < ($1.row, $1.column) }) {
+            let style = self[address].styleWithoutRuns
+            let color = (text ? style.textColorHex : style.fillColorHex)?.uppercased()
+            if seen.insert(color).inserted { colors.append(color) }
+        }
+        if seen.insert(nil).inserted { colors.append(nil) }
+        return colors
+    }
+}
+
 /// The conditions the filter panel offers for one column.
 enum FilterConditionKind: String, CaseIterable, Identifiable {
     case equals, doesNotEqual, greaterThan, greaterThanOrEqual, lessThan, lessThanOrEqual
     case contains, doesNotContain, beginsWith, endsWith, top, bottom
+    case aboveAverage, belowAverage
+    case today, yesterday, tomorrow, thisWeek, lastWeek, nextWeek, thisMonth, lastMonth, nextMonth
+    case thisQuarter, lastQuarter, nextQuarter, thisYear, lastYear, nextYear, yearToDate
 
     var id: String { rawValue }
+
+    /// The filter that needs no value typed: one measured against the
+    /// column's average, or against today.
+    var dynamicFilter: DynamicFilter? { DynamicFilter(rawValue: rawValue) }
 
     var title: String {
         switch self {
@@ -105,6 +217,24 @@ enum FilterConditionKind: String, CaseIterable, Identifiable {
         case .endsWith: return String(localized: "Filter.Condition.EndsWith")
         case .top: return String(localized: "Filter.Condition.Top")
         case .bottom: return String(localized: "Filter.Condition.Bottom")
+        case .aboveAverage: return String(localized: "Filter.Condition.AboveAverage")
+        case .belowAverage: return String(localized: "Filter.Condition.BelowAverage")
+        case .today: return String(localized: "Filter.Condition.Today")
+        case .yesterday: return String(localized: "Filter.Condition.Yesterday")
+        case .tomorrow: return String(localized: "Filter.Condition.Tomorrow")
+        case .thisWeek: return String(localized: "Filter.Condition.ThisWeek")
+        case .lastWeek: return String(localized: "Filter.Condition.LastWeek")
+        case .nextWeek: return String(localized: "Filter.Condition.NextWeek")
+        case .thisMonth: return String(localized: "Filter.Condition.ThisMonth")
+        case .lastMonth: return String(localized: "Filter.Condition.LastMonth")
+        case .nextMonth: return String(localized: "Filter.Condition.NextMonth")
+        case .thisQuarter: return String(localized: "Filter.Condition.ThisQuarter")
+        case .lastQuarter: return String(localized: "Filter.Condition.LastQuarter")
+        case .nextQuarter: return String(localized: "Filter.Condition.NextQuarter")
+        case .thisYear: return String(localized: "Filter.Condition.ThisYear")
+        case .lastYear: return String(localized: "Filter.Condition.LastYear")
+        case .nextYear: return String(localized: "Filter.Condition.NextYear")
+        case .yearToDate: return String(localized: "Filter.Condition.YearToDate")
         }
     }
 
@@ -139,6 +269,7 @@ enum FilterConditionKind: String, CaseIterable, Identifiable {
     /// The criterion this condition and the typed value stand for, or nil
     /// when the value does not suit it.
     func criterion(for value: String) -> AutoFilter.Criterion? {
+        if let dynamicFilter { return .dynamic(dynamicFilter) }
         let value = value.trimmingCharacters(in: .whitespaces)
         guard !value.isEmpty else { return nil }
         switch self {
@@ -155,6 +286,8 @@ enum FilterConditionKind: String, CaseIterable, Identifiable {
         case .top, .bottom:
             guard let count = Double(value), count >= 1 else { return nil }
             return .top(count: count.rounded(.down), isBottom: self == .bottom)
+        default:
+            return nil
         }
     }
 
@@ -186,6 +319,8 @@ enum FilterConditionKind: String, CaseIterable, Identifiable {
             }
         case .top(let count, false, let isBottom):
             return (isBottom ? .bottom : .top, CellValue.plainNumberString(count))
+        case .dynamic(let filter):
+            return FilterConditionKind(rawValue: filter.rawValue).map { ($0, "") }
         default:
             return nil
         }

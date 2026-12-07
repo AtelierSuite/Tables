@@ -21,7 +21,7 @@ extension Bridge {
                 rules.swapAt(index, target)
             }
         default:
-            return try performPrint(command, r)
+            return try performCharts(command, r)
         }
         return nil
     }

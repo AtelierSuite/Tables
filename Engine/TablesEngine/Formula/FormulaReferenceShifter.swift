@@ -49,10 +49,17 @@ public enum FormulaReferenceShifter {
 
     /// Applies an operation to every formula in a cell table, or to the
     /// references `scope` covers.
-    public static func apply(_ operation: Operation, axis: Axis, to cells: inout [CellAddress: Cell], scope: Scope? = nil) {
+    ///
+    /// With `band`, only cells within those lines of the other axis moved,
+    /// as when cells are inserted and their neighbours pushed along: a
+    /// reference follows only when it lies wholly within the band.
+    public static func apply(
+        _ operation: Operation, axis: Axis, to cells: inout [CellAddress: Cell], scope: Scope? = nil,
+        band: ClosedRange<Int>? = nil
+    ) {
         for (address, cell) in cells {
             guard let formula = cell.formula else { continue }
-            let rewritten = rewrite(formula, operation: operation, axis: axis, scope: scope)
+            let rewritten = rewrite(formula, operation: operation, axis: axis, scope: scope, band: band)
             guard rewritten != formula else { continue }
             var updated = cell
             updated.formula = rewritten
@@ -60,8 +67,15 @@ public enum FormulaReferenceShifter {
         }
     }
 
-    public static func rewrite(_ formula: String, operation: Operation, axis: Axis, scope: Scope? = nil) -> String {
+    public static func rewrite(
+        _ formula: String, operation: Operation, axis: Axis, scope: Scope? = nil, band: ClosedRange<Int>? = nil
+    ) -> String {
         let characters = Array(formula)
+        func isInBand(_ token: ReferenceToken) -> Bool {
+            guard let band else { return true }
+            let line = axis == .row ? CellAddress.columnIndex(token.columnLetters) : Int(token.rowDigits).map { $0 - 1 }
+            return line.map(band.contains) ?? false
+        }
         var result = ""
         var index = 0
         var quote: Character?
@@ -113,7 +127,8 @@ public enum FormulaReferenceShifter {
 
             if let span = scanLineSpan(characters, from: index) {
                 let name = sheet(at: index)
-                result += scope?.covers(name) ?? true
+                // Whole rows and columns reach past any band.
+                result += band == nil && scope?.covers(name) ?? true
                     ? transform(span, operation: operation, axis: axis) : String(characters[index..<span.endIndex])
                 last = (span.endIndex, name)
                 index = span.endIndex
@@ -131,6 +146,17 @@ public enum FormulaReferenceShifter {
 
                 if !isFunctionName, !isSuffixOfWord {
                     let name = sheet(at: index)
+                    if band != nil {
+                        let end = token.end < characters.count && characters[token.end] == ":"
+                            ? scanReference(characters, from: token.end + 1) : nil
+                        if !isInBand(token) || !(end.map(isInBand) ?? true) {
+                            let stop = end?.end ?? token.end
+                            result += String(characters[index..<stop])
+                            last = (stop, name)
+                            index = stop
+                            continue
+                        }
+                    }
                     // A range loses the lines removed from it, as Excel's
                     // does, breaking only once every one has gone.
                     if case .remove(let removed) = operation, scope?.covers(name) ?? true,

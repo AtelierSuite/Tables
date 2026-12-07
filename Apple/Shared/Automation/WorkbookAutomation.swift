@@ -203,7 +203,7 @@ enum WorkbookAutomation {
     static func setCell(_ text: String, at address: CellAddress, sheet: Int, in workbook: inout Workbook) throws {
         try grow(&workbook.sheets[sheet], toReach: address)
         let existing = workbook.sheets[sheet][address]
-        workbook.sheets[sheet][address] = CellInputParser.cell(from: text, inheriting: existing.style)
+        workbook.sheets[sheet][address] = CellInputParser.cell(from: text, replacing: existing)
         workbook.recalculate()
     }
 
@@ -217,7 +217,7 @@ enum WorkbookAutomation {
             let address = CellAddress(row: row, column: column)
             try grow(&workbook.sheets[sheet], toReach: address)
             let existing = workbook.sheets[sheet][address]
-            workbook.sheets[sheet][address] = CellInputParser.cell(from: value, inheriting: existing.style)
+            workbook.sheets[sheet][address] = CellInputParser.cell(from: value, replacing: existing)
         }
         workbook.recalculate()
         return row + 1
@@ -243,7 +243,7 @@ enum WorkbookAutomation {
         let box = range.normalized
         try grow(&workbook.sheets[sheet], toReach: box.end)
         box.forEachAddress { address in
-            var cell = CellInputParser.cell(from: text, inheriting: workbook.sheets[sheet][address].style)
+            var cell = CellInputParser.cell(from: text, replacing: workbook.sheets[sheet][address])
             if let formula = cell.formula {
                 cell.formula = FormulaReferenceShifter.translated(
                     formula, rowDelta: address.row - box.start.row, columnDelta: address.column - box.start.column)

@@ -2,14 +2,19 @@ import AppKit
 import SwiftUI
 import TablesEngine
 
-/// The sort and filter panels, shown in a popover on the cell they are
-/// about: the selection for a sort, the column's header cell for a filter.
+/// The sort, filter, Goal Seek and Remove Duplicates panels, shown in a popover on the cell they
+/// are about: the selection, or the column's header cell for a filter.
 extension WorkbookViewController {
+    static let popoverPanels: Set<EditorPanel> = [
+        .sort, .filter, .goalSeek, .removeDuplicates, .textToColumns, .subtotals, .consolidate,
+        .dataTable, .scenarios, .errorChecking, .evaluateFormula,
+    ]
+
     /// Shows the popover while the session asks for one of the panels, and
     /// keeps the workbook it shows up to date.
     func syncSortFilterPopover(in document: WorkbookDocument) {
         let state = document.state
-        guard let panel = state.presentedPanel, panel == .sort || panel == .filter,
+        guard let panel = state.presentedPanel, Self.popoverPanels.contains(panel),
               !document.activeSheet.isChartSheet else {
             if let popover = sortFilterPopover, popover.isShown { popover.close() }
             return
@@ -32,9 +37,22 @@ extension WorkbookViewController {
         let content: AnyView
         switch panel {
         case .sort: content = AnyView(SortPanel(workbook: model.binding, state: state))
+        case .goalSeek: content = AnyView(GoalSeekPanel(workbook: model.binding, state: state))
+        case .removeDuplicates: content = AnyView(RemoveDuplicatesPanel(workbook: model.binding, state: state))
+        case .textToColumns: content = AnyView(TextToColumnsPanel(workbook: model.binding, state: state))
+        case .subtotals: content = AnyView(SubtotalsPanel(workbook: model.binding, state: state))
+        case .consolidate: content = AnyView(ConsolidatePanel(workbook: model.binding, state: state))
+        case .dataTable: content = AnyView(DataTablePanel(workbook: model.binding, state: state))
+        case .scenarios: content = AnyView(ScenariosPanel(workbook: model.binding, state: state))
+        case .errorChecking:
+            content = AnyView(ErrorCheckingPanel(workbook: model.binding, state: state) { [weak self] in
+                DispatchQueue.main.async { self?.document?.notify() }
+            })
+        case .evaluateFormula: content = AnyView(EvaluateFormulaPanel(workbook: model.binding, state: state))
         default: content = AnyView(FilterPanel(workbook: model.binding, state: state))
         }
-        let host = NSHostingController(rootView: content.frame(width: 320, height: panel == .sort ? 380 : 480))
+        let height: CGFloat = panel == .goalSeek || panel == .dataTable ? 300 : panel == .sort ? 440 : 480
+        let host = NSHostingController(rootView: content.frame(width: 320, height: height))
         let popover = NSPopover()
         popover.contentViewController = host
         popover.behavior = .transient

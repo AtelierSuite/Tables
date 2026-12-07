@@ -7,6 +7,7 @@ import TablesEngine
 /// same everywhere. Text being typed lives in the page until it is committed.
 final class WebSession {
     enum MoveDirection: String { case up, down, left, right }
+    var metricsCache = MetricsCache()
 
     struct Snapshot {
         var workbook: Workbook
@@ -27,6 +28,7 @@ final class WebSession {
     /// The text the last copy put on the system clipboard, so a paste of that
     /// same text can use the cells themselves, formulas and formatting included.
     var clipboardText: String?
+    var copiedFormats: [[CellStyle]]?
 
     private(set) var undoStack: [Snapshot] = []
     private(set) var redoStack: [Snapshot] = []
@@ -493,6 +495,23 @@ final class WebSession {
         change(layout: true) { workbook.sheets[index].setColumns(columns, hidden: hidden) }
     }
 
+    /// Inserts blank cells at the selection, or deletes the selected cells,
+    /// moving their neighbours along. Says why when something is in the way.
+    func shiftCells(_ direction: CellShiftDirection, inserting: Bool) {
+        guard allowsInsertingOrDeleting() else { return }
+        guard additionalSelections.isEmpty else {
+            message = String(localized: "CellMenu.ShiftFailed", bundle: nil)
+            return
+        }
+        let id = workbook.sheets[activeIndex].id
+        let range = selection.normalized
+        change(layout: true) {
+            let isDone = inserting ? workbook.insertCells(at: range, on: id, shifting: direction)
+                : workbook.deleteCells(in: range, on: id, shifting: direction)
+            if !isDone { message = String(localized: "CellMenu.ShiftFailed", bundle: nil) }
+        }
+    }
+
     func unhideEverything() {
         let index = activeIndex
         change(layout: true) { workbook.sheets[index].unhideAll() }
@@ -509,6 +528,12 @@ final class WebSession {
             workbook.sheets[index].rowHeights[row] = max(Worksheet.minimumRowHeight, height)
             workbook.sheets[index].fittedRows.remove(row)
         }
+    }
+
+    func fitSelectedRows() {
+        let index = activeIndex
+        let rows = selection.normalized.rowRange
+        change(layout: true) { workbook.sheets[index].fitRows(rows) }
     }
 
     /// Sizes a column to its widest visible entry, from measured widths the page supplies when it can.
@@ -598,51 +623,66 @@ final class WebSession {
         return text
     }
 
+    /// The copied cells as an HTML table, for apps that paste formatting.
+    func clipboardHTML() -> String? {
+        ClipboardHTML.html(for: selection.normalized, in: activeSheet)
+    }
+
     /// Pastes the system clipboard's text. When it is what this window last
     /// copied, the cells themselves go in, formulas, formatting and comments included.
-    func paste(text: String?) {
+    func paste(text: String?, html: String? = nil, options: PasteOptions = PasteOptions()) {
         if let clipboard, !clipboard.isEmpty, text == nil || text == clipboardText {
-            paste(cells: clipboard, comments: clipboardComments, from: clipboardOrigin)
+            paste(cells: clipboard, comments: clipboardComments, from: clipboardOrigin, options: options)
+            return
+        }
+        let sheet = workbook.sheets[activeIndex]
+        let origin = selection.normalized.start
+        let inherited: (Int, Int) -> CellStyle = { rowOffset, columnOffset in
+            let (row, column) = options.transposes ? (columnOffset, rowOffset) : (rowOffset, columnOffset)
+            return sheet[CellAddress(row: origin.row + row, column: origin.column + column)].styleWithoutRuns
+        }
+        if let html, let cells = ClipboardHTML.cells(from: html, inheriting: inherited) {
+            paste(cells: cells, options: options)
             return
         }
         guard let text, !text.isEmpty else { return }
         var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
         if lines.count > 1, lines.last == "" { lines.removeLast() }
-        let cells = lines.map { line in
-            line.split(separator: "\t", omittingEmptySubsequences: false).map { CellInputParser.cell(from: String($0), inheriting: .default) }
+        let cells = lines.enumerated().map { rowOffset, line in
+            line.split(separator: "\t", omittingEmptySubsequences: false).enumerated().map { columnOffset, field in
+                CellInputParser.cell(from: String(field), inheriting: inherited(rowOffset, columnOffset))
+            }
         }
-        paste(cells: cells)
+        paste(cells: cells, options: options)
     }
 
-    func paste(cells: [[Cell]], comments: [[CellComment?]] = [], from source: CellAddress? = nil) {
+    func paste(
+        cells: [[Cell]], comments: [[CellComment?]] = [], from source: CellAddress? = nil,
+        options: PasteOptions = PasteOptions()
+    ) {
         let index = activeIndex
         let origin = selection.normalized.start
-        var lastRow = origin.row
-        var lastColumn = origin.column
+        var pasted = CellRange(origin)
         change {
-            for (rowOffset, row) in cells.enumerated() {
-                for (columnOffset, original) in row.enumerated() {
-                    let address = CellAddress(row: origin.row + rowOffset, column: origin.column + columnOffset)
-                    guard workbook.sheets[index].contains(address) else { continue }
-                    var cell = original
-                    if let formula = cell.formula, let source {
-                        cell.formula = FormulaReferenceShifter.translated(
-                            formula, rowDelta: origin.row - source.row, columnDelta: origin.column - source.column)
-                    }
-                    cell.isSpilled = false
-                    workbook.sheets[index][address] = cell
-                    if rowOffset < comments.count, columnOffset < comments[rowOffset].count {
-                        workbook.sheets[index].comments[address] = comments[rowOffset][columnOffset]
-                    }
-                    lastRow = max(lastRow, address.row)
-                    lastColumn = max(lastColumn, address.column)
-                }
-            }
+            pasted = workbook.sheets[index].paste(cells, comments: comments, from: source, at: origin, options: options)
             workbook.recalculate()
         }
         anchor = origin
-        selection = CellRange(start: origin, end: CellAddress(row: lastRow, column: lastColumn))
+        selection = pasted
         additionalSelections = []
+    }
+
+    func copyFormatting() {
+        let sheet = activeSheet
+        let box = selection.normalized
+        copiedFormats = box.rowRange.map { row in box.columnRange.map { sheet[CellAddress(row: row, column: $0)].styleWithoutRuns } }
+    }
+
+    func pasteFormatting() {
+        guard let copiedFormats, !copiedFormats.isEmpty else { return }
+        let index = activeIndex
+        let box = selection.normalized
+        change { workbook.sheets[index].paintFormats(copiedFormats, over: box) }
     }
 
     private func plainText(for range: CellRange, in sheet: Worksheet) -> String {
@@ -853,5 +893,44 @@ final class WebSession {
         }
         select(target)
         return nil
+    }
+}
+
+/// A sheet's geometry, kept while its rows and columns stay the size they were:
+/// working it out walks every row, which a tall sheet can't afford for each tile.
+struct MetricsCache {
+    private struct Key: Equatable {
+        var rowCount: Int
+        var columnCount: Int
+        var rowHeights: [Int: Double]
+        var hiddenRows: Set<Int>
+        var columnWidths: [Int: Double]
+        var hiddenColumns: Set<Int>
+        var standardRowHeight: Double
+        var showsGridLines: Bool
+        var pixelScale: Double?
+    }
+
+    private var entries: [(key: Key, metrics: SheetMetrics)] = []
+
+    mutating func metrics(of sheet: Worksheet, pixelScale: Double?) -> SheetMetrics {
+        guard !sheet.hasUniformRowHeights || !sheet.hasUniformColumnWidths else {
+            return SheetMetrics(sheet: sheet, pixelScale: pixelScale)
+        }
+        let key = Key(
+            rowCount: sheet.rowCount, columnCount: sheet.columnCount, rowHeights: sheet.rowHeights,
+            hiddenRows: sheet.hiddenRows, columnWidths: sheet.columnWidths, hiddenColumns: sheet.hiddenColumns,
+            standardRowHeight: sheet.standardRowHeight, showsGridLines: sheet.showsGridLines, pixelScale: pixelScale)
+        if let found = entries.first(where: { $0.key == key }) { return found.metrics }
+        let made = SheetMetrics(sheet: sheet, pixelScale: pixelScale)
+        entries.append((key, made))
+        if entries.count > 4 { entries.removeFirst() }
+        return made
+    }
+}
+
+extension WebSession {
+    func metrics(of sheet: Worksheet, pixelScale: Double? = nil) -> SheetMetrics {
+        metricsCache.metrics(of: sheet, pixelScale: pixelScale)
     }
 }

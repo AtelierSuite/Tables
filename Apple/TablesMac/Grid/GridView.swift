@@ -18,6 +18,11 @@ final class GridView: NSView, NSTextFieldDelegate {
     var formulaBarField: (() -> NSTextField?)?
 
     private var editor: CellEditorField?
+    /// What VoiceOver was last told about the selection.
+    var lastAnnouncement: String?
+    /// Kept alive here: nothing else holds the cells handed to VoiceOver.
+    var accessibilityCells: [NSAccessibilityElement] = []
+    var accessibilityCellsKey: [String] = []
     /// Whether the edit began by typing over the cell, when the arrow keys
     /// finish it and move on rather than moving the caret — as in Excel.
     private var isEnteringByTyping = false
@@ -200,7 +205,37 @@ final class GridView: NSView, NSTextFieldDelegate {
         // With no table worked on, as after a click on the canvas's page, none shows a selection.
         if !document.state.isTableUnfocused { drawSelection(in: document, context: context) }
         drawValidation(in: document, context: context)
+        drawAudit(in: document, context: context)
         drawDragPreview(in: document, context: context)
+    }
+
+    /// The trace arrows, and the marks on cells Error Checking has found.
+    private func drawAudit(in document: WorkbookDocument, context: CGContext) {
+        let state = document.state
+        let sheet = document.activeSheet
+        let metrics = state.metrics
+        context.saveGState()
+        context.setFillColor(NSColor.systemGreen.cgColor)
+        for problem in state.problems(on: sheet) {
+            let frame = metrics.frame(for: problem.address)
+            let side = min(7 * metrics.zoom, frame.width, frame.height)
+            context.move(to: frame.origin)
+            context.addLine(to: CGPoint(x: frame.minX + side, y: frame.minY))
+            context.addLine(to: CGPoint(x: frame.minX, y: frame.minY + side))
+            context.closePath()
+            context.fillPath()
+        }
+        context.setStrokeColor(NSColor.systemBlue.cgColor)
+        context.setLineWidth(1.5)
+        context.setLineCap(.round)
+        for arrow in state.arrows(on: sheet) {
+            let shape = AuditArrow(arrow: arrow, metrics: metrics)
+            context.translateBy(x: shape.bounds.minX, y: shape.bounds.minY)
+            context.addPath(shape.path.cgPath)
+            context.strokePath()
+            context.translateBy(x: -shape.bounds.minX, y: -shape.bounds.minY)
+        }
+        context.restoreGState()
     }
 
     private func filterCellFrame(_ address: CellAddress, in document: WorkbookDocument) -> CGRect {
@@ -607,6 +642,16 @@ final class GridView: NSView, NSTextFieldDelegate {
             beginEditing(at: document.state.selectedAddress, seed: nil)
             return
         }
+        // Shift-Space takes the selection's rows whole and Control-Space its columns, as in Excel.
+        if event.keyCode == 49, modifiers == .shift || modifiers == .control {
+            if modifiers == .shift {
+                document.state.selectRowsOfSelection(in: document.activeSheet)
+            } else {
+                document.state.selectColumnsOfSelection(in: document.activeSheet)
+            }
+            document.notify()
+            return
+        }
         if modifiers.isDisjoint(with: [.command, .control]), let characters = event.characters,
            let scalar = characters.unicodeScalars.first, Self.startsEntry(scalar),
            document.state.selectedChartID == nil, document.state.selectedDrawingID == nil {
@@ -873,6 +918,7 @@ final class GridView: NSView, NSTextFieldDelegate {
         document.notify()
         if let textView = editor.currentEditor() as? NSTextView {
             FormulaAutocomplete.textDidChange(in: textView, document: document)
+            FormulaAutocomplete.completeFromColumn(in: textView, document: document)
         }
     }
 
@@ -1029,15 +1075,18 @@ final class GridView: NSView, NSTextFieldDelegate {
                 if let shape {
                     (view.content as? ShapeContentView)?.show(shape, zoom: metrics.zoom)
                 } else {
-                    (view.content as? PictureContentView)?.show(image, isChart: anchor.isChart)
+                    (view.content as? PictureContentView)?.show(
+                        image, isChart: anchor.isChart, rotation: anchor.picture?.rotation ?? 0)
                 }
                 view.configure(frame: frame, isSelected: state.selectedDrawingID == anchor.id,
                                isMovable: !anchor.locks.noMove, isResizable: !anchor.locks.noResize,
                                keepsAspectRatio: anchor.locks.noChangeAspect)
                 view.onSelect = { [weak self] in self?.selectObject(drawing: anchor.id) }
                 view.onCommit = { [weak self] frame in self?.moveObject(drawing: anchor.id, to: frame) }
-                view.onDoubleClick = {}
-                view.menu = nil
+                view.onDoubleClick = { [weak self] in
+                    NSApp.sendAction(#selector(WorkbookViewController.formatObject(_:)), to: nil, from: self)
+                }
+                view.menu = anchor.isEditable ? self.objectMenu() : nil
             })
         }
         return objects
@@ -1062,6 +1111,15 @@ final class GridView: NSView, NSTextFieldDelegate {
         } else if let drawing {
             document.edit { state.moveDrawing(drawing, to: unzoomed, in: &$0) }
         }
+    }
+
+    private func objectMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(MainMenu.item(String(localized: "Object.Format"),
+                                   #selector(WorkbookViewController.formatObject(_:))))
+        menu.addItem(.separator())
+        menu.addItem(MainMenu.item(String(localized: "Mac.Menu.Delete"), #selector(NSText.delete(_:))))
+        return menu
     }
 
     private func chartMenu() -> NSMenu {

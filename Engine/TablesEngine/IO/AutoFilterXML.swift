@@ -58,6 +58,8 @@ extension AutoFilter {
             return .top(
                 count: count, isPercent: ["1", "true"].contains(element.attribute("percent") ?? ""),
                 isBottom: ["0", "false"].contains(element.attribute("top") ?? ""))
+        case "dynamicFilter":
+            return element.attribute("type").flatMap(DynamicFilter.init(rawValue:)).map { .dynamic($0) }
         default:
             return nil
         }
@@ -72,11 +74,8 @@ extension AutoFilter {
         for offset in offsets {
             xml += "<filterColumn colId=\"\(offset)\""
             if hiddenButtons.contains(offset) { xml += " hiddenButton=\"1\"" }
-            guard let criterion = columns[offset] else {
-                xml += "/>"
-                continue
-            }
-            xml += ">" + Self.xml(for: criterion) + "</filterColumn>"
+            let body = columns[offset].map(Self.xml(for:)) ?? ""
+            xml += body.isEmpty ? "/>" : ">" + body + "</filterColumn>"
         }
         xml += (sortStateXML ?? "") + (extensionsXML ?? "") + "</autoFilter>"
         return xml
@@ -114,6 +113,12 @@ extension AutoFilter {
             if isBottom { xml += " top=\"0\"" }
             if isPercent { xml += " percent=\"1\"" }
             return xml + " val=\"\(CellValue.plainNumberString(count))\"/>"
+        case .dynamic(let kind):
+            // Without the values Excel caches beside the type: it works
+            // them out again when the filter is reapplied.
+            return "<dynamicFilter type=\"\(kind.rawValue)\"/>"
+        case .color(_, let isText, let differentialFormat):
+            return differentialFormat.map { "<colorFilter dxfId=\"\($0)\"" + (isText ? " cellColor=\"0\"" : "") + "/>" } ?? ""
         case .kept(let xml):
             return xml
         }
@@ -124,18 +129,79 @@ extension Worksheet {
     /// Takes the kept `<autoFilter>` into the model and hides the rows it
     /// turns away. A filter Tables cannot work out in full keeps the rows
     /// the file hid.
-    mutating func readAutoFilter() {
+    mutating func readAutoFilter(styles: [ConditionalStyle] = []) {
         guard let index = preservedElements.firstIndex(where: { $0.name == "autoFilter" }),
               let root = try? XMLLite.parse(Data(preservedElements[index].xml.utf8)),
               var filter = AutoFilter(element: root) else { return }
         preservedElements.remove(at: index)
+        // A colour filter names its colour by a place in the style table.
+        for column in root.children(named: "filterColumn") {
+            guard let offset = column.attribute("colId").flatMap(Int.init),
+                  let color = column.firstChild(named: "colorFilter"),
+                  let format = color.attribute("dxfId").flatMap(Int.init), styles.indices.contains(format) else { continue }
+            let isText = ["0", "false"].contains(color.attribute("cellColor") ?? "")
+            filter.columns[offset] = .color(
+                isText ? styles[format].textColorHex : styles[format].fillColorHex, isText: isText,
+                differentialFormat: format)
+        }
         // Rows the file hides inside the filter count as the filter's, as Excel takes them.
         if filter.isEvaluable {
+            // What a filter that follows the calendar or the data hid when it was saved is stale by now.
+            if let rows = filter.dataRows, filter.columns.values.contains(where: {
+                switch $0 {
+                case .dynamic, .color: true
+                default: false
+                }
+            }) {
+                hiddenRows = hiddenRows.filter { !rows.contains($0) }
+            }
             filter.filteredRows = rowsFilteredOut(by: filter).filter { $0 < rowCount }
             hiddenRows.formUnion(filter.filteredRows)
         } else if let rows = filter.dataRows {
             filter.filteredRows = hiddenRows.filter { rows.contains($0) }
         }
         autoFilter = filter
+    }
+}
+
+extension Workbook {
+    /// Filters a column of a sheet's filter to the cells filled with `color`,
+    /// or whose text is that colour; nil is a cell with no colour of its own.
+    /// The colour is added to the workbook's style table, which is how a
+    /// file names it.
+    public mutating func setColorFilter(_ color: String?, isText: Bool, forColumn column: Int, onSheetAt index: Int) {
+        guard sheets.indices.contains(index), sheets[index].autoFilter != nil else { return }
+        let existing = preservedPackage.styleSheetElements.firstIndex { $0.name == "dxfs" }
+        var format: Int?
+        let body: String
+        if isText {
+            body = "<font><color " + (color.map { "rgb=\"\(XMLLite.escape($0))\"" } ?? "auto=\"1\"") + "/></font>"
+        } else if let color {
+            body = "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"\(XMLLite.escape(color))\"/>"
+                + "<bgColor rgb=\"\(XMLLite.escape(color))\"/></patternFill></fill>"
+        } else {
+            body = "<fill><patternFill patternType=\"none\"/></fill>"
+        }
+        if let table = existing.map({ try? XMLLite.parse(Data(preservedPackage.styleSheetElements[$0].xml.utf8)) })
+            ?? XMLLite.fragment("<dxfs/>", namespaces: [:]),
+           let record = XMLLite.fragment("<dxf>\(body)</dxf>", namespaces: [:]), let wanted = XMLLite.serialize(record) {
+            let formats = table.children(named: "dxf").map { XMLLite.serialize($0) }
+            if let found = formats.firstIndex(of: wanted) {
+                format = found
+            } else {
+                table.insertChild(record, at: table.children.count)
+                table.setAttribute("count", String(formats.count + 1))
+                if let xml = XMLLite.serialize(table) {
+                    let element = PreservedElement(name: "dxfs", xml: xml)
+                    if let existing {
+                        preservedPackage.styleSheetElements[existing] = element
+                    } else {
+                        preservedPackage.styleSheetElements.append(element)
+                    }
+                    format = formats.count
+                }
+            }
+        }
+        sheets[index].setFilter(.color(color, isText: isText, differentialFormat: format), forColumn: column)
     }
 }
