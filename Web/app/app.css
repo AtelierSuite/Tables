@@ -475,6 +475,23 @@ body {
   font-weight: 600;
 }
 
+.app__tool-names .ds-table td,
+.app__tool-names .ds-table th {
+  padding: 0 var(--ds-spacing-04);
+}
+
+.app__tool-formula {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app__tool-actions {
+  white-space: nowrap;
+  text-align: end;
+}
+
 .app__tool-list-text {
   overflow: hidden;
   text-overflow: ellipsis;

@@ -694,3 +694,103 @@ export async function openLink(app) {
   const [row, column] = app.engine.state.selection;
   app.grid.reveal(row, column);
 }
+
+// MARK: - Names
+
+export async function showNames(app) {
+  const { backdrop, form, close, field } = openSheet(app, {
+    title: t("Panel.Names.Title"),
+    wide: true,
+    body: `
+      <div class="app__tool-stack">
+        <div class="app__tool-list app__tool-names"></div>
+        <fieldset class="ds-group-box"><legend class="ds-group-box__title" data-form-title></legend><div class="ds-form">
+          ${html.row(t("Names.Field.Name"), html.input("name", t("Names.Field.Name"), "", `placeholder="${escapeHTML(t("Names.Field.Name.Prompt"))}"`))}
+          ${html.row(t("Names.Field.RefersTo"), html.input("formula", t("Names.Field.RefersTo")))}
+          ${html.row("", `<span class="ds-caption">${escapeHTML(t("Names.Field.RefersTo.Footer"))}</span>`)}
+          <span class="ds-form__label" data-part="scope">${escapeHTML(t("Names.Field.Scope"))}</span>
+          <span class="ds-form__control" data-part="scope">${html.popup("scope", t("Names.Field.Scope"), [["", t("Names.Scope.Workbook")]])}</span>
+        </div></fieldset>
+      </div>`,
+    buttons: `
+      ${html.button(t("Names.NewFromSelection"), "data-new")}
+      ${html.button(t("Names.Done"), "data-close")}
+      ${html.primary(t("Names.Add"))}`,
+  });
+  const list = backdrop.querySelector(".app__tool-names");
+  const submit = form.querySelector('[type="submit"]');
+  let info = null;
+  let editing = null;
+
+  const startNew = () => {
+    editing = null;
+    field("name").value = info.suggestedName;
+    field("formula").value = info.selectionFormula;
+    field("scope").innerHTML = `<option value="">${escapeHTML(t("Names.Scope.Workbook"))}</option><option value="${info.sheet}">${escapeHTML(info.sheetName)}</option>`;
+    for (const part of backdrop.querySelectorAll('[data-part="scope"]')) part.hidden = false;
+    backdrop.querySelector("[data-form-title]").textContent = t("Names.New.Title");
+    submit.textContent = t("Names.Add");
+  };
+  const startEdit = (entry) => {
+    editing = entry;
+    field("name").value = entry.name;
+    field("formula").value = entry.formula;
+    for (const part of backdrop.querySelectorAll('[data-part="scope"]')) part.hidden = true;
+    backdrop.querySelector("[data-form-title]").textContent = t("Names.Edit.Title");
+    submit.textContent = t("Names.Save");
+    field("name").focus();
+  };
+  const refresh = async () => {
+    info = await app.engine.call("names");
+    list.innerHTML = info.names.length ? `
+      <table class="ds-table">
+        <thead><tr><th>${escapeHTML(t("Names.Column.Name"))}</th><th>${escapeHTML(t("Names.Column.RefersTo"))}</th><th>${escapeHTML(t("Names.Column.Scope"))}</th><th></th></tr></thead>
+        <tbody>${info.names.map((entry, index) => `
+          <tr>
+            <td>${escapeHTML(entry.name)}</td><td class="app__tool-formula">${escapeHTML(entry.formula)}</td><td>${escapeHTML(entry.scopeLabel)}</td>
+            <td class="app__tool-actions">
+              ${html.button(t("Names.GoTo"), `data-go="${index}" ${entry.canGo ? "" : "disabled"}`, "ds-button--ghost ds-button--xs")}
+              ${html.button(t("Names.Edit"), `data-edit="${index}"`, "ds-button--ghost ds-button--xs")}
+              ${html.button(t("Names.Delete"), `data-delete="${index}"`, "ds-button--ghost ds-button--xs")}
+            </td>
+          </tr>`).join("")}</tbody>
+      </table>` : `<p class="ds-sheet__message app__tool-empty">${escapeHTML(t("Names.Empty"))}</p>`;
+    startNew();
+  };
+  list.addEventListener("click", async (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    try {
+      if (button.dataset.go) {
+        await app.engine.call("goTo", { text: info.names[Number(button.dataset.go)].name });
+        const [row, column] = app.engine.state.selection;
+        close();
+        app.grid.reveal(row, column);
+      } else if (button.dataset.edit) {
+        startEdit(info.names[Number(button.dataset.edit)]);
+      } else if (button.dataset.delete) {
+        const entry = info.names[Number(button.dataset.delete)];
+        await app.engine.call("removeName", { name: entry.name, scope: entry.scope });
+        await refresh();
+      }
+    } catch (error) {
+      fail(app)(error);
+    }
+  });
+  backdrop.querySelector("[data-new]").addEventListener("click", () => {
+    startNew();
+    field("name").focus();
+  });
+  form.addEventListener("submit", async () => {
+    const name = field("name").value.trim(), formula = field("formula").value.trim();
+    if (!name || !formula) return;
+    try {
+      if (editing) await app.engine.call("updateName", { name: editing.name, scope: editing.scope, formula, newName: name });
+      else await app.engine.call("addName", { name, formula, scope: field("scope").value || null });
+      await refresh();
+    } catch (error) {
+      fail(app)(error);
+    }
+  });
+  await refresh().catch(fail(app));
+}

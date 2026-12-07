@@ -341,6 +341,7 @@ export class WorkbookWindow {
         run: () => tools.showLink(this),
       },
       openLink: { label: t("Hyperlink.Menu.Open"), enabled: hasDocument && Boolean(state?.flags?.linked), run: () => tools.openLink(this) },
+      names: { label: t("Mac.Menu.Names"), enabled: hasDocument, run: () => tools.showNames(this) },
       find: { label: t("Mac.Menu.Find"), shortcut: shortcut("F"), enabled: hasDocument, run: () => tools.showFind(this) },
       edit: { label: t("CellMenu.Edit"), enabled: hasDocument, run: () => this.grid.beginEdit() },
       bold: { label: t("Toolbar.Bold"), shortcut: shortcut("B"), enabled: formatting.styles, checked: state?.style.bold, run: () => this.style({ toggle: "bold" }) },
@@ -466,6 +467,7 @@ export class WorkbookWindow {
         return self.items("sortAscending", "sortDescending", "sortCustom", "-", "toggleFilter", "filterColumn", "clearFilters", "-",
           "deleteRow", "deleteColumn", "-", "hideRow", "hideColumn", "unhideRow", "unhideColumn", "unhideAll", "-", "fitColumn", "fitRow");
       } },
+      { label: t("Mac.Menu.Tools"), get items() { return self.items("names"); } },
       { label: t("Mac.Menu.View"), get items() {
         const current = readSetting("appearance", "");
         return [
