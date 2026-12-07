@@ -94,9 +94,10 @@ extension PreservedDrawingAnchor {
     static let imageRelationshipType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
 
     /// An anchor of `anchoring` around `object`, placed at `frame`.
-    fileprivate static func anchor(_ object: String, anchoring: DrawingAnchoring, frame: CGRect, in sheet: Worksheet) -> (
-        xml: String, placement: ChartPlacement
-    )? {
+    fileprivate static func anchor(
+        _ object: String, anchoring: DrawingAnchoring, frame: CGRect, in sheet: Worksheet,
+        clientData: String = "<xdr:clientData/>"
+    ) -> (xml: String, placement: ChartPlacement)? {
         let marker = "<xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff>"
         let position: String
         switch anchoring {
@@ -106,7 +107,7 @@ extension PreservedDrawingAnchor {
         }
         let name = anchoring.elementName
         guard let element = XMLLite.fragment(
-            "<xdr:\(name)>\(position)\(object)<xdr:clientData/></xdr:\(name)>", namespaces: namespaces),
+            "<xdr:\(name)>\(position)\(object)\(clientData)</xdr:\(name)>", namespaces: namespaces),
               let xml = XMLLite.serialize(element) else { return nil }
         var made = PreservedDrawingAnchor(
             xml: xml, relationships: [], largestShapeID: 0, placement: nil, isChart: false, picture: nil)
@@ -165,20 +166,28 @@ extension PreservedDrawingAnchor {
     /// Makes the object follow the cells another way, where it is now.
     public mutating func setAnchoring(_ anchoring: DrawingAnchoring, frame: CGRect, in sheet: Worksheet) {
         guard isEditable, anchoring != self.anchoring, let root = try? XMLLite.parse(Data(xml.utf8)),
-              let object = Self.objects(in: root).first, let body = XMLLite.serialize(object),
-              let made = Self.anchor(body, anchoring: anchoring, frame: frame, in: sheet) else { return }
+              let object = Self.objects(in: root).first, let body = XMLLite.serialize(object) else { return }
+        // What says whether the object prints and locks goes with it.
+        let clientData = object.parent?.firstChild(named: "clientData").flatMap { XMLLite.serialize($0) } ?? "<xdr:clientData/>"
+        guard let made = Self.anchor(body, anchoring: anchoring, frame: frame, in: sheet, clientData: clientData)
+        else { return }
         xml = made.xml
         placement = made.placement
     }
 
     /// Degrees clockwise the object is turned about its centre.
-    public var rotation: Double {
-        get { shape?.rotation ?? picture?.rotation ?? 0 }
+    public var rotation: Double { Self.turn(shape?.rotation ?? picture?.rotation ?? 0) }
+
+    /// An angle brought into 0 up to 360.
+    public static func turn(_ degrees: Double) -> Double {
+        guard degrees.isFinite else { return 0 }
+        let turned = degrees.truncatingRemainder(dividingBy: 360)
+        return turned < 0 ? turned + 360 : turned
     }
 
     public mutating func setRotation(_ degrees: Double) {
-        guard isEditable else { return }
-        let turned = degrees.truncatingRemainder(dividingBy: 360)
+        guard isEditable, Self.turn(degrees) != rotation else { return }
+        let turned = Self.turn(degrees)
         let changed = rewrite { root in
             guard let transform = Self.objects(in: root).first?.firstChild(named: "spPr")?.firstChild(named: "xfrm")
             else { return false }
@@ -215,7 +224,8 @@ extension PreservedDrawingAnchor {
 
     /// Makes the shape look as `edited` says, keeping its place, name and description.
     public mutating func setShape(_ edited: DrawingShape) {
-        guard isEditable, shape != nil else { return }
+        // An untouched shape keeps everything it has that isn't drawn here.
+        guard isEditable, let shape, edited != shape else { return }
         let changed = rewrite { root in
             guard let object = Self.objects(in: root).first, let parent = object.parent,
                   let identity = Self.properties(of: object) else { return false }
@@ -234,7 +244,7 @@ extension PreservedDrawingAnchor {
             parent.replaceChild(object, with: made)
             return true
         }
-        if changed { shape = edited }
+        if changed { self.shape = edited }
     }
 }
 

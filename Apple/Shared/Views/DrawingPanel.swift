@@ -20,7 +20,7 @@ struct DrawingEdit {
             cropRight = max(0, picture.cropRight)
             cropBottom = max(0, picture.cropBottom)
         }
-        rotation = anchor.rotation
+        rotation = min(359, anchor.rotation.rounded())
         altText = anchor.altText
         anchoring = anchor.anchoring
     }
@@ -33,21 +33,26 @@ struct DrawingPanel: View {
     /// Called with the edit on Done, and with `nil` on Cancel.
     let finish: (DrawingEdit?) -> Void
     private let isPicture: Bool
+    /// The turn the object came with, kept exactly unless the slider moves.
+    private let turn: (shown: Double, shape: Double?, object: Double)
     @State private var edit: DrawingEdit
 
     init(anchor: PreservedDrawingAnchor, finish: @escaping (DrawingEdit?) -> Void) {
         self.finish = finish
         isPicture = anchor.picture != nil
-        _edit = State(initialValue: DrawingEdit(anchor))
+        let edit = DrawingEdit(anchor)
+        turn = (edit.rotation, anchor.shape?.rotation, anchor.rotation)
+        _edit = State(initialValue: edit)
     }
 
     private var result: DrawingEdit {
         var result = edit
         if var shape = result.shape {
             if shape.kind.isLine { shape.kind = shape.hasArrowAtStart || shape.hasArrowAtEnd ? .arrow : .line }
-            shape.rotation = result.rotation
+            shape.rotation = result.rotation == turn.shown ? turn.shape ?? result.rotation : result.rotation
             result.shape = shape
         }
+        if result.rotation == turn.shown { result.rotation = turn.object }
         return result
     }
 
