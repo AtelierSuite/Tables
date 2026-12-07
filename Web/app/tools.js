@@ -1023,6 +1023,139 @@ export function chartKindItems(app) {
   }));
 }
 
+const SHAPE_KINDS = [
+  ["rectangle", "Shape.Kind.Rectangle"], ["roundedRectangle", "Shape.Kind.RoundedRectangle"], ["ellipse", "Shape.Kind.Oval"],
+  ["line", "Shape.Kind.Line"], ["arrow", "Shape.Kind.Arrow"], ["textBox", "Shape.Kind.TextBox"],
+];
+
+/** Where a new object of a size goes: the middle of what is on screen, in sheet points. */
+function newObjectFrame(app, width, height) {
+  const grid = app.grid, z = grid.zoom;
+  const left = Math.max(0, grid.sheetX(grid.rowHeaderWidth)), top = Math.max(0, grid.sheetY(grid.headerHeight));
+  const visibleWidth = (grid.root.clientWidth - grid.rowHeaderWidth) / z, visibleHeight = (grid.root.clientHeight - grid.headerHeight) / z;
+  return {
+    x: Math.max(left + 12, left + (visibleWidth - width) / 2), y: Math.max(top + 12, top + (visibleHeight - height) / 2), w: width, h: height,
+  };
+}
+
+async function addObject(app, command, args) {
+  const result = await app.engine.call(command, args);
+  await app.grid.refreshCharts();
+  if (result?.object) app.grid.selectChart(result.object);
+}
+
+/** Reads a picked image upright, no larger than a reader needs, as PNG or JPEG. */
+async function pictureFrom(file) {
+  const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  const jpeg = file.type === "image/jpeg";
+  const url = canvas.toDataURL(jpeg ? "image/jpeg" : "image/png", 0.85);
+  return { data: url.slice(url.indexOf(",") + 1), type: jpeg ? "jpeg" : "png", width: canvas.width, height: canvas.height };
+}
+
+function pickPicture(app) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = "image/*";
+  input.addEventListener("change", async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const picture = await pictureFrom(file);
+      const scale = Math.min(1, 320 / Math.max(picture.width, picture.height));
+      await addObject(app, "addPicture", { data: picture.data, type: picture.type, ...newObjectFrame(app, picture.width * scale, picture.height * scale) });
+    } catch {
+      fail(app)(new Error(t("Error.Picture.Unreadable")));
+    }
+  });
+  input.click();
+}
+
+export function objectItems(app) {
+  const allowed = Boolean(app.document && app.engine.info?.allowsCharts && !app.engine.layout?.chart);
+  const selected = app.grid.charts.find((entry) => entry.id === app.grid.selectedChart && entry.object);
+  return [
+    { label: t("Mac.Menu.InsertPicture"), disabled: !allowed, action: () => pickPicture(app) },
+    {
+      label: t("Mac.Menu.InsertShape"),
+      submenu: SHAPE_KINDS.map(([kind, label]) => ({
+        label: t(label), disabled: !allowed,
+        action: () => addObject(app, "addShape", { kind, ...newObjectFrame(app, kind === "line" || kind === "arrow" ? 160 : 180, kind === "line" || kind === "arrow" ? 80 : 110) }).catch(fail(app)),
+      })),
+    },
+    { label: t("Object.Format"), disabled: !allowed || !selected?.editable, action: () => showObject(app, selected.id).catch(fail(app)) },
+  ];
+}
+
+/** A picture's crop, or a shape's fill, outline and text, with the turn, description and anchoring both have. */
+export async function showObject(app, id) {
+  const { response } = await app.engine.send({ cmd: "charts" });
+  const object = response.result?.objects?.find((entry) => entry.id === id);
+  if (!object?.editable) return;
+  const shape = object.shape;
+  const isLine = shape && (shape.kind === "line" || shape.kind === "arrow");
+  const check = (name, label, on) => html.check(name, label, on);
+  const color = (name, label, hex) => `<input type="color" class="ds-color-well" name="${name}" value="#${(hex ?? "4472C4").toLowerCase()}" aria-label="${escapeHTML(label)}">`;
+  const amount = (name, label, value, attributes) => html.input(name, label, String(value), `type="number" ${attributes}`);
+  const percent = (value) => Math.round(value * 100);
+  let rows = "";
+  if (shape) {
+    if (!isLine) rows += html.row(t("Object.Fill"), check("hasFill", t("Object.Fill"), shape.fill != null) + color("fill", t("Object.Fill"), shape.fill));
+    rows += html.row(t(isLine ? "Object.Line" : "Object.Outline"), check("hasOutline", t(isLine ? "Object.Line" : "Object.Outline"), shape.outline != null) + color("outline", t("Object.Color"), shape.outline ?? "2F528F"));
+    rows += html.row(t("Object.OutlineWidth"), amount("outlineWidth", t("Object.OutlineWidth"), shape.outlineWidth, 'min="0.25" max="24" step="0.25"'));
+    if (isLine) {
+      rows += html.row(t("Shape.Kind.Arrow"), check("arrowStart", t("Object.ArrowStart"), shape.arrowStart) + check("arrowEnd", t("Object.ArrowEnd"), shape.arrowEnd));
+    } else {
+      rows += html.row(t("Object.Text"), `<textarea class="ds-text-input" name="text" aria-label="${escapeHTML(t("Object.Text"))}" rows="3">${escapeHTML(shape.text)}</textarea>`);
+      rows += html.row(t("Object.TextColor"), color("textColor", t("Object.TextColor"), shape.textColor));
+      rows += html.row(t("Object.FontSize"), amount("fontSize", t("Object.FontSize"), shape.fontSize, 'min="6" max="96" step="1"'));
+      rows += html.row(t("Object.Align"), html.popup("align", t("Object.Align"), [["leading", t("Object.Align.Leading")], ["center", t("Object.Align.Center")], ["trailing", t("Object.Align.Trailing")]], shape.align));
+      rows += html.row(t("Object.VerticalAlign"), html.popup("anchor", t("Object.VerticalAlign"), [["top", t("Object.Anchor.Top")], ["center", t("Object.Anchor.Middle")], ["bottom", t("Object.Anchor.Bottom")]], shape.anchor));
+    }
+  } else {
+    const edges = [["cropLeft", "Object.Crop.Left"], ["cropTop", "Object.Crop.Top"], ["cropRight", "Object.Crop.Right"], ["cropBottom", "Object.Crop.Bottom"]];
+    edges.forEach(([name, label], index) => {
+      rows += html.row(`${t("Object.Crop")} — ${t(label)} (%)`, amount(name, `${t("Object.Crop")} — ${t(label)}`, percent(object.picture.crop[index]), 'min="0" max="45" step="1"'));
+    });
+  }
+  rows += html.row(t("Object.Rotation"), amount("rotation", t("Object.Rotation"), Math.round(object.rotation), 'min="0" max="359" step="1"'));
+  rows += html.row(t("Object.Anchoring"), html.popup("anchoring", t("Object.Anchoring"),
+    [["twoCell", t("Object.Anchoring.TwoCell")], ["oneCell", t("Object.Anchoring.OneCell")], ["absolute", t("Object.Anchoring.Absolute")]], object.anchoring));
+  rows += html.row(t("Object.AltText"), html.input("alt", t("Object.AltText"), object.alt, `placeholder="${escapeHTML(t("Object.AltText.Footer"))}"`));
+  const { backdrop, form, close, field } = openSheet(app, {
+    title: t("Object.Title"),
+    body: `<div class="ds-form">${rows}</div>`,
+    buttons: `
+      ${html.button(t(object.picture ? "Picture.Menu.Delete" : "Drawing.Menu.Delete"), "data-delete", "ds-button--danger")}
+      ${html.button(t("Common.Cancel"), "data-close")}
+      ${html.primary(t("DataValidation.Done"))}`,
+  });
+  backdrop.querySelector("[data-delete]").addEventListener("click", () => app.engine.call("deleteObject", { object: id }).then(close, fail(app)));
+  form.addEventListener("submit", () => {
+    const hex = (name) => field(name).value.slice(1).toUpperCase();
+    const number = (name, fallback) => (Number.isFinite(field(name).valueAsNumber) ? field(name).valueAsNumber : fallback);
+    const args = { object: id, rotation: number("rotation", object.rotation), anchoring: field("anchoring").value, alt: field("alt").value };
+    if (shape) {
+      args.shape = { outline: field("hasOutline").checked ? hex("outline") : null, outlineWidth: number("outlineWidth", shape.outlineWidth) };
+      if (isLine) {
+        Object.assign(args.shape, { arrowStart: field("arrowStart").checked, arrowEnd: field("arrowEnd").checked });
+      } else {
+        Object.assign(args.shape, {
+          fill: field("hasFill").checked ? hex("fill") : null, text: field("text").value, textColor: hex("textColor"),
+          fontSize: number("fontSize", shape.fontSize), align: field("align").value, anchor: field("anchor").value,
+        });
+      }
+    } else {
+      args.crop = ["cropLeft", "cropTop", "cropRight", "cropBottom"].map((name, index) => number(name, percent(object.picture.crop[index])) / 100);
+    }
+    app.engine.call("updateObject", args).then(close, fail(app));
+  });
+}
+
 export async function showChart(app, id) {
   const { response } = await app.engine.send({ cmd: "charts" });
   const chart = response.result?.charts.find((entry) => entry.id === id);

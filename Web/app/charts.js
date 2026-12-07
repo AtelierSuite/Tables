@@ -484,3 +484,95 @@ function drawCartesian(ctx, chart, area, theme) {
   });
   ctx.restore();
 }
+
+function wrapped(ctx, text, width) {
+  const lines = [];
+  for (const paragraph of text.split("\n")) {
+    let line = "";
+    for (const word of paragraph.split(/(?<=\s)/)) {
+      if (line && ctx.measureText((line + word).trimEnd()).width > width) {
+        lines.push(line.trimEnd());
+        line = "";
+      }
+      line += word;
+    }
+    lines.push(line.trimEnd());
+  }
+  return lines;
+}
+
+function drawShape(ctx, shape, width, height) {
+  const stroke = shape.outline ? css(shape.outline) : null;
+  ctx.lineWidth = Math.max(0.5, shape.outlineWidth);
+  if (shape.kind === "line" || shape.kind === "arrow") {
+    if (!stroke) return;
+    let start = { x: 0, y: 0 }, end = { x: width, y: height };
+    if (shape.flipH) [start.x, end.x] = [end.x, start.x];
+    if (shape.flipV) [start.y, end.y] = [end.y, start.y];
+    ctx.strokeStyle = ctx.fillStyle = stroke;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(start.x, start.y);
+    ctx.lineTo(end.x, end.y);
+    ctx.stroke();
+    const head = (tip, from) => {
+      const angle = Math.atan2(tip.y - from.y, tip.x - from.x), size = Math.max(6, ctx.lineWidth * 4);
+      ctx.beginPath();
+      ctx.moveTo(tip.x, tip.y);
+      ctx.lineTo(tip.x - size * Math.cos(angle - 0.45), tip.y - size * Math.sin(angle - 0.45));
+      ctx.lineTo(tip.x - size * Math.cos(angle + 0.45), tip.y - size * Math.sin(angle + 0.45));
+      ctx.closePath();
+      ctx.fill();
+    };
+    if (shape.arrowStart) head(start, end);
+    if (shape.arrowEnd) head(end, start);
+    return;
+  }
+  ctx.beginPath();
+  if (shape.kind === "ellipse") ctx.ellipse(width / 2, height / 2, width / 2, height / 2, 0, 0, Math.PI * 2);
+  else if (shape.kind === "roundedRectangle") ctx.roundRect(0, 0, width, height, Math.min(width, height) / 6);
+  else ctx.rect(0, 0, width, height);
+  if (shape.fill) {
+    ctx.fillStyle = css(shape.fill);
+    ctx.fill();
+  }
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.stroke();
+  }
+  if (!shape.text) return;
+  const insetX = 7.2, insetY = 3.6, lineHeight = shape.fontSize * 1.2;
+  ctx.save();
+  ctx.clip();
+  ctx.font = `${shape.fontSize}px ${FONT}`;
+  ctx.fillStyle = css(shape.textColor, "#000000");
+  ctx.textBaseline = "middle";
+  ctx.textAlign = shape.align === "center" ? "center" : shape.align === "trailing" ? "right" : "left";
+  const lines = wrapped(ctx, shape.text, Math.max(1, width - insetX * 2));
+  const block = lines.length * lineHeight;
+  const top = shape.anchor === "center" ? (height - block) / 2 : shape.anchor === "bottom" ? height - insetY - block : insetY;
+  const x = shape.align === "center" ? width / 2 : shape.align === "trailing" ? width - insetX : insetX;
+  lines.forEach((line, index) => ctx.fillText(line, x, top + lineHeight * (index + 0.5)));
+  ctx.restore();
+}
+
+/** A picture or shape in a width × height box at the origin, turned about its middle. `image` is a picture's, once it has loaded. */
+export function drawObject(ctx, object, width, height, image, theme) {
+  ctx.save();
+  if (object.rotation) {
+    ctx.translate(width / 2, height / 2);
+    ctx.rotate(object.rotation * Math.PI / 180);
+    ctx.translate(-width / 2, -height / 2);
+  }
+  if (object.shape) {
+    drawShape(ctx, object.shape, width, height);
+  } else if (image) {
+    const [left, top, right, bottom] = object.picture.crop;
+    const w = image.naturalWidth, h = image.naturalHeight;
+    ctx.drawImage(image, w * left, h * top, Math.max(1, w * (1 - left - right)), Math.max(1, h * (1 - top - bottom)), 0, 0, width, height);
+  } else {
+    ctx.fillStyle = theme.grid;
+    ctx.fillRect(0, 0, width, height);
+  }
+  ctx.restore();
+}

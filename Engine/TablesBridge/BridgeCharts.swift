@@ -8,7 +8,7 @@ extension Bridge {
         switch command {
         case "charts":
             let sheet = (r["id"] as? String).flatMap(UUID.init(uuidString:)).flatMap { session.workbook[$0] } ?? session.activeSheet
-            return ["charts": charts(of: sheet), "allowed": session.allowsCharts, "kinds": ChartKind.allCases.map { ["id": $0.rawValue, "label": $0.label] }]
+            return ["charts": charts(of: sheet), "objects": objects(of: sheet), "allowed": session.allowsCharts, "kinds": ChartKind.allCases.map { ["id": $0.rawValue, "label": $0.label] }]
         case "addChart":
             guard let kind = ChartKind(rawValue: r["kind"] as? String ?? "") else { break }
             guard let id = session.addChart(kind) else {
@@ -44,7 +44,7 @@ extension Bridge {
             guard let id = chartID() else { break }
             session.deleteChart(id)
         default:
-            return try performPrint(command, r)
+            return try performObjects(command, r)
         }
         return nil
     }

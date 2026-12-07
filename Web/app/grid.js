@@ -12,7 +12,7 @@
 // Events: "edit" (editing started or text changed), "editend", "message".
 
 import { SheetMetrics, columnName } from "./metrics.js";
-import { drawChart } from "./charts.js";
+import { drawChart, drawObject } from "./charts.js";
 import { paint, readPalette, fontFor, familyFor, cssColor } from "./paint.js";
 import { attachContextMenu } from "../design/menus.js";
 import { FormulaAssist } from "./formula-assist.js";
@@ -69,6 +69,8 @@ export class GridView extends EventTarget {
     /** The active sheet's charts as the engine reads them, each with the image last drawn of it. */
     this.charts = [];
     this.chartImages = new Map();
+    /** Pictures' images by what they show, loading or loaded. */
+    this.objectImages = new Map();
     this.selectedChart = null;
     this.chartDrag = null;
     this.chartTicket = 0;
@@ -626,8 +628,12 @@ export class GridView extends EventTarget {
     const ticket = ++this.chartTicket;
     const { response } = await this.engine.send({ cmd: "charts" });
     if (ticket !== this.chartTicket) return;
-    const charts = response.result?.charts ?? [];
+    // Pictures and shapes stand among the charts: picked out, dragged and sized the same way.
+    const charts = [...(response.result?.charts ?? []), ...(response.result?.objects ?? [])];
     for (const chart of charts) chart.signature = JSON.stringify(chart);
+    const shown = new Set(charts.map((chart) => chart.picture?.key).filter(Boolean));
+    for (const key of this.objectImages.keys()) if (!shown.has(key)) this.objectImages.delete(key);
+    for (const chart of charts) if (chart.picture && !this.objectImages.has(chart.picture.key)) this.loadObjectImage(chart);
     this.charts = charts;
     if (this.drag?.kind !== "chart") this.chartDrag = null;
     if (this.selectedChart && !charts.some((chart) => chart.id === this.selectedChart)) this.selectChart(null);
@@ -635,6 +641,22 @@ export class GridView extends EventTarget {
       if (!charts.some((chart) => chart.id === id)) this.chartImages.delete(id);
     }
     this.requestDraw();
+  }
+
+  async loadObjectImage(object) {
+    const entry = { image: null };
+    this.objectImages.set(object.picture.key, entry);
+    try {
+      const result = await this.engine.call("objectImage", { object: object.id });
+      const image = new Image();
+      image.onload = () => {
+        entry.image = image;
+        this.requestDraw();
+      };
+      image.src = `data:${result.type};base64,${result.data}`;
+    } catch {
+      // Stays a grey box.
+    }
   }
 
   selectChart(id) {
@@ -675,7 +697,15 @@ export class GridView extends EventTarget {
       const x = pane.screen.x + (frame[0] - pane.sheetX) * z, y = pane.screen.y + (frame[1] - pane.sheetY) * z;
       const width = frame[2] * z, height = frame[3] * z;
       if (x > pane.screen.x + pane.screen.width || y > pane.screen.y + pane.screen.height || x + width < pane.screen.x || y + height < pane.screen.y) continue;
-      ctx.drawImage(this.chartImage(chart, frame[2], frame[3]), x, y, width, height);
+      if (chart.object) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(z, z);
+        drawObject(ctx, chart, frame[2], frame[3], this.objectImages.get(chart.picture?.key)?.image, { grid: this.palette.grid });
+        ctx.restore();
+      } else {
+        ctx.drawImage(this.chartImage(chart, frame[2], frame[3]), x, y, width, height);
+      }
       if (chart.id !== this.selectedChart) continue;
       ctx.strokeStyle = ctx.fillStyle = this.palette.accent;
       ctx.lineWidth = 2;
@@ -1718,7 +1748,8 @@ export class GridView extends EventTarget {
         await this.commitIfEditing();
         this.selectChart(hit.id);
         const chart = this.charts.find((entry) => entry.id === hit.id);
-        if (chart?.frame && this.engine.info?.allowsCharts) this.drag = { kind: "chart", id: hit.id, corner: hit.corner, origin: point, frame: [...chart.frame] };
+        const held = chart?.object ? (hit.corner ? chart.sizable : chart.movable) : true;
+        if (chart?.frame && held && this.engine.info?.allowsCharts) this.drag = { kind: "chart", id: hit.id, corner: hit.corner, origin: point, frame: [...chart.frame] };
         break;
       }
       case "selectionEdge":
@@ -1815,9 +1846,15 @@ export class GridView extends EventTarget {
         const dx = (point.x - drag.origin.x) / this.zoom, dy = (point.y - drag.origin.y) / this.zoom;
         if (!this.chartDrag && Math.hypot(dx, dy) * this.zoom < 3) return;
         const [x, y, width, height] = drag.frame;
+        const object = this.charts.find((entry) => entry.id === drag.id && entry.object);
+        let sized = [x, y, Math.max(object ? 8 : 48, width + dx), Math.max(object ? 8 : 36, height + dy)];
+        if (object?.keepsAspect) {
+          const scale = Math.max(8 / width, 8 / height, (width + dx) / width, (height + dy) / height);
+          sized = [x, y, width * scale, height * scale];
+        }
         this.chartDrag = {
           id: drag.id,
-          frame: drag.corner ? [x, y, Math.max(48, width + dx), Math.max(36, height + dy)] : [Math.max(0, x + dx), Math.max(0, y + dy), width, height],
+          frame: drag.corner ? sized : [Math.max(0, x + dx), Math.max(0, y + dy), width, height],
         };
         this.requestDraw();
         break;
@@ -1913,7 +1950,8 @@ export class GridView extends EventTarget {
       case "chart":
         if (this.chartDrag) {
           const [x, y, w, h] = this.chartDrag.frame;
-          await this.engine.call("placeChart", { chart: drag.id, x, y, w, h }).catch(() => {});
+          const object = this.charts.some((entry) => entry.id === drag.id && entry.object);
+          await this.engine.call(object ? "placeObject" : "placeChart", { chart: drag.id, object: drag.id, x, y, w, h }).catch(() => {});
           await this.refreshCharts();
         }
         break;
@@ -2000,7 +2038,9 @@ export class GridView extends EventTarget {
     if (hit.kind === "columnEdge") {
       await this.fitColumn(hit.index);
     } else if (hit.kind === "chart") {
-      this.options.editChart?.(hit.id);
+      const object = this.charts.find((entry) => entry.id === hit.id && entry.object);
+      if (object) this.options.editObject?.(hit.id);
+      else this.options.editChart?.(hit.id);
     } else if (hit.kind === "cell") {
       if (this.editing) return;
       this.beginEdit({ mode: "edit" });
@@ -2108,7 +2148,8 @@ export class GridView extends EventTarget {
       if (event.key === "Escape" || GRID_KEYS.has(event.key)) this.selectChart(null);
       if (event.key === "Backspace" || event.key === "Delete") {
         event.preventDefault();
-        await this.engine.call("deleteChart", { chart: id });
+        const object = this.charts.some((entry) => entry.id === id && entry.object);
+        await this.engine.call(object ? "deleteObject" : "deleteChart", { chart: id, object: id });
         return;
       }
       if (event.key === "Escape") return;

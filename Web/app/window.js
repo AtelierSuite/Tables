@@ -107,6 +107,7 @@ export class WorkbookWindow {
       t,
       contextMenu: (kind, event, hit) => this.contextMenu(kind, hit),
       editChart: (id) => tools.showChart(this, id).catch((error) => this.showMessage(error.message, "error")),
+      editObject: (id) => tools.showObject(this, id).catch((error) => this.showMessage(error.message, "error")),
     });
     this.grid.autoComplete = readSetting("autoComplete", "1") === "1";
     this.bindEngine();
@@ -488,6 +489,7 @@ export class WorkbookWindow {
           ...self.items("insertRowAbove", "insertRowBelow", "insertColumnBefore", "insertColumnAfter", "-", "addRow", "addColumn", "-", "newSheet", "newTable", "-", "comment", "note", "-", "link", "openLink"),
           { separator: true },
           { label: t("Toolbar.InsertChart"), submenu: tools.chartKindItems(self) },
+          ...tools.objectItems(self),
           { label: t("Toolbar.InsertFunction"), submenu: self.aggregateItems() },
         ];
       } },
@@ -627,6 +629,14 @@ export class WorkbookWindow {
   }
 
   contextMenu(kind, hit) {
+    if (kind === "chart" && this.grid.charts.some((entry) => entry.id === hit.id && entry.object)) {
+      const object = this.grid.charts.find((entry) => entry.id === hit.id);
+      const allowed = Boolean(this.engine.info?.allowsCharts);
+      return [
+        { label: t("Object.Format"), disabled: !allowed || !object.editable, action: () => tools.showObject(this, hit.id).catch((error) => this.showMessage(error.message, "error")) },
+        { label: t(object.picture ? "Picture.Menu.Delete" : "Drawing.Menu.Delete"), disabled: !allowed, action: () => this.engine.call("deleteObject", { object: hit.id }).catch((error) => this.showMessage(error.message, "error")) },
+      ];
+    }
     if (kind === "chart") {
       const allowed = Boolean(this.engine.info?.allowsCharts);
       return [
