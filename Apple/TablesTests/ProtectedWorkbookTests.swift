@@ -50,7 +50,7 @@ struct ProtectedWorkbookTests {
         sheet[CellAddress(row: 0, column: 0)] = Cell(value: .text("classified"))
         sheet[CellAddress(row: 1, column: 0)] = Cell(value: .number(42))
         let package = try XLSXWriter.data(from: Workbook(sheets: [sheet]))
-        let locked = OfficeEncryption.locked(package, password: "pässword 🔐")
+        let locked = try OfficeEncryption.locked(package, password: "pässword 🔐")
 
         #expect(OfficeEncryption.isEncrypted(locked))
         #expect(!OfficeEncryption.isEncrypted(package))
@@ -60,6 +60,48 @@ struct ProtectedWorkbookTests {
         #expect(throws: OfficeEncryption.Failure.wrongPassword) { try OfficeEncryption.package(from: locked, password: "") }
 
         // Two locks of the same package share nothing: fresh salts and a fresh key each time.
-        #expect(OfficeEncryption.locked(package, password: "a") != OfficeEncryption.locked(package, password: "a"))
+        #expect(try OfficeEncryption.locked(package, password: "a") != OfficeEncryption.locked(package, password: "a"))
+    }
+
+    private func lockedPackage() throws -> (plain: Data, locked: CompoundFile) {
+        var sheet = Worksheet(name: "Secret")
+        sheet[CellAddress(row: 0, column: 0)] = Cell(value: .text("classified"))
+        let package = try XLSXWriter.data(from: Workbook(sheets: [sheet]))
+        return (package, try CompoundFile(data: OfficeEncryption.locked(package, password: "pw")))
+    }
+
+    /// The locked file with the description of its lock rewritten.
+    private func relocked(_ file: CompoundFile, _ change: (String) -> String) throws -> CompoundFile {
+        var file = file
+        let info = try #require(file.root.stream(named: "EncryptionInfo"))
+        let xml = change(String(decoding: info.dropFirst(8), as: UTF8.self))
+        file.root.setStream(named: "EncryptionInfo", to: info.prefix(8) + Data(xml.utf8))
+        return file
+    }
+
+    @Test("A locked package that was changed or cut short is refused rather than opened")
+    func integrity() throws {
+        let (plain, file) = try lockedPackage()
+        #expect(try OfficeEncryption.package(from: file, password: "pw") == plain)
+        let body = try #require(file.root.stream(named: "EncryptedPackage"))
+
+        var flipped = file
+        var changed = [UInt8](body)
+        changed[changed.count / 2] ^= 0x01
+        flipped.root.setStream(named: "EncryptedPackage", to: Data(changed))
+        #expect(throws: OfficeEncryption.Failure.damaged) { try OfficeEncryption.package(from: flipped, password: "pw") }
+
+        for cut in [16, 5] {
+            var short = file
+            short.root.setStream(named: "EncryptedPackage", to: body.dropLast(cut))
+            #expect(throws: OfficeEncryption.Failure.damaged) { try OfficeEncryption.package(from: short, password: "pw") }
+        }
+
+        let unchecked = try relocked(file) { xml in
+            let start = xml.range(of: "<dataIntegrity")!.lowerBound
+            let end = xml.range(of: "/>", range: start..<xml.endIndex)!.upperBound
+            return xml.replacingCharacters(in: start..<end, with: "")
+        }
+        #expect(throws: OfficeEncryption.Failure.damaged) { try OfficeEncryption.package(from: unchecked, password: "pw") }
     }
 }
