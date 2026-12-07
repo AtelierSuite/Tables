@@ -105,6 +105,7 @@ export class WorkbookWindow {
       t,
       contextMenu: (kind, event, hit) => this.contextMenu(kind, hit),
     });
+    this.grid.autoComplete = readSetting("autoComplete", "1") === "1";
     this.bindEngine();
     this.bindKeyboard();
     this.applyAppearance(readSetting("appearance", ""));
@@ -242,7 +243,11 @@ export class WorkbookWindow {
       if (!this.document) return;
       if (!this.grid.isEditing) this.grid.beginEdit({ mode: "edit", focusEditor: false });
     });
-    formula.addEventListener("input", () => this.grid.setEditText(formula.value));
+    formula.addEventListener("input", (event) => {
+      const caret = formula.selectionStart;
+      this.grid.setEditText(formula.value);
+      if (event.inputType === "insertText" && !event.isComposing && caret === formula.value.length) this.grid.completeFromColumn(formula);
+    });
     const assist = new FormulaAssist(formula);
     formula.addEventListener("keydown", async (event) => {
       if (assist.handleKey(event)) return;
@@ -308,6 +313,11 @@ export class WorkbookWindow {
       pasteFormats: { label: t("PasteSpecial.Formats"), enabled: hasDocument, run: () => this.grid.pasteFromClipboard({ part: "formats" }) },
       pasteTransposed: { label: t("PasteSpecial.Transposed"), enabled: hasDocument, run: () => this.grid.pasteFromClipboard({ transpose: true }) },
       pasteSkipBlanks: { label: t("PasteSpecial.SkipBlanks"), enabled: hasDocument, run: () => this.grid.pasteFromClipboard({ skipBlanks: true }) },
+      flashFill: { label: t("Toolbar.FlashFill"), enabled: hasDocument, run: () => this.engine.call("flashFill") },
+      autoComplete: { label: t("Settings.AutoComplete"), checked: this.grid.autoComplete, run: () => {
+        this.grid.autoComplete = !this.grid.autoComplete;
+        writeSetting("autoComplete", this.grid.autoComplete ? "1" : "0");
+      } },
       copyFormat: { label: t("Format.CopyFormatting"), enabled: formatting.styles, run: () => this.engine.call("copyFormat") },
       pasteFormat: { label: t("Format.PasteFormatting"), enabled: formatting.styles, run: () => this.engine.call("pasteFormat") },
       clear: { label: t("Mac.Menu.ClearContents"), enabled: hasDocument, run: () => this.engine.call("clear") },
@@ -422,7 +432,7 @@ export class WorkbookWindow {
     const appearance = readSetting("appearance", "");
     const menus = [
       { label: t("Mac.Menu.File"), get items() { return self.fileMenu(); } },
-      { label: t("Mac.Menu.Edit"), get items() { return [...self.items("undo", "redo", "-", "cut", "copy", "paste"), self.pasteSpecialMenu(), ...self.items("copyFormat", "pasteFormat", "-", "clear", "selectAll")]; } },
+      { label: t("Mac.Menu.Edit"), get items() { return [...self.items("undo", "redo", "-", "cut", "copy", "paste"), self.pasteSpecialMenu(), ...self.items("copyFormat", "pasteFormat", "-", "clear", "selectAll", "-", "flashFill", "autoComplete")]; } },
       { label: t("Mac.Menu.Insert"), get items() {
         return [
           ...self.items("insertRowAbove", "insertRowBelow", "insertColumnBefore", "insertColumnAfter", "-", "addRow", "addColumn", "-", "newSheet", "newTable"),

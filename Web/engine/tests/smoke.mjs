@@ -222,6 +222,21 @@ test("pastes an HTML table with its formatting, and values or formatting alone",
   assert.equal(call("state").state.style.bold, true);
 });
 
+test("finishes typing from the column and flash fills from an example", () => {
+  call("new", { name: "Fill" });
+  call("commit", { row: 0, column: 0, text: "Mori Aiko" });
+  call("commit", { row: 1, column: 0, text: "Sato Ken" });
+  assert.equal(call("completion", { row: 2, column: 0, text: "Mo" }).result.suffix, "ri Aiko");
+  assert.equal(call("completion", { row: 2, column: 0, text: "x" }).result, undefined);
+  call("commit", { row: 0, column: 1, text: "Mori" });
+  call("selectRange", { row: 1, column: 1, endRow: 1, endColumn: 1 });
+  call("flashFill");
+  assert.equal(call("state").state.editText, "Sato");
+  call("selectRange", { row: 0, column: 3, endRow: 0, endColumn: 3 });
+  const { response } = engine.call({ cmd: "flashFill" });
+  assert.equal(response.ok, false);
+});
+
 for (const path of process.argv.slice(2)) {
   const name = path.split("/").pop();
   test(`opens ${name}`, () => {

@@ -397,6 +397,21 @@ extension WebSession {
         }
     }
 
+    /// Fills the blanks of the selected cell's column after its examples. False when they show no pattern.
+    func flashFill() -> Bool {
+        let (range, hasHeader) = dataRange
+        let index = activeIndex
+        let column = selectedAddress.column
+        guard range.normalized.columnRange.contains(column) else { return false }
+        var sheet = workbook.sheets[index]
+        guard let filled = sheet.flashFill(column: column, in: range, hasHeader: hasHeader), filled > 0 else { return false }
+        change {
+            workbook.sheets[index] = sheet
+            workbook.recalculate()
+        }
+        return true
+    }
+
     func sortSelection(ascending: Bool) {
         let (range, hasHeader) = dataRange
         let column = min(max(selectedAddress.column, range.start.column), range.end.column)

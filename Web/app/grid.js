@@ -62,6 +62,7 @@ export class GridView extends EventTarget {
     this.tiles = new Map();
     this.pendingTiles = new Set();
     this.editing = null;
+    this.autoComplete = true;
     this.drag = null;
     this.drawQueued = false;
     this.dark = false;
@@ -1059,6 +1060,21 @@ export class GridView extends EventTarget {
     this.requestDraw();
   }
 
+  /** Puts in the rest of the column entry the typing starts, selected so typing on replaces it. */
+  async completeFromColumn(input) {
+    const text = input.value;
+    if (!this.autoComplete || !this.editing || !text || text.startsWith("=") || input.selectionStart !== text.length) return;
+    const { row, column } = this.editing;
+    const result = await this.engine.call("completion", { row, column, text }).catch(() => null);
+    if (!result?.suffix || !this.editing || input.value !== text || input.selectionStart !== text.length) return;
+    input.value = text + result.suffix;
+    input.setSelectionRange(text.length, input.value.length);
+    if (input !== this.editor) this.editor.value = input.value;
+    this.positionEditor();
+    this.dispatchEvent(new CustomEvent("edit", { detail: input.value }));
+    this.requestDraw();
+  }
+
   // F4, as in Excel: the reference at the caret turns absolute, then mixed, then relative.
   async cycleReference(input) {
     const result = await this.engine.call("cycleReference", { text: input.value, caret: input.selectionEnd });
@@ -1689,18 +1705,22 @@ export class GridView extends EventTarget {
     editor.addEventListener("compositionstart", () => {
       if (!this.editing) this.beginEdit({ seed: "", mode: "enter" });
     });
-    editor.addEventListener("input", () => {
+    editor.addEventListener("input", (event) => {
+      const inserted = event.inputType === "insertText" && !event.isComposing;
       if (!this.editing) {
         // Typed while the grid was focused: this starts an edit replacing the cell.
         const typed = editor.value;
         this.beginEdit({ seed: typed, mode: "enter" });
+        if (inserted) this.completeFromColumn(editor);
         return;
       }
       this.pointing = null;
       this.positionEditor();
       this.dispatchEvent(new CustomEvent("edit", { detail: editor.value }));
       this.requestDraw();
+      if (inserted) this.completeFromColumn(editor);
     });
+    editor.addEventListener("compositionend", () => this.completeFromColumn(editor));
     editor.addEventListener("blur", () => {
       // Leaving for another control keeps the edit open; the formula bar continues it.
     });

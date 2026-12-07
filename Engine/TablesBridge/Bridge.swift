@@ -190,6 +190,12 @@ final class Bridge {
                 part: (r["part"] as? String).flatMap(PasteOptions.Part.init(rawValue:)) ?? .all,
                 transposes: r["transpose"] as? Bool ?? false, skipsBlanks: r["skipBlanks"] as? Bool ?? false)
             session.paste(text: r["text"] as? String, html: r["html"] as? String, package: payload, options: options)
+        case "completion":
+            guard let text = r["text"] as? String,
+                  let suffix = session.activeSheet.completionSuffix(for: text, at: try address(r)) else { break }
+            return ["suffix": suffix]
+        case "flashFill":
+            guard session.flashFill() else { throw Failure(message: String(localized: "FlashFill.None", bundle: nil)) }
         case "copyFormat": session.copyFormatting()
         case "pasteFormat": session.pasteFormatting()
 
