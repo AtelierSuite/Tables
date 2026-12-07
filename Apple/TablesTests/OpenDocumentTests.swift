@@ -175,3 +175,13 @@ struct OpenDocumentTests {
         #expect(sheet[at("A1")].style.numberFormat == "m:ss." + String(repeating: "0", count: 30))
     }
 }
+
+    @Test("Durations may be negative or run past a day")
+    func durations() {
+        #expect(ODSReader.fraction(ofDuration: "PT06H30M00S") == 6.5 / 24)
+        #expect(ODSReader.fraction(ofDuration: "-PT1H30M0S") == -1.5 / 24)
+        #expect(ODSReader.fraction(ofDuration: "P1DT2H") == 26.0 / 24)
+        #expect(ODSReader.fraction(ofDuration: "PT0,5S") == 0.5 / 86_400)
+        #expect(ODSReader.fraction(ofDuration: "P1M") == nil)
+        #expect(ODSReader.fraction(ofDuration: "1:30") == nil)
+    }

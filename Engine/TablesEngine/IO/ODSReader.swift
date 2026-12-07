@@ -378,20 +378,30 @@ public enum ODSReader {
         return (serial, true)
     }
 
-    /// `PT12H30M15S` as a fraction of a day.
-    private static func fraction(ofDuration text: String) -> Double? {
-        guard text.hasPrefix("PT") else { return nil }
+    /// `PT12H30M15S`, `P1DT2H` or `-PT1H30M` as a fraction of a day.
+    static func fraction(ofDuration text: String) -> Double? {
+        var body = Substring(text)
+        let isNegative = body.hasPrefix("-")
+        if isNegative { body = body.dropFirst() }
+        guard body.hasPrefix("P") else { return nil }
         var seconds = 0.0
         var number = ""
-        for character in text.dropFirst(2) {
+        var isTime = false
+        for character in body.dropFirst() {
+            let amount = Double(number) ?? 0
             switch character {
-            case "H": seconds += (Double(number) ?? 0) * 3_600; number = ""
-            case "M": seconds += (Double(number) ?? 0) * 60; number = ""
-            case "S": seconds += Double(number) ?? 0; number = ""
+            case "T": isTime = true; number = ""
+            case "D" where !isTime: seconds += amount * 86_400; number = ""
+            case "W" where !isTime: seconds += amount * 604_800; number = ""
+            case "H" where isTime: seconds += amount * 3_600; number = ""
+            case "M" where isTime: seconds += amount * 60; number = ""
+            case "S" where isTime: seconds += amount; number = ""
+            // Months and years have no fixed length.
+            case "Y", "M": return nil
             default: number.append(character == "," ? "." : character)
             }
         }
-        return seconds / 86_400
+        return (isNegative ? -seconds : seconds) / 86_400
     }
 
     // MARK: - Formulas
