@@ -117,4 +117,15 @@ struct DataTableTests {
         #expect(step7)
         #expect(book.sheets[0].whatIfTables.isEmpty)
     }
+
+    @Test("A two-input table with no formula in its corner keeps the results it has")
+    func blankCorner() {
+        var book = workbook(["D1": "1", "D2": "2", "B2": "5", "C2": "6", "A3": "1", "A4": "2", "B3": "9"])
+        var table = WhatIfTable(attributes: ["ref": "B3:C4", "r1": "D1", "r2": "D2", "dt2D": "1"])!
+        table.rowInput = address("D1")
+        book.sheets[0].dataTables[address("B3")] = table.attributes
+        let step8 = book.recalculateDataTables()
+        #expect(!step8)
+        #expect(numbers(["B3", "C4"], in: book) == [9, nil])
+    }
 }

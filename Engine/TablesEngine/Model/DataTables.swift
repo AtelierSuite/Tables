@@ -150,6 +150,7 @@ extension Workbook {
                         heads.insert(row)
                     }
                 }
+                guard !heads.isEmpty else { continue }
                 if let rowInput = table.rowInput, let columnInput = table.columnInput {
                     for row in results.rowRange {
                         for column in results.columnRange {
