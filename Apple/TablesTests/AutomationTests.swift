@@ -302,10 +302,14 @@ struct SaveAndOpenTests {
         open.workbook = try #require(try await create.perform().value)
         _ = try await open.perform()
         try await Task.sleep(for: .seconds(2))
-        let opened = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .compactMap { ($0.rootViewController as? UINavigationController)?.viewControllers.first as? UIDocumentViewController }
-            .first?.document?.fileURL
+        func documents(in controller: UIViewController?) -> [UIDocumentViewController] {
+            guard let controller else { return [] }
+            return [controller as? UIDocumentViewController].compactMap { $0 }
+                + (controller.children + [controller.presentedViewController].compactMap { $0 }).flatMap { documents(in: $0) }
+        }
+        let all = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows).flatMap { documents(in: $0.rootViewController) }
+        let opened = all.compactMap { $0.document?.fileURL }.first
         #expect(opened?.lastPathComponent.hasPrefix("From Shortcuts") == true)
         if let opened { try? FileManager.default.removeItem(at: opened) }
     }
