@@ -135,9 +135,10 @@ public enum OfficeEncryption {
         guard let cipher = AESCipher(key: secret), locked.count >= 8 else { throw Failure.damaged }
 
         let body = [UInt8](locked)
-        var size = 0
-        for index in (0..<8).reversed() { size = size << 8 | Int(body[index]) }
-        guard size >= 0, size <= body.count - 8 else { throw Failure.damaged }
+        var length: UInt64 = 0
+        for index in (0..<8).reversed() { length = length << 8 | UInt64(body[index]) }
+        guard length <= UInt64(body.count - 8) else { throw Failure.damaged }
+        let size = Int(length)
         var out: [UInt8] = []
         out.reserveCapacity(body.count)
         var segment = 0
