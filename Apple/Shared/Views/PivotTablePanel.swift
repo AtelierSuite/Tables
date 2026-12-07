@@ -58,6 +58,7 @@ struct PivotTablePanel: View {
         form
             .navigationTitle("Pivot.Title")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(role: .cancel) { finish(nil) }
