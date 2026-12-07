@@ -907,6 +907,28 @@ struct WorkbookView: View {
         }
 
         let toEdge = press.modifiers.contains(.command)
+        if !isEditing {
+            switch press.key {
+            case .home, .end:
+                state.jumpToEnd(ofRow: press.key == .end, wholeSheet: toEdge, extending: extending, in: sheet)
+                return .handled
+            case .pageUp, .pageDown:
+                state.page(by: press.key == .pageDown ? 1 : -1, extending: extending, in: sheet)
+                return .handled
+            case .space where extending && !toEdge:
+                state.selectRowsOfSelection(in: sheet)
+                return .handled
+            case .space where press.modifiers.contains(.control):
+                state.selectColumnsOfSelection(in: sheet)
+                return .handled
+            // F2 edits the cell in place, as it does in Excel.
+            case KeyEquivalent(Character(UIKeyCommand.f2)) :
+                state.beginEditing(state.selectedAddress, in: document.workbook)
+                return .handled
+            default:
+                break
+            }
+        }
         switch press.key {
         case .upArrow where !isEditing && toEdge:
             state.moveToEdge(.up, extending: extending, in: sheet)
