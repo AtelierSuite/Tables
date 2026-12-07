@@ -43,6 +43,7 @@ struct WorkbookView: View {
                 .focusable(state.editingAddress == nil && !state.isFormulaBarActive)
                 .focusEffectDisabled()
                 .onKeyPress(action: handleKeyPress)
+                .focusedSceneValue(\.workbookContext, WorkbookCommandContext(document: $document, state: state))
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     #if os(iOS)
                     FloatingActionBar(

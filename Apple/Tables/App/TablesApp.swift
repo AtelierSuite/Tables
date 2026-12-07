@@ -10,6 +10,9 @@ struct TablesApp: App {
         #if os(macOS)
         .defaultSize(width: 1080, height: 720)
         #endif
+        #if os(iOS)
+        .commands { WorkbookCommands() }
+        #endif
 
         // An empty title, so the feature wall carries the header on its own.
         // With no title at all, the scene falls back to the app's name.
