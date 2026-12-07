@@ -114,6 +114,16 @@ struct SortFilterTests {
         #expect(levels == [SortKey(column: 3, isAscending: false)])
     }
 
+    @Test("Only the data panels that move cells need a table that lets them be moved")
+    func panelsThatMoveCells() {
+        for panel in [EditorPanel.errorChecking, .evaluateFormula, .dataTable, .scenarios, .goalSeek] {
+            #expect(!panel.movesCells)
+        }
+        for panel in [EditorPanel.textToColumns, .subtotals, .consolidate, .removeDuplicates] {
+            #expect(panel.movesCells)
+        }
+    }
+
     @Test("Rows sort by one column, text without regard to case, and the header stays")
     func sortsByOneColumn() throws {
         var book = workbook()
