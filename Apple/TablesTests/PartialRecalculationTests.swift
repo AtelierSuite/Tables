@@ -113,6 +113,15 @@ struct PartialRecalculationTests {
         #expect(book.sheets[0][at("C1")].value == .number(11))
     }
 
+    @Test("A volatile function passed by name is worked out every time")
+    func volatileByName() {
+        var book = workbook(["A1": "B1", "B1": "1", "C1": "=SUM(MAP(A1:A1,INDIRECT))"])
+        #expect(book.sheets[0][at("C1")].value == .number(1))
+        enter("5", "B1", in: &book)
+        settle(&book)
+        #expect(book.sheets[0][at("C1")].value == .number(5))
+    }
+
     @Test("Defined names and LET variables are followed to the cells behind them")
     func names() {
         var book = workbook(["A1": "2", "A2": "3"])

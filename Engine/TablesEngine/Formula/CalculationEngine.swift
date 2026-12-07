@@ -257,7 +257,7 @@ public final class CalculationEngine: FormulaContext {
                 if let target = index(reference.sheet) { add(reference.range, on: target) }
                 return true
             }
-            return true
+            return !Self.dynamicFunctions.contains(variable.uppercased())
         case .call(let name, let arguments):
             let upper = name.uppercased()
             let lowered = name.lowercased()
