@@ -575,6 +575,16 @@ struct SortFilterTests {
         #expect(try savedSheet(book).contains("<dynamicFilter type=\"aboveAverage\"/>"))
     }
 
+    @Test("Rows a dynamic filter hid when the file was saved come back if they pass now")
+    func dynamicFilterDropsStaleRows() throws {
+        let body = "<autoFilter ref=\"A1:B6\"><filterColumn colId=\"1\">"
+            + "<dynamicFilter type=\"aboveAverage\"/></filterColumn></autoFilter>"
+        var book = try XLSXReader.workbook(from: try cityPackage(body, hidden: [6]))
+        #expect(book.sheets[0].hiddenRows == [1, 2, 3])
+        book.sheets[0].clearFilterCriteria()
+        #expect(book.sheets[0].hiddenRows.isEmpty)
+    }
+
     @Test("The filter panel offers the dynamic filters without a value")
     func panelOffersDynamicFilters() {
         #expect(FilterConditionKind.thisMonth.criterion(for: "") == .dynamic(.thisMonth))

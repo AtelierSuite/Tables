@@ -137,6 +137,10 @@ extension Worksheet {
         preservedElements.remove(at: index)
         // Rows the file hides inside the filter count as the filter's, as Excel takes them.
         if filter.isEvaluable {
+            // What a filter that follows the calendar or the data hid when it was saved is stale by now.
+            if let rows = filter.dataRows, filter.columns.values.contains(where: { if case .dynamic = $0 { true } else { false } }) {
+                hiddenRows = hiddenRows.filter { !rows.contains($0) }
+            }
             filter.filteredRows = rowsFilteredOut(by: filter).filter { $0 < rowCount }
             hiddenRows.formUnion(filter.filteredRows)
         } else if let rows = filter.dataRows {
