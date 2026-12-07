@@ -24,6 +24,7 @@ export const SAVE_TYPES = {
   numbers: { descriptionKey: "Web.FileType.Numbers", mime: "application/vnd.apple.numbers", extension: ".numbers" },
   csv: { descriptionKey: "Web.FileType.CSV", mime: "text/csv", extension: ".csv" },
   tsv: { descriptionKey: "Web.FileType.TSV", mime: "text/tab-separated-values", extension: ".tsv" },
+  pdf: { descriptionKey: "Web.FileType.PDF", mime: "application/pdf", extension: ".pdf" },
 };
 
 export const canSaveInPlace = typeof window.showSaveFilePicker === "function";

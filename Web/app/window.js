@@ -12,6 +12,7 @@ import { dismissSheet } from "../design/sheets.js";
 import * as fonts from "./fonts.js";
 import { FormulaAssist } from "./formula-assist.js";
 import * as tools from "./tools.js";
+import * as print from "./print.js";
 
 const isApple = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 /** Tables for iPhone, iPad and Mac: one App Store listing, opened in the visitor's own storefront. */
@@ -358,6 +359,8 @@ export class WorkbookWindow {
         label: t(state?.flags?.workbookLocked ? "Protection.UnprotectWorkbook" : "Protection.ProtectWorkbook"), enabled: hasDocument,
         run: () => tools.showProtection(this, "workbook"),
       },
+      pageSetup: { label: t("Mac.Menu.PageSetup"), enabled: hasDocument, run: () => print.showPageSetup(this) },
+      print: { label: t("Mac.Menu.Print"), shortcut: shortcut("P"), enabled: hasDocument, run: () => print.printSheet(this) },
       find: { label: t("Mac.Menu.Find"), shortcut: shortcut("F"), enabled: hasDocument, run: () => tools.showFind(this) },
       edit: { label: t("CellMenu.Edit"), enabled: hasDocument, run: () => this.grid.beginEdit() },
       bold: { label: t("Toolbar.Bold"), shortcut: shortcut("B"), enabled: formatting.styles, checked: state?.style.bold, run: () => this.style({ toggle: "bold" }) },
@@ -541,8 +544,14 @@ export class WorkbookWindow {
       {
         label: t("Mac.Menu.ExportTo"),
         disabled: !this.document,
-        submenu: formats.map((format) => ({ label: exportLabels[format], action: () => this.exportAs(format) })),
+        submenu: [
+          ...formats.map((format) => ({ label: exportLabels[format], action: () => this.exportAs(format) })),
+          { separator: true },
+          { label: t("Web.Menu.Export.PDF"), action: () => this.exportPDF() },
+        ],
       },
+      { separator: true },
+      ...this.items("pageSetup", "print"),
     ];
   }
 
@@ -1440,7 +1449,7 @@ export class WorkbookWindow {
       const map = {
         n: event.shiftKey ? "newSheet" : "new", o: "open", s: event.shiftKey ? "saveAs" : "save", w: "close",
         z: event.shiftKey ? "redo" : "undo", y: "redo", b: "bold", i: "italic", u: "underline", t: "showFonts",
-        "=": "zoomIn", "+": "zoomIn", "-": "zoomOut", "0": "actualSize", a: "selectAll", f: "find", k: "link",
+        "=": "zoomIn", "+": "zoomIn", "-": "zoomOut", "0": "actualSize", a: "selectAll", f: "find", k: "link", p: "print",
       };
       const command = sizeKey ?? map[key];
       if (!command) return;
@@ -1676,6 +1685,16 @@ export class WorkbookWindow {
     try {
       const { result, payload } = await this.engine.call("save", { format, keep: true });
       await files.saveFileAs(payload, result.fileName, format);
+    } catch (error) {
+      this.showMessage(error.message, "error");
+    }
+  }
+
+  async exportPDF() {
+    if (!this.document) return;
+    try {
+      const bytes = await print.sheetPDF(this);
+      await files.saveFileAs(bytes, `${this.document.name.replace(/\.[^.]+$/, "")}.pdf`, "pdf");
     } catch (error) {
       this.showMessage(error.message, "error");
     }

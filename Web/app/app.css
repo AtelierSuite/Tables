@@ -492,6 +492,10 @@ body {
   text-align: end;
 }
 
+.app__tool-number {
+  width: 96px;
+}
+
 .app__tool-list-text {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -583,3 +587,30 @@ body {
 }
 
 .formula-assist__row[data-highlighted] .formula-assist__syntax { color: var(--ds-text-on-color); }
+
+/* MARK: - Printing */
+
+.app__print {
+  display: none;
+}
+
+@media print {
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  body > :not(.app__print) {
+    display: none !important;
+  }
+
+  .app__print {
+    display: block;
+  }
+
+  .app__print canvas {
+    display: block;
+    break-after: page;
+  }
+}
