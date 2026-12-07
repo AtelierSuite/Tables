@@ -19,6 +19,10 @@ struct WorkbookView: View {
     @State private var macroInput = ""
     @State private var isShowingDocumentProperties = false
     @State private var isShowingPageSetup = false
+    @State private var isSettingPassword = false
+    /// The workbook has just been swapped for the one a password unlocked,
+    /// which is no edit to undo.
+    @State private var isAdoptingFile = false
     #if os(iOS)
     @State private var sharedPDF: SharedPDF?
     #endif
@@ -100,7 +104,11 @@ struct WorkbookView: View {
         } message: { _ in
             Text("Macros.Confirm.Message")
         }
-        .toolbarTitleMenu { titleMenu }
+        .toolbarTitleMenu { if !document.isLocked { titleMenu } }
+        .modifier(DocumentPassword(
+            isLocked: document.isLocked, fileName: fileName, current: document.password,
+            isSetting: $isSettingPassword, unlock: unlock(with:), set: { document.password = $0 }
+        ))
         .sheet(isPresented: $isShowingDocumentProperties) {
             NavigationStack {
                 DocumentPropertiesPanel(properties: document.workbook.documentProperties) { edited in
@@ -357,6 +365,12 @@ struct WorkbookView: View {
             Button("TitleMenu.PageSetup", systemImage: "doc.badge.gearshape") {
                 isShowingPageSetup = true
             }
+            if !document.isImported {
+                Button("TitleMenu.Password", systemImage: document.password == nil ? "lock.open" : "lock") {
+                    isSettingPassword = true
+                }
+                .accessibilityIdentifier("setPassword")
+            }
         }
         #if os(iOS)
         Button("TitleMenu.Print", systemImage: "printer") { printSheet() }
@@ -371,7 +385,7 @@ struct WorkbookView: View {
         }
         .accessibilityIdentifier("exportPDF")
         #endif
-        if let fileURL, document.isNumbers {
+        if let fileURL, document.isNumbers || document.isImported && Self.isTemplate(fileURL) {
             Section {
                 Button("TitleMenu.SaveAsXLSX", systemImage: "square.and.arrow.down.on.square") {
                     saveCopy(besideFileAt: fileURL)
@@ -379,7 +393,9 @@ struct WorkbookView: View {
             }
         } else if let fileURL {
             Section {
-                ForEach(DocumentConversion.targets(for: fileURL)) { target in
+                ForEach(DocumentConversion.targets(for: fileURL).filter {
+                    !document.isImported || $0 == .workbook
+                }) { target in
                     Button(conversionTitle(for: target), systemImage: "arrow.triangle.2.circlepath") {
                         // An `.xlsx` has nowhere to keep macros; say so first.
                         if target == .workbook, document.workbook.hasMacros {
@@ -391,6 +407,26 @@ struct WorkbookView: View {
                 }
             }
         }
+    }
+
+    private static func isTemplate(_ url: URL) -> Bool {
+        ["xltx", "xltm"].contains(url.pathExtension.lowercased())
+    }
+
+    /// Opens a locked workbook, or says why it stays shut.
+    private func unlock(with password: String) -> String? {
+        var opened = document
+        do {
+            try opened.unlock(with: password)
+        } catch {
+            return error.localizedDescription
+        }
+        isAdoptingFile = true
+        document = opened
+        state.activeSheetID = opened.workbook.openingSheetID
+        state.adoptSavedZoom(in: opened.workbook)
+        state.refreshMetrics(in: opened.workbook)
+        return nil
     }
 
     private func conversionTitle(for target: DocumentConversion.Target) -> LocalizedStringKey {
@@ -411,6 +447,7 @@ struct WorkbookView: View {
                 state.errorMessage = error.localizedDescription
                 return
             }
+            document.finishImport()
             document.isPlainText = false
             document.isMacroEnabled = target == .macroEnabledWorkbook
             state.formatting = document.formatting(in: state.activeSheetID)
@@ -444,6 +481,17 @@ struct WorkbookView: View {
         if let reconciled = pendingReconciliation {
             pendingReconciliation = nil
             if reconciled == new { return }
+        }
+        if isAdoptingFile {
+            isAdoptingFile = false
+            return
+        }
+        // A file Tables only reads stays as it is until saved as a workbook.
+        if document.isImported, !new.differsOnlyInZoom(from: old) {
+            state.errorMessage = String(localized: "Import.ReadOnly")
+            pendingReconciliation = old
+            document.workbook = old
+            return
         }
         // An undo or redo puts back a workbook that was let through once already.
         guard !history.isRestoring(new) else { return history.record(from: old, to: new) }

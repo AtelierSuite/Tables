@@ -17,7 +17,7 @@ struct LegacyWorkbookTests {
     }
 
     /// A two-sheet workbook written record by record, as Excel 97 would.
-    private func book(version: Int = 0x0600, locked: Bool = false) throws -> Data {
+    func book(version: Int = 0x0600, locked: Bool = false) throws -> Data {
         let bof = { (kind: Int) in self.record(0x0809, self.u16(version) + self.u16(kind) + [UInt8](repeating: 0, count: 12)) }
         let eof = record(0x0A, [])
 

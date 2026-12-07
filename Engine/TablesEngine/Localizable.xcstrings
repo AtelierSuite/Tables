@@ -1996,6 +1996,181 @@
         }
       }
     },
+    "Import.Error.PasswordNeeded" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This workbook is protected with a password."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このブックはパスワードで保護されています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 통합 문서는 암호로 보호되어 있습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此工作簿受密码保护。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此活頁簿受密碼保護。"
+          }
+        }
+      }
+    },
+    "Import.Error.TooOld" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This workbook was saved by a version of Excel older than Excel 97. Save it again as .xlsx, then try again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このブックはExcel 97より前のバージョンで保存されています。.xlsxとして保存し直してから、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 통합 문서는 Excel 97 이전 버전에서 저장되었습니다. .xlsx로 다시 저장한 다음 다시 시도하십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此工作簿由早于 Excel 97 的版本存储。请将其重新存储为 .xlsx，然后再试一次。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此活頁簿由早於 Excel 97 的版本儲存。請將其重新儲存為 .xlsx，然後再試一次。"
+          }
+        }
+      }
+    },
+    "Import.Error.Unreadable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This file couldn’t be read as a workbook."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファイルをブックとして読み込めませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 파일을 통합 문서로 읽을 수 없습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法将此文件作为工作簿读取。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法將此檔案讀取為活頁簿。"
+          }
+        }
+      }
+    },
+    "Import.Error.UnsupportedLock" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This workbook is locked in a way Tables can’t open. Save it again from the app that made it, with a newer kind of password protection or none."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このブックはTablesで開けない方式でロックされています。作成したアプリで、新しい方式のパスワード保護を使うか保護なしで保存し直してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 통합 문서는 Tables에서 열 수 없는 방식으로 잠겨 있습니다. 문서를 만든 앱에서 최신 방식의 암호 보호를 사용하거나 보호 없이 다시 저장하십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此工作簿的锁定方式 Tables 无法打开。请在创建它的 App 中使用较新的密码保护方式或取消保护后重新存储。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此活頁簿的鎖定方式 Tables 無法打開。請在製作它的 App 中使用較新的密碼保護方式或取消保護後重新儲存。"
+          }
+        }
+      }
+    },
+    "Import.Error.WrongPassword" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "That password isn’t right."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パスワードが正しくありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "암호가 올바르지 않습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密码不正确。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密碼不正確。"
+          }
+        }
+      }
+    },
     "NumberFormat.Preset.Accounting" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -31,6 +31,17 @@ struct TablesDocument: FileDocument {
         set { file.isMacroEnabled = newValue }
     }
 
+    var password: String? {
+        get { file.password }
+        set { file.password = newValue }
+    }
+
+    var isLocked: Bool { file.isLocked }
+    var isImported: Bool { file.isImported }
+
+    mutating func unlock(with password: String) throws { try file.unlock(with: password) }
+    mutating func finishImport() { file.finishImport() }
+
     var numbersSource: NumbersSource? { file.numbersSource }
     var isNumbers: Bool { file.isNumbers }
     var unsupportedFeatures: UnsupportedFeatureReport { file.unsupportedFeatures }

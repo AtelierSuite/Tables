@@ -75,6 +75,7 @@ enum MainMenu {
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "Mac.Menu.Properties"),
                           #selector(WorkbookDocument.showDocumentProperties(_:)), "p", [.command, .option]))
+        menu.addItem(item(String(localized: "Mac.Menu.SetPassword"), #selector(WorkbookDocument.setPassword(_:))))
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "Mac.Menu.PageSetup"), #selector(NSDocument.runPageLayout(_:)),
                           "p", [.command, .shift]))

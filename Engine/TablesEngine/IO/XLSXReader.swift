@@ -8,8 +8,10 @@ public enum XLSXReader {
     }
 
     public static func workbook(from data: Data) throws -> Workbook {
-        let entries = try ZipArchive.entries(in: data)
+        try workbook(from: try ZipArchive.entries(in: data))
+    }
 
+    static func workbook(from entries: [String: Data]) throws -> Workbook {
         guard let workbookEntry = entries["xl/workbook.xml"] else {
             throw ReadError(message: "The workbook is missing its main part.")
         }

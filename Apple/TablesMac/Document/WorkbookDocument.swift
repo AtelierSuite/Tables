@@ -53,7 +53,10 @@ final class WorkbookDocument: NSDocument {
 
     override nonisolated func read(from fileWrapper: FileWrapper, ofType typeName: String) throws {
         guard let type = UTType(typeName) else { throw CocoaError(.fileReadUnsupportedScheme) }
-        let file = try WorkbookFile(file: fileWrapper, contentType: type)
+        let name = fileWrapper.preferredFilename ?? ""
+        let file = try WorkbookFile(file: fileWrapper, contentType: type) { wasWrong in
+            MainActor.assumeIsolated { Self.askForPassword(opening: name, wasWrong: wasWrong) }
+        }
         MainActor.assumeIsolated {
             self.file = file
             prepareSession()
@@ -81,12 +84,65 @@ final class WorkbookDocument: NSDocument {
         )
     }
 
+    /// Asks for the password a locked file opens with. Nil when the user gives up.
+    private static func askForPassword(opening name: String, wasWrong: Bool) -> String? {
+        let alert = NSAlert()
+        alert.messageText = String(format: String(localized: "Password.Open.Title"), name)
+        alert.informativeText = String(localized: wasWrong ? "Password.Open.Wrong" : "Password.Open.Message")
+        alert.addButton(withTitle: String(localized: "Password.Open.Confirm"))
+        alert.addButton(withTitle: String(localized: "Common.Cancel"))
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 22))
+        field.placeholderString = String(localized: "Protection.Password")
+        field.setAccessibilityIdentifier("openPassword")
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+    }
+
+    /// Sets, changes or takes away the password the workbook is saved with.
+    @objc func setPassword(_ sender: Any?) {
+        guard let window = windowControllers.first?.window else { return }
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Password.Set.Title")
+        alert.informativeText = String(localized: "Password.Set.Message")
+        alert.addButton(withTitle: String(localized: "Common.Done"))
+        alert.addButton(withTitle: String(localized: "Common.Cancel"))
+        let field = NSSecureTextField()
+        field.placeholderString = String(localized: "Password.Set.Placeholder")
+        field.stringValue = file.password ?? ""
+        field.setAccessibilityIdentifier("savePassword")
+        let again = NSSecureTextField()
+        again.placeholderString = String(localized: "Password.Set.Again")
+        again.stringValue = file.password ?? ""
+        let stack = NSStackView(views: [field, again])
+        stack.orientation = .vertical
+        stack.spacing = 6
+        field.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        again.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        stack.setFrameSize(stack.fittingSize)
+        alert.accessoryView = stack
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self else { return }
+            guard field.stringValue == again.stringValue else {
+                self.state.errorMessage = String(localized: "Password.Set.Mismatch")
+                return self.notify()
+            }
+            let password = field.stringValue.isEmpty ? nil : field.stringValue
+            guard password != self.file.password else { return }
+            self.file.password = password
+            self.updateChangeCount(.changeDone)
+        }
+    }
+
     override nonisolated func writableTypes(for saveOperation: NSDocument.SaveOperationType) -> [String] {
         // Tables can patch a Numbers document but can't make one, so Numbers
         // is offered only for the document a Numbers file was opened as.
         let isNumbers = MainActor.assumeIsolated { file.isNumbers }
         return super.writableTypes(for: saveOperation).filter { identifier in
-            guard let type = UTType(identifier), WorkbookFile.isNumbers(type) else { return true }
+            guard let type = UTType(identifier) else { return true }
+            guard !WorkbookFile.isImported(type) else { return false }
+            guard WorkbookFile.isNumbers(type) else { return true }
             return isNumbers && saveOperation != .saveAsOperation
         }
     }
@@ -100,6 +156,7 @@ final class WorkbookDocument: NSDocument {
     /// macros once a workbook becomes macro-enabled.
     private func fileTypeDidChange() {
         guard let fileType, let type = UTType(fileType), !file.isNumbers else { return }
+        if !WorkbookFile.isImported(type) { file.finishImport() }
         let isText = type.conforms(to: .commaSeparatedText) || type.conforms(to: .tabSeparatedText)
         file.isPlainText = isText
         file.isMacroEnabled = type.conforms(to: .macroEnabledWorkbook)
@@ -152,7 +209,8 @@ final class WorkbookDocument: NSDocument {
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         // Delimited text and Numbers documents have nowhere to keep them.
-        if item.action == #selector(showDocumentProperties(_:)) || item.action == #selector(runPageLayout(_:)) {
+        if item.action == #selector(showDocumentProperties(_:)) || item.action == #selector(runPageLayout(_:))
+            || item.action == #selector(setPassword(_:)) {
             return !file.isPlainText && !file.isNumbers
         }
         return super.validateUserInterfaceItem(item)

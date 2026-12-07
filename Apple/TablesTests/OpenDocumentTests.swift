@@ -6,7 +6,7 @@ import Testing
 struct OpenDocumentTests {
     private func at(_ name: String) -> CellAddress { CellAddress(a1: name)! }
 
-    private func package(_ tables: String, styles: String = "") throws -> Data {
+    func package(_ tables: String, styles: String = "") throws -> Data {
         let content = """
         <?xml version="1.0" encoding="UTF-8"?>
         <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" \
