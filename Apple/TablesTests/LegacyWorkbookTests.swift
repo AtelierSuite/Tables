@@ -168,4 +168,14 @@ struct LegacyWorkbookTests {
         #expect(sheet[at("A7")].value == .number(5))
         #expect(sheet.mergedRanges == [CellRange(start: at("A6"), end: at("B7"))])
     }
+
+    @Test("A record that counts more entries than it holds is read as far as it goes")
+    func overstatedCounts() throws {
+        let merges = record(0xE5, u16(0xFFFF) + u16(8) + u16(9) + u16(2) + u16(3))
+        let workbook = try XLSReader.workbook(from: try book(extra: merges, references: 0xFFFF))
+        #expect(workbook.sheets[0].mergedRanges == [
+            CellRange(start: at("A6"), end: at("B7")), CellRange(start: at("C9"), end: at("D10")),
+        ])
+        #expect(workbook.sheets[0][at("A2")].formula == "Second!$A$1*2")
+    }
 }

@@ -152,7 +152,7 @@ public enum XLSReader {
                         books[books.count - 1].names.append(record.text(at: 7, length: record.byte(6)).text)
                     }
                 case 0x17:
-                    for index in 0..<record.word(0) {
+                    for index in 0..<min(record.word(0), max(0, record.count - 2) / 6) {
                         externSheets.append((record.word(2 + index * 6), record.word(4 + index * 6), record.word(6 + index * 6)))
                     }
                 case 0x18: nameRecords.append(record)
@@ -402,7 +402,7 @@ public enum XLSReader {
                         end: CellAddress(row: record.word(2), column: record.byte(5)))
                     shared.append((range, record, record.type == 0x221))
                 case 0xE5:
-                    for index in 0..<record.word(0) {
+                    for index in 0..<min(record.word(0), max(0, record.count - 2) / 8) {
                         let at = 2 + index * 8
                         sheet.mergedRanges.append(CellRange(
                             start: CellAddress(row: record.word(at), column: record.word(at + 4)),
