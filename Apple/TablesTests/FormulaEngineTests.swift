@@ -39,6 +39,12 @@ struct CellAddressTests {
         }
     }
 
+    @Test("A word too long to be a column is not one")
+    func overlongColumnName() {
+        #expect(CellAddress.columnIndex("ZZZZZZZZZZZZZZZZZZZZ") == nil)
+        #expect(CellAddress(a1: "ZZZZZZZZZZZZZZZZZZZZ1") == nil)
+    }
+
     @Test("A1 references parse, including dollar anchors")
     func parsing() {
         #expect(CellAddress(a1: "A1") == CellAddress(row: 0, column: 0))
