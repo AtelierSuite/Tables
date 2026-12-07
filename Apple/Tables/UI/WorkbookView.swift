@@ -47,6 +47,16 @@ struct WorkbookView: View {
                 .focusEffectDisabled()
                 .onKeyPress(action: handleKeyPress)
                 .focusedSceneValue(\.workbookContext, WorkbookCommandContext(document: $document, state: state))
+                #if os(iOS)
+                .onChange(of: state.selection) { announceSelection() }
+                .onChange(of: state.editingAddress) { edited, now in
+                    // The cell just entered says what it came to.
+                    guard let edited, now == nil, UIAccessibility.isVoiceOverRunning else { return }
+                    let sheet = activeSheet
+                    AccessibilityNotification.Announcement(
+                        CellSpeech.description(of: sheet.displayedCell(at: edited), at: edited)).post()
+                }
+                #endif
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     #if os(iOS)
                     FloatingActionBar(
@@ -294,6 +304,12 @@ struct WorkbookView: View {
     #endif
 
     #if os(iOS)
+    private func announceSelection() {
+        guard UIAccessibility.isVoiceOverRunning, state.editingAddress == nil else { return }
+        AccessibilityNotification.Announcement(
+            CellSpeech.selection(state.selection, anchor: state.selectedAddress, in: activeSheet)).post()
+    }
+
     // MARK: - Printing
 
     private var printedName: String {

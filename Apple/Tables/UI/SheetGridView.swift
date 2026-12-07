@@ -33,6 +33,7 @@ struct SheetGridView: View {
     private let selectionHandleDiameter: Double = 18
 
     @State private var scrollPosition = ScrollPosition()
+    @Namespace private var rotorNamespace
     /// Where the pinch in progress began. Nil when no pinch is running.
     @State private var zoomAnchor: ZoomAnchor?
     /// The grid point the selection handle started from, in content coordinates.
@@ -378,12 +379,23 @@ struct SheetGridView: View {
                     hiddenColumns: sheet.hiddenColumns,
                     contents: contents(of: plan, in: sheet, drawing: drawing, metrics: metrics),
                     metrics: metrics,
-                    scheme: scheme
+                    scheme: scheme,
+                    rotor: rotorNamespace
                 )
                 .equatable()
             }
         }
         .frame(width: metrics.totalWidth, height: metrics.totalHeight, alignment: .topLeading)
+        .accessibilityRotor(Text("Grid.Rotor.Row")) {
+            ForEach(Array(visibleColumns), id: \.self) { column in
+                rotorEntry(CellAddress(row: state.selectedAddress.row, column: column), in: sheet)
+            }
+        }
+        .accessibilityRotor(Text("Grid.Rotor.Column")) {
+            ForEach(Array(visibleRows), id: \.self) { row in
+                rotorEntry(CellAddress(row: row, column: state.selectedAddress.column), in: sheet)
+            }
+        }
         .contentShape(.rect)
         .onTapGesture(coordinateSpace: .local) { point in
             // SwiftUI hands a tap to a view the finger only came near, and the
@@ -1159,6 +1171,13 @@ struct SheetGridView: View {
             .accessibilityIdentifier("dataValidationInputMessage")
             .offset(x: frame.minX + 10, y: frame.maxY + 8)
         }
+    }
+
+    /// A stop on the row or column rotor: a cell of the selected cell's row or column.
+    private func rotorEntry(_ address: CellAddress, in sheet: Worksheet) -> AccessibilityRotorEntry<CellAddress> {
+        AccessibilityRotorEntry(
+            Text(verbatim: CellSpeech.description(of: sheet.displayedCell(at: address), at: address)),
+            id: address, in: rotorNamespace)
     }
 
     /// The trace arrows and error marks on the sheet in view.

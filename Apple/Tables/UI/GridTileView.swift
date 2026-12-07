@@ -107,6 +107,8 @@ struct GridTileView: View, Equatable {
     let contents: TileContents
     let metrics: SheetMetrics
     let scheme: ColorScheme
+    /// Where the grid's row and column rotors find this tile's cells.
+    var rotor: Namespace.ID?
 
     nonisolated static func == (lhs: GridTileView, rhs: GridTileView) -> Bool {
         lhs.rows == rhs.rows && lhs.columns == rhs.columns
@@ -192,8 +194,24 @@ struct GridTileView: View, Equatable {
             .accessibilityLabel(hasComment
                 ? String(format: Self.commentedLabelFormat, Self.description(of: cell, at: address))
                 : Self.description(of: cell, at: address))
+            .accessibilityHint(CellSpeech.formulaHint(for: cell) ?? "")
             .accessibilityAddTraits(.isButton)
             .accessibilityRespondsToUserInteraction(true)
+            .modifier(RotorEntry(address: address, rotor: rotor))
+    }
+
+    /// Makes a cell one the grid's rotors can move to.
+    private struct RotorEntry: ViewModifier {
+        let address: CellAddress
+        let rotor: Namespace.ID?
+
+        func body(content: Content) -> some View {
+            if let rotor {
+                content.accessibilityRotorEntry(id: address, in: rotor)
+            } else {
+                content
+            }
+        }
     }
 
     /// The two cell labels, looked up once rather than per cell: a bundle
