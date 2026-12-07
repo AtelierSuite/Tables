@@ -237,6 +237,19 @@ test("finishes typing from the column and flash fills from an example", () => {
   assert.equal(response.ok, false);
 });
 
+test("describes the cells around the active one for the accessible grid", () => {
+  call("new", { name: "Read" });
+  call("commit", { row: 0, column: 0, text: "Total" });
+  call("commit", { row: 1, column: 0, text: "=1+2" });
+  call("selectRange", { row: 1, column: 0, endRow: 1, endColumn: 0 });
+  const { result } = call("cellTexts");
+  assert.equal(result.row, 0);
+  assert.equal(result.names[0], "A");
+  assert.equal(result.rows[0].texts[0], "Total");
+  assert.equal(result.rows[1].texts[0], "3");
+  assert.equal(result.formula, "=1+2");
+});
+
 for (const path of process.argv.slice(2)) {
   const name = path.split("/").pop();
   test(`opens ${name}`, () => {

@@ -90,6 +90,8 @@ export class GridView extends EventTarget {
     root.innerHTML = `
       <div class="grid__scroller" tabindex="-1"><div class="grid__spacer"></div></div>
       <canvas class="grid__canvas" aria-hidden="true"></canvas>
+      <div class="grid__aria ds-visually-hidden" role="grid"></div>
+      <div class="grid__live ds-visually-hidden" aria-live="polite"></div>
       <textarea class="grid__editor" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Cell"></textarea>
       <button class="ds-button ds-button--ghost ds-button--icon ds-button--xs grid__add grid__add--row" aria-label="Add Row" title="Add Row" tabindex="-1">
         <svg class="ds-icon" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5"/></svg>
@@ -102,6 +104,10 @@ export class GridView extends EventTarget {
     this.canvas = root.querySelector(".grid__canvas");
     this.editor = root.querySelector(".grid__editor");
     this.assist = new FormulaAssist(this.editor);
+    this.aria = root.querySelector(".grid__aria");
+    this.live = root.querySelector(".grid__live");
+    this.t = options.t;
+    this.aria.ariaLabel = options.t("Mac.Menu.Table");
     this.addRowButton = root.querySelector(".grid__add--row");
     this.addColumnButton = root.querySelector(".grid__add--column");
     this.ctx = this.canvas.getContext("2d");
@@ -120,11 +126,15 @@ export class GridView extends EventTarget {
       this.updateSpacer();
       this.requestDraw();
     });
-    engine.addEventListener("content", () => this.requestDraw());
+    engine.addEventListener("content", () => {
+      this.requestDraw();
+      this.scheduleAria();
+    });
     engine.addEventListener("state", (event) => {
       if (this.unfocused && this.unfocused !== selectionKey(event.detail)) this.unfocused = null;
       this.syncEditor();
       this.requestDraw();
+      this.scheduleAria();
     });
 
     this.bindPointer();
@@ -1120,6 +1130,71 @@ export class GridView extends EventTarget {
 
   syncEditor() {
     if (!this.editing) this.positionEditor();
+  }
+
+  scheduleAria() {
+    clearTimeout(this.ariaTimer);
+    this.ariaTimer = setTimeout(() => this.syncAria(), 120);
+  }
+
+  /** Mirrors the cells around the active one as an ARIA grid, and says the active cell when it changes. */
+  async syncAria() {
+    const state = this.engine.state;
+    if (!state || this.metrics?.layout.chart) {
+      this.aria.replaceChildren();
+      return;
+    }
+    const found = await this.engine.call("cellTexts").catch(() => null);
+    if (!found || this.engine.state !== state) return;
+    const [activeRow, activeColumn, endRow, endColumn] = state.selection;
+    const [row, column] = state.active;
+    const describe = (name, text) => (text ? this.t("Grid.Cell.Accessibility.Value", name, text) : this.t("Grid.Cell.Accessibility.Empty", name));
+    const lines = [];
+    let spoken = "";
+    const header = document.createElement("div");
+    header.setAttribute("role", "row");
+    for (const name of found.names) {
+      const cell = document.createElement("div");
+      cell.setAttribute("role", "columnheader");
+      cell.textContent = name;
+      header.append(cell);
+    }
+    lines.push(header);
+    for (const entry of found.rows) {
+      const line = document.createElement("div");
+      line.setAttribute("role", "row");
+      line.setAttribute("aria-rowindex", entry.row + 1);
+      const number = document.createElement("div");
+      number.setAttribute("role", "rowheader");
+      number.textContent = entry.row + 1;
+      line.append(number);
+      entry.texts.forEach((text, offset) => {
+        const at = found.column + offset;
+        const cell = document.createElement("div");
+        cell.setAttribute("role", "gridcell");
+        cell.setAttribute("aria-colindex", at + 1);
+        const selected = entry.row >= Math.min(activeRow, endRow) && entry.row <= Math.max(activeRow, endRow)
+          && at >= Math.min(activeColumn, endColumn) && at <= Math.max(activeColumn, endColumn);
+        cell.setAttribute("aria-selected", selected);
+        const label = describe(`${found.names[offset]}${entry.row + 1}`, text);
+        cell.setAttribute("aria-label", label);
+        cell.textContent = text;
+        if (entry.row === row && at === column) {
+          cell.id = "grid-active-cell";
+          spoken = found.formula ? `${label}, ${this.t("Grid.Cell.Accessibility.Formula", found.formula)}` : label;
+        }
+        line.append(cell);
+      });
+      lines.push(line);
+    }
+    this.aria.setAttribute("aria-rowcount", this.metrics.layout.rows ?? -1);
+    this.aria.setAttribute("aria-colcount", this.metrics.layout.columns ?? -1);
+    this.aria.replaceChildren(...lines);
+    if (spoken && !this.editing) {
+      this.editor.ariaLabel = spoken;
+      if (spoken !== this.spoken) this.live.textContent = spoken;
+    }
+    this.spoken = spoken;
   }
 
   /** Keeps the editor over the active cell; hidden, but focused, while not editing, so typing and IME input start an edit. */

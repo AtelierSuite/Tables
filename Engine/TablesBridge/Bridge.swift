@@ -171,6 +171,20 @@ final class Bridge {
                 if let family = cell.style.displayFontName { entry["ff"] = family }
                 return entry
             }
+        case "cellTexts":
+            // What the cells around the active one show, for the page's accessible grid.
+            let sheet = session.activeSheet
+            let active = session.selectedAddress
+            let rows = max(0, active.row - 8)...min(max(0, sheet.rowCount - 1), active.row + 8)
+            let columns = max(0, active.column - 4)...min(max(0, sheet.columnCount - 1), active.column + 4)
+            return [
+                "row": rows.lowerBound, "column": columns.lowerBound,
+                "names": columns.map { CellAddress.columnName($0) },
+                "formula": sheet[active].formula.map { "=" + $0 } ?? "",
+                "rows": rows.filter { !sheet.hiddenRows.contains($0) }.map { row -> [String: Any] in
+                    ["row": row, "texts": columns.map { CellFormatter.displayText(for: sheet.displayedCell(at: CellAddress(row: row, column: $0))) }]
+                },
+            ]
         case "merge": session.mergeSelection()
         case "unmerge": session.unmergeSelection()
         case "freeze":
