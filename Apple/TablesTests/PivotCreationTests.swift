@@ -104,4 +104,46 @@ struct PivotCreationTests {
         #expect(workbook.sheets.count == 1)
         #expect(workbook.pivotTables.isEmpty)
     }
+
+    @Test("Values are shown as their share of the grand, row or column total")
+    func shares() throws {
+        var (workbook, id) = try pivoted()
+        let made = try #require(workbook.pivotTable(id))
+        let cache = try #require(workbook.pivotCache(made.cacheID))
+        try workbook.updatePivotTable(id) { pivot in
+            pivot.place(field: 0, in: .rows)
+            pivot.place(field: 1, in: .columns)
+            pivot.place(field: 2, in: .values, cache: cache)
+            pivot.dataFields[0].share = .ofTotal
+        }
+        // Row Labels | Apples | Pears | Grand Total, from A4.
+        var sheet = workbook.sheets[1]
+        #expect(sheet[at("B5")].value == .number(0.2))
+        #expect(sheet[at("D5")].value == .number(0.3))
+        #expect(sheet[at("D7")].value == .number(1))
+        #expect(sheet[at("B5")].style.numberFormat == "0.00%")
+
+        try workbook.updatePivotTable(id) { $0.dataFields[0].share = .ofRow }
+        sheet = workbook.sheets[1]
+        #expect(sheet[at("B5")].value == .number(10.0 / 15))
+        #expect(sheet[at("D5")].value == .number(1))
+
+        try workbook.updatePivotTable(id) { $0.dataFields[0].share = .ofColumn }
+        sheet = workbook.sheets[1]
+        #expect(sheet[at("B5")].value == .number(10.0 / 30))
+        #expect(sheet[at("B7")].value == .number(1))
+
+        try workbook.updatePivotTable(id) { $0.dataFields[0].share = nil }
+        sheet = workbook.sheets[1]
+        #expect(sheet[at("B5")].value == .number(10))
+        #expect(sheet[at("B5")].style.numberFormat != "0.00%")
+
+        let reopened = try XLSXReader.workbook(from: try XLSXWriter.data(from: {
+            var shared = workbook
+            try shared.updatePivotTable(id) { $0.dataFields[0].share = .ofTotal }
+            return shared
+        }()))
+        #expect(reopened.pivotTables.first?.dataFields.first?.share == .ofTotal)
+        #expect(reopened.pivotTables.first.flatMap { reopened.pivotRefreshBlocker(for: $0) } == nil)
+    }
 }

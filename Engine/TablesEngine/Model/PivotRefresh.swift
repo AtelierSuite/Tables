@@ -49,6 +49,8 @@ public struct PivotLayout: Hashable, Sendable {
     public var firstDataColumn: Int
     public var rowItems: [PivotParts.AxisItem]
     public var columnItems: [PivotParts.AxisItem]
+    /// The value field each column of values is for.
+    public var valueFields: [Int] = []
 
     public var rowCount: Int { cells.count }
     public var columnCount: Int { cells.first?.count ?? 0 }
@@ -134,7 +136,7 @@ extension PivotTable {
         guard case .worksheet = cache.source else { return .externalSource }
         if cache.fields.contains(where: \.isDerived) { return .unsupported(.calculatedFields) }
         if rowFields.contains(Self.valuesField) { return .unsupported(.valuesOnRows) }
-        if dataFields.contains(where: { $0.showDataAs != nil }) { return .unsupported(.showValuesAs) }
+        if dataFields.contains(where: { $0.showDataAs != nil && $0.share == nil }) { return .unsupported(.showValuesAs) }
         let placed = rowFields + columnFields
         if placed.contains(where: { fields.indices.contains($0) && fields[$0].hasCustomSubtotals }) {
             return .unsupported(.customSubtotals)
@@ -404,12 +406,27 @@ extension PivotTable {
             guard line.hasValues, valueCount > 0 else { continue }
             for (column, entry) in entries.enumerated() {
                 guard let cell = totals[Key(row: line.path, column: entry.path)] else { continue }
-                cells[row][labelColumns + column] = cell[entry.dataIndex].result(dataFields[entry.dataIndex].aggregation)
+                let data = dataFields[entry.dataIndex]
+                let value = cell[entry.dataIndex].result(data.aggregation)
+                guard let share = data.share else {
+                    cells[row][labelColumns + column] = value
+                    continue
+                }
+                let whole: Key
+                switch share {
+                case .ofTotal: whole = Key(row: [], column: [])
+                case .ofRow: whole = Key(row: line.path, column: [])
+                case .ofColumn: whole = Key(row: [], column: entry.path)
+                }
+                guard let part = value.number,
+                      let total = totals[whole]?[entry.dataIndex].result(data.aggregation).number else { continue }
+                cells[row][labelColumns + column] = total == 0 ? .error(CellError.divideByZero.rawValue) : .number(part / total)
             }
         }
         return PivotLayout(
             cells: cells, firstHeaderRow: m == 0 && valueCount > 1 ? 0 : 1, firstDataRow: headerRows,
-            firstDataColumn: labelColumns, rowItems: lines.map(\.item), columnItems: entries.map(\.item))
+            firstDataColumn: labelColumns, rowItems: lines.map(\.item), columnItems: entries.map(\.item),
+            valueFields: entries.map(\.dataIndex))
     }
 }
 
@@ -731,12 +748,15 @@ extension Workbook {
         pivot.firstDataRow = layout.firstDataRow
         pivot.firstDataColumn = layout.firstDataColumn
 
-        var writes: [(address: CellAddress, value: PivotValue, isData: Bool)] = []
+        var writes: [(address: CellAddress, value: PivotValue, isData: Bool, isShare: Bool)] = []
         for (row, values) in layout.cells.enumerated() {
             for (column, value) in values.enumerated() {
-                writes.append((
-                    CellAddress(row: origin.row + row, column: origin.column + column), value,
-                    row >= layout.firstDataRow && column >= layout.firstDataColumn))
+                let isData = row >= layout.firstDataRow && column >= layout.firstDataColumn
+                let field = column - layout.firstDataColumn
+                let isShare = isData && layout.valueFields.indices.contains(field)
+                    && pivot.dataFields.indices.contains(layout.valueFields[field])
+                    && pivot.dataFields[layout.valueFields[field]].share != nil
+                writes.append((CellAddress(row: origin.row + row, column: origin.column + column), value, isData, isShare))
             }
         }
         var cleared = [old.location]
@@ -751,8 +771,8 @@ extension Workbook {
                 } else {
                     shown = field.items.contains(where: \.isHidden) ? "(Multiple Items)" : "(All)"
                 }
-                writes.append((CellAddress(row: row, column: origin.column), .text(field.name), false))
-                writes.append((CellAddress(row: row, column: origin.column + 1), .text(shown), false))
+                writes.append((CellAddress(row: row, column: origin.column), .text(field.name), false, false))
+                writes.append((CellAddress(row: row, column: origin.column + 1), .text(shown), false, false))
             }
         }
 
@@ -790,6 +810,14 @@ extension Workbook {
             cell.value = write.value.cellValue
             cell.formula = nil
             if write.isData, let template, cell.style.isDefault { cell.style = template }
+            // A share of a total reads as a percentage, and a value that
+            // stopped being one as the number it is.
+            if write.isShare {
+                cell.style.numberFormat = PivotTable.shareFormat
+            } else if write.isData, cell.style.numberFormat == PivotTable.shareFormat {
+                cell.style.numberFormat = template?.numberFormat == PivotTable.shareFormat
+                    ? CellStyle().numberFormat : template?.numberFormat ?? CellStyle().numberFormat
+            }
             if case .date = write.value, !CellFormatter.isDateFormat(cell.style.numberFormat) {
                 cell.style.numberFormat = dateFormat
             }
