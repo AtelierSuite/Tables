@@ -431,6 +431,76 @@ struct SortFilterTests {
         #expect(try savedSheet(book).contains(body))
     }
 
+    @Test("Above and below average are measured against the column's numbers")
+    func filtersAgainstTheAverage() {
+        var book = workbook()
+        book.sheets[0].setAutoFilter(on: range("A1:C6"))
+        book.sheets[0].setFilter(.dynamic(.aboveAverage), forColumn: 2)
+        // 30, 10, 20, 40 average 25; the blank is neither above nor below.
+        #expect(book.sheets[0].hiddenRows == [2, 3, 5])
+        book.sheets[0].setFilter(.dynamic(.belowAverage), forColumn: 2)
+        #expect(book.sheets[0].hiddenRows == [1, 4, 5])
+    }
+
+    @Test("A date filter's period is counted from today")
+    func dynamicDatePeriods() {
+        // Wednesday 9 December 2026.
+        let today = FormulaDates.serial(year: 2026, month: 12, day: 9)
+        func period(_ kind: DynamicFilter) -> [String]? {
+            kind.period(today: today).map { period in
+                [period.lowerBound, period.upperBound - 1].map {
+                    let date = FormulaDates.components(fromSerial: $0)
+                    return "\(date.year)-\(date.month)-\(date.day)"
+                }
+            }
+        }
+        #expect(period(.today) == ["2026-12-9", "2026-12-9"])
+        #expect(period(.yesterday) == ["2026-12-8", "2026-12-8"])
+        #expect(period(.tomorrow) == ["2026-12-10", "2026-12-10"])
+        #expect(period(.thisWeek) == ["2026-12-6", "2026-12-12"])
+        #expect(period(.lastWeek) == ["2026-11-29", "2026-12-5"])
+        #expect(period(.nextWeek) == ["2026-12-13", "2026-12-19"])
+        #expect(period(.thisMonth) == ["2026-12-1", "2026-12-31"])
+        #expect(period(.lastMonth) == ["2026-11-1", "2026-11-30"])
+        #expect(period(.nextMonth) == ["2027-1-1", "2027-1-31"])
+        #expect(period(.thisQuarter) == ["2026-10-1", "2026-12-31"])
+        #expect(period(.lastQuarter) == ["2026-7-1", "2026-9-30"])
+        #expect(period(.nextQuarter) == ["2027-1-1", "2027-3-31"])
+        #expect(period(.thisYear) == ["2026-1-1", "2026-12-31"])
+        #expect(period(.lastYear) == ["2025-1-1", "2025-12-31"])
+        #expect(period(.nextYear) == ["2027-1-1", "2027-12-31"])
+        #expect(period(.yearToDate) == ["2026-1-1", "2026-12-9"])
+        #expect(period(.march) == nil)
+    }
+
+    @Test("A date filter shows the rows whose dates fall in its period")
+    func filtersByDatePeriod() {
+        var book = workbook(["A1": "When", "A2": "2026-12-09", "A3": "2026-11-30", "A4": "2025-03-14", "A5": "soon"])
+        book.sheets[0].setAutoFilter(on: range("A1:A5"))
+        let today = FormulaDates.serial(year: 2026, month: 12, day: 9)
+        func hidden(_ kind: DynamicFilter) -> Set<Int> {
+            var filter = book.sheets[0].autoFilter!
+            filter.columns[0] = .dynamic(kind)
+            return book.sheets[0].rowsFilteredOut(by: filter, today: today)
+        }
+        #expect(hidden(.today) == [2, 3, 4])
+        #expect(hidden(.lastMonth) == [1, 3, 4])
+        #expect(hidden(.thisYear) == [3, 4])
+        #expect(hidden(.march) == [1, 2, 4])
+        #expect(hidden(.firstQuarter) == [1, 2, 4])
+        #expect(hidden(.fourthQuarter) == [3, 4])
+    }
+
+    @Test("A dynamic filter in a file is applied and written back")
+    func readsDynamicFilter() throws {
+        let body = "<autoFilter ref=\"A1:B6\"><filterColumn colId=\"1\">"
+            + "<dynamicFilter type=\"aboveAverage\" val=\"2\"/></filterColumn></autoFilter>"
+        let book = try XLSXReader.workbook(from: try cityPackage(body, hidden: []))
+        #expect(book.sheets[0].autoFilter?.columns[1] == .dynamic(.aboveAverage))
+        #expect(book.sheets[0].autoFilter?.isEvaluable == true)
+        #expect(try savedSheet(book).contains("<dynamicFilter type=\"aboveAverage\"/>"))
+    }
+
     @Test("A filter Tables cannot work out keeps the file's hidden rows and its XML")
     func keepsUnknownCriteria() throws {
         let body = "<autoFilter ref=\"A1:B6\"><filterColumn colId=\"1\">"

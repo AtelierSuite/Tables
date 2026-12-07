@@ -67,8 +67,10 @@ public struct AutoFilter: Hashable, Sendable {
         case conditions(Condition, Condition? = nil, matchesBoth: Bool = false)
         /// The largest or smallest values: so many of them, or so many percent.
         case top(count: Double, isPercent: Bool = false, isBottom: Bool = false)
-        /// A filter Tables does not work out — by colour, by icon, or by a
-        /// moving date — kept as the file had it.
+        /// Values set against the column's average, or dates against today.
+        case dynamic(DynamicFilter)
+        /// A filter Tables does not work out — by colour or by icon — kept
+        /// as the file had it.
         case kept(xml: String)
     }
 
@@ -89,6 +91,87 @@ public struct AutoFilter: Hashable, Sendable {
     /// Whether every criterion is one Tables can work out for itself.
     public var isEvaluable: Bool {
         columns.values.allSatisfy { if case .kept = $0 { false } else { true } }
+    }
+}
+
+/// A filter that moves with the data or the calendar: above or below the
+/// column's average, or dates in a period counted from today. The raw values
+/// are OOXML's.
+public enum DynamicFilter: String, CaseIterable, Hashable, Sendable {
+    case aboveAverage, belowAverage
+    case yesterday, today, tomorrow
+    case lastWeek, thisWeek, nextWeek
+    case lastMonth, thisMonth, nextMonth
+    case lastQuarter, thisQuarter, nextQuarter
+    case lastYear, thisYear, nextYear
+    case yearToDate
+    case firstQuarter = "Q1", secondQuarter = "Q2", thirdQuarter = "Q3", fourthQuarter = "Q4"
+    case january = "M1", february = "M2", march = "M3", april = "M4", may = "M5", june = "M6"
+    case july = "M7", august = "M8", september = "M9", october = "M10", november = "M11", december = "M12"
+
+    /// The month of a filter for one month of any year, or the first month
+    /// of one for a quarter of any year.
+    private var recurringMonths: ClosedRange<Int>? {
+        let months: [DynamicFilter] = [
+            .january, .february, .march, .april, .may, .june,
+            .july, .august, .september, .october, .november, .december,
+        ]
+        if let index = months.firstIndex(of: self) { return (index + 1)...(index + 1) }
+        let quarters: [DynamicFilter] = [.firstQuarter, .secondQuarter, .thirdQuarter, .fourthQuarter]
+        if let index = quarters.firstIndex(of: self) { return (index * 3 + 1)...(index * 3 + 3) }
+        return nil
+    }
+
+    /// The serials the filter lets through when today is `today`, from the
+    /// first up to but not including the last; nil for a filter that is not
+    /// one stretch of days.
+    public func period(today: Double) -> Range<Double>? {
+        let day = today.rounded(.down)
+        let date = FormulaDates.components(fromSerial: day)
+        func month(_ offset: Int, count: Int = 1) -> Range<Double> {
+            FormulaDates.serial(year: date.year, month: date.month + offset, day: 1)
+                ..< FormulaDates.serial(year: date.year, month: date.month + offset + count, day: 1)
+        }
+        func year(_ offset: Int) -> Range<Double> {
+            FormulaDates.serial(year: date.year + offset, month: 1, day: 1)
+                ..< FormulaDates.serial(year: date.year + offset + 1, month: 1, day: 1)
+        }
+        // Weeks run Sunday to Saturday, as Excel's do.
+        let sunday = day - Double(FormulaDates.weekday(ofSerial: day) - 1)
+        let quarterStart = -((date.month - 1) % 3)
+        switch self {
+        case .yesterday: return (day - 1)..<day
+        case .today: return day..<(day + 1)
+        case .tomorrow: return (day + 1)..<(day + 2)
+        case .lastWeek: return (sunday - 7)..<sunday
+        case .thisWeek: return sunday..<(sunday + 7)
+        case .nextWeek: return (sunday + 7)..<(sunday + 14)
+        case .lastMonth: return month(-1)
+        case .thisMonth: return month(0)
+        case .nextMonth: return month(1)
+        case .lastQuarter: return month(quarterStart - 3, count: 3)
+        case .thisQuarter: return month(quarterStart, count: 3)
+        case .nextQuarter: return month(quarterStart + 3, count: 3)
+        case .lastYear: return year(-1)
+        case .thisYear: return year(0)
+        case .nextYear: return year(1)
+        case .yearToDate: return FormulaDates.serial(year: date.year, month: 1, day: 1)..<(day + 1)
+        default: return nil
+        }
+    }
+
+    /// Whether a number passes, given the column's numbers; nil when none could.
+    func values(among numbers: [Double], today: Double) -> ((Double) -> Bool)? {
+        switch self {
+        case .aboveAverage, .belowAverage:
+            guard !numbers.isEmpty else { return nil }
+            let average = numbers.reduce(0, +) / Double(numbers.count)
+            return self == .aboveAverage ? { $0 > average } : { $0 < average }
+        default:
+            if let period = period(today: today) { return { period.contains($0) } }
+            guard let months = recurringMonths else { return nil }
+            return { $0 >= 1 && months.contains(FormulaDates.components(fromSerial: $0).month) }
+        }
     }
 }
 
@@ -167,7 +250,7 @@ extension AutoFilter {
 
 extension Worksheet {
     /// The rows of the filter's range that its columns turn away.
-    func rowsFilteredOut(by filter: AutoFilter) -> Set<Int> {
+    func rowsFilteredOut(by filter: AutoFilter, today: Double = FormulaDates.today()) -> Set<Int> {
         guard let rows = filter.dataRows else { return [] }
         var hidden: Set<Int> = []
         for (offset, criterion) in filter.columns {
@@ -208,6 +291,18 @@ extension Worksheet {
                 for row in rows where !hidden.contains(row) {
                     guard let limit, case .number(let value) = cell(row).value,
                           isBottom ? value <= limit : value >= limit else {
+                        hidden.insert(row)
+                        continue
+                    }
+                }
+            case .dynamic(let kind):
+                let numbers = rows.compactMap { row -> Double? in
+                    if case .number(let value) = cell(row).value { return value }
+                    return nil
+                }
+                let passing = kind.values(among: numbers, today: today)
+                for row in rows where !hidden.contains(row) {
+                    guard let passing, case .number(let value) = cell(row).value, passing(value) else {
                         hidden.insert(row)
                         continue
                     }

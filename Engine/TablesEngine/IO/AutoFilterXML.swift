@@ -58,6 +58,8 @@ extension AutoFilter {
             return .top(
                 count: count, isPercent: ["1", "true"].contains(element.attribute("percent") ?? ""),
                 isBottom: ["0", "false"].contains(element.attribute("top") ?? ""))
+        case "dynamicFilter":
+            return element.attribute("type").flatMap(DynamicFilter.init(rawValue:)).map { .dynamic($0) }
         default:
             return nil
         }
@@ -114,6 +116,10 @@ extension AutoFilter {
             if isBottom { xml += " top=\"0\"" }
             if isPercent { xml += " percent=\"1\"" }
             return xml + " val=\"\(CellValue.plainNumberString(count))\"/>"
+        case .dynamic(let kind):
+            // Without the values Excel caches beside the type: it works
+            // them out again when the filter is reapplied.
+            return "<dynamicFilter type=\"\(kind.rawValue)\"/>"
         case .kept(let xml):
             return xml
         }
