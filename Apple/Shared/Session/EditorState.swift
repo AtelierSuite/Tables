@@ -14,6 +14,7 @@ enum EditorPanel: String, Identifiable, Hashable {
     case sort
     case filter
     case names
+    case goalSeek
 
     var id: String { rawValue }
 
@@ -29,6 +30,7 @@ enum EditorPanel: String, Identifiable, Hashable {
         case .sort: return String(localized: "Panel.Sort.Title")
         case .filter: return String(localized: "Panel.Filter.Title")
         case .names: return String(localized: "Panel.Names.Title")
+        case .goalSeek: return String(localized: "Panel.GoalSeek.Title")
         }
     }
 }

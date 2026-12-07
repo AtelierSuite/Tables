@@ -260,6 +260,7 @@ struct WorkbookView: View {
         case .sort: SortPanel(workbook: workbook, state: state)
         case .filter: FilterPanel(workbook: workbook, state: state)
         case .names: NamesPanel(workbook: workbook, state: state)
+        case .goalSeek: GoalSeekPanel(workbook: workbook, state: state)
         }
     }
 
@@ -267,7 +268,7 @@ struct WorkbookView: View {
     /// Formatting panels stay at half height so the cells they change stay in view.
     private func panelDetents(_ panel: EditorPanel) -> Set<PresentationDetent> {
         switch panel {
-        case .format, .numberFormat, .rowsAndColumns: return [.medium]
+        case .format, .numberFormat, .rowsAndColumns, .goalSeek: return [.medium]
         case .functions, .chart, .comment, .find, .sort, .filter, .names: return [.medium, .large]
         }
     }
@@ -494,6 +495,14 @@ struct WorkbookView: View {
                         state.presentedPanel = .names
                     }
                     .accessibilityIdentifier("names")
+                }
+            }
+            if !activeSheet.isChartSheet {
+                Section {
+                    Button("Toolbar.GoalSeek", systemImage: "scope") {
+                        state.presentedPanel = .goalSeek
+                    }
+                    .accessibilityIdentifier("goalSeek")
                 }
             }
             Section {

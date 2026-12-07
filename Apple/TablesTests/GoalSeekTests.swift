@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import Tables
 @testable import TablesEngine
 
 /// Goal Seek: changing one input until a formula comes to a wanted value.
@@ -85,5 +86,25 @@ struct GoalSeekTests {
             try book.goalSeek(formula: address("B3"), target: 1, changing: address("A1"), onSheetAt: 0)
         }
         #expect(number("A1", in: book) == 1)
+    }
+
+    @MainActor
+    @Test("The panel's text is read, sought and answered in words")
+    func panel() {
+        var book = workbook(["A1": "1", "B1": "=A1*3+6"])
+        let state = EditorState()
+        state.activeSheetID = book.sheets[0].id
+        state.selection = CellRange(address("B1"))
+        #expect(state.goalSeekDefaults(in: book) == ("B1", ""))
+        state.selection = CellRange(address("A1"))
+        #expect(state.goalSeekDefaults(in: book) == ("", "A1"))
+
+        let found = state.goalSeek(setting: " $b$1", to: "30", changing: "a1", in: &book)
+        #expect(found.isFound)
+        #expect(found.message.contains("A1") && found.message.contains("8"))
+        #expect(!state.goalSeek(setting: "B1", to: "abc", changing: "A1", in: &book).isFound)
+        #expect(!state.goalSeek(setting: "A1", to: "1", changing: "B1", in: &book).isFound)
+        #expect(!state.goalSeek(setting: "B1", to: "1", changing: "ZZ999", in: &book).isFound)
+        #expect(abs(number("A1", in: book) - 8) < 1e-9)
     }
 }

@@ -256,6 +256,7 @@ enum MainMenu {
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "Mac.Menu.RefreshPivotTables"),
                           #selector(WorkbookViewController.refreshPivotTables(_:))))
+        menu.addItem(item(String(localized: "Toolbar.GoalSeek"), #selector(WorkbookViewController.showGoalSeekPanel(_:))))
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "SheetTabBar.Menu.Rename"), #selector(WorkbookViewController.renameSheet(_:))))
         menu.addItem(item(String(localized: "SheetTabBar.Menu.Duplicate"),

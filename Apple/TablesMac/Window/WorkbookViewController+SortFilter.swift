@@ -2,14 +2,14 @@ import AppKit
 import SwiftUI
 import TablesEngine
 
-/// The sort and filter panels, shown in a popover on the cell they are
-/// about: the selection for a sort, the column's header cell for a filter.
+/// The sort, filter and Goal Seek panels, shown in a popover on the cell they
+/// are about: the selection, or the column's header cell for a filter.
 extension WorkbookViewController {
     /// Shows the popover while the session asks for one of the panels, and
     /// keeps the workbook it shows up to date.
     func syncSortFilterPopover(in document: WorkbookDocument) {
         let state = document.state
-        guard let panel = state.presentedPanel, panel == .sort || panel == .filter,
+        guard let panel = state.presentedPanel, [.sort, .filter, .goalSeek].contains(panel),
               !document.activeSheet.isChartSheet else {
             if let popover = sortFilterPopover, popover.isShown { popover.close() }
             return
@@ -32,9 +32,11 @@ extension WorkbookViewController {
         let content: AnyView
         switch panel {
         case .sort: content = AnyView(SortPanel(workbook: model.binding, state: state))
+        case .goalSeek: content = AnyView(GoalSeekPanel(workbook: model.binding, state: state))
         default: content = AnyView(FilterPanel(workbook: model.binding, state: state))
         }
-        let host = NSHostingController(rootView: content.frame(width: 320, height: panel == .sort ? 380 : 480))
+        let height: CGFloat = panel == .goalSeek ? 300 : panel == .sort ? 380 : 480
+        let host = NSHostingController(rootView: content.frame(width: 320, height: height))
         let popover = NSPopover()
         popover.contentViewController = host
         popover.behavior = .transient
