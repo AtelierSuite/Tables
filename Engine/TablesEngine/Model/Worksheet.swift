@@ -431,6 +431,27 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
         return cells.keys.filter { box.contains($0) }
     }
 
+    /// `range` cut back to the last row and column that hold a cell, a note
+    /// or a link, so that whole rows and columns are walked only as far as
+    /// they are filled. Its first cell alone when it holds nothing.
+    public func trimmedToContent(_ range: CellRange) -> CellRange {
+        let box = range.normalized
+        var end = box.start
+        func take(_ address: CellAddress) {
+            end = CellAddress(row: max(end.row, address.row), column: max(end.column, address.column))
+        }
+        if box.cellCount < cells.count + comments.count + hyperlinks.count {
+            box.forEachAddress { address in
+                if cells[address] != nil || comments[address] != nil || hyperlinks[address] != nil { take(address) }
+            }
+        } else {
+            for address in cells.keys where box.contains(address) { take(address) }
+            for address in comments.keys where box.contains(address) { take(address) }
+            for address in hyperlinks.keys where box.contains(address) { take(address) }
+        }
+        return CellRange(start: box.start, end: end)
+    }
+
     // MARK: - Merged regions
 
     /// The merge covering an address, if any.

@@ -103,7 +103,7 @@ extension Workbook {
 
         for source in sources {
             guard let sheet = self[source.sheetID] else { return false }
-            let box = source.range.normalized
+            let box = sheet.trimmedToContent(source.range)
             let firstRow = box.start.row + (usesTopRow ? 1 : 0)
             let firstColumn = box.start.column + (usesLeftColumn ? 1 : 0)
             guard firstRow <= box.end.row, firstColumn <= box.end.column else { continue }

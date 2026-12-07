@@ -95,7 +95,10 @@ public struct CellRange: Hashable, Sendable {
 
     /// How many cells the range covers. `Int` overflow is not a worry: a sheet
     /// is capped well below what the product could reach.
-    public var cellCount: Int { rowRange.count * columnRange.count }
+    public var cellCount: Int {
+        let (count, overflows) = rowRange.count.multipliedReportingOverflow(by: columnRange.count)
+        return overflows ? .max : count
+    }
 
     /// Visits every address in the range without building an array of them.
     ///

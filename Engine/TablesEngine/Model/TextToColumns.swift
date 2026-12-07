@@ -68,11 +68,12 @@ extension Worksheet {
         let box = range.normalized
         let column = box.start.column
         var splits: [(row: Int, pieces: [String])] = []
-        for row in box.rowRange {
-            let cell = self[CellAddress(row: row, column: column)]
+        let strip = CellRange(start: box.start, end: CellAddress(row: box.end.row, column: column))
+        for address in storedAddresses(in: strip).sorted(by: { $0.row < $1.row }) {
+            let cell = self[address]
             guard cell.formula == nil, !cell.isSpilled, case .text(let text) = cell.value else { continue }
             let pieces = Self.pieces(of: text, splitBy: delimiter, mergingRepeats: mergingRepeats)
-            if pieces.count > 1 { splits.append((row, pieces)) }
+            if pieces.count > 1 { splits.append((address.row, pieces)) }
         }
         guard let widest = splits.map(\.pieces.count).max() else { return 0 }
         let last = min(column + widest - 1, Worksheet.maximumColumnCount - 1)
