@@ -931,7 +931,7 @@ export async function showPivotTable(app) {
     // Fields keep the order they had in their area, with new ones after them.
     const ordered = (area) => {
       const now = placed(area);
-      const before = pivot.fields.map((entry, index) => [entry, index]).filter(([entry]) => entry.area === area).map(([, index]) => index);
+      const before = (pivot[area] ?? []).filter((index) => pivot.fields[index]?.area === area);
       return [...before.filter((index) => now.includes(index)), ...now.filter((index) => !before.includes(index))];
     };
     const hidden = {};

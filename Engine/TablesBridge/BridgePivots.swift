@@ -134,6 +134,7 @@ extension Bridge {
         }
         return [
             "id": pivot.id.uuidString, "name": pivot.name, "fields": fields,
+            "rows": pivot.rowFields, "columns": pivot.columnFields, "filters": pivot.filters.map(\.field),
             "values": pivot.dataFields.map { data in
                 ["name": data.name, "field": data.field, "aggregation": data.aggregation.rawValue,
                  "share": data.share?.rawValue ?? ""] as [String: Any]
