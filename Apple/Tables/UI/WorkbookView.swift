@@ -19,6 +19,9 @@ struct WorkbookView: View {
     @State private var macroInput = ""
     @State private var isShowingDocumentProperties = false
     @State private var isShowingPageSetup = false
+    #if os(iOS)
+    @State private var sharedPDF: SharedPDF?
+    #endif
     /// A conversion waiting on the user's say-so because it would drop macros.
     @State private var pendingConversion: DocumentConversion.Target?
     /// A change to a Numbers document with what it couldn't keep taken out,
@@ -96,6 +99,11 @@ struct WorkbookView: View {
                 }
             }
         }
+        #if os(iOS)
+        .sheet(item: $sharedPDF) { shared in
+            ActivitySheet(items: [shared.url])
+        }
+        #endif
         .sheet(isPresented: $isShowingPageSetup) {
             NavigationStack {
                 let sheetID = activeSheet.id
@@ -283,6 +291,39 @@ struct WorkbookView: View {
     }
     #endif
 
+    #if os(iOS)
+    // MARK: - Printing
+
+    private var printedName: String {
+        fileURL?.deletingPathExtension().lastPathComponent ?? export.name
+    }
+
+    private func printSheet() {
+        let data = SheetPDF.data(for: .sheet, of: activeSheet, in: document.workbook, fileName: fileName ?? printedName)
+        let info = UIPrintInfo(dictionary: nil)
+        info.jobName = printedName
+        info.outputType = .general
+        info.orientation = activeSheet.pageSetup.orientation == .landscape ? .landscape : .portrait
+        let controller = UIPrintInteractionController.shared
+        controller.printInfo = info
+        controller.printingItem = data
+        controller.present(animated: true)
+    }
+
+    private func exportPDF(_ scope: SheetPDF.Scope) {
+        let data = SheetPDF.data(for: scope, of: activeSheet, in: document.workbook, fileName: fileName ?? printedName)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let url = folder.appending(path: printedName + ".pdf")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data.write(to: url)
+            sharedPDF = SharedPDF(url: url)
+        } catch {
+            state.errorMessage = error.localizedDescription
+        }
+    }
+    #endif
+
     // MARK: - Title menu
 
     /// The menu under the file's name: renaming it, and turning it into
@@ -299,6 +340,19 @@ struct WorkbookView: View {
                 isShowingPageSetup = true
             }
         }
+        #if os(iOS)
+        Button("TitleMenu.Print", systemImage: "printer") { printSheet() }
+            .disabled(activeSheet.isChartSheet)
+            .accessibilityIdentifier("print")
+        Menu("TitleMenu.ExportPDF", systemImage: "doc.richtext") {
+            Button("TitleMenu.ExportPDF.Workbook") { exportPDF(.workbook) }
+            Button("TitleMenu.ExportPDF.Sheet") { exportPDF(.sheet) }
+                .disabled(activeSheet.isChartSheet)
+            Button("TitleMenu.ExportPDF.Selection") { exportPDF(.selection(state.selection)) }
+                .disabled(activeSheet.isChartSheet)
+        }
+        .accessibilityIdentifier("exportPDF")
+        #endif
         if let fileURL, document.isNumbers {
             Section {
                 Button("TitleMenu.SaveAsXLSX", systemImage: "square.and.arrow.down.on.square") {
