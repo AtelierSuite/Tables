@@ -99,8 +99,7 @@ extension Worksheet {
 
     private mutating func sortLines(of body: CellRange, by keys: [SortKey], isLeftToRight: Bool) throws(SortFailure) {
         guard !mergedRanges.contains(where: { $0.intersects(body) }) else { throw .mergedCells }
-        let stored = storedAddresses(in: body)
-        guard !stored.contains(where: { cells[$0]?.arrayExtent != nil }) else { throw .arrayFormula }
+        guard !hasArrayFormula(reaching: body) else { throw .arrayFormula }
 
         // A line is a row, or a column when sorting from left to right.
         func address(line: Int, key: Int) -> CellAddress {
@@ -160,8 +159,26 @@ extension Worksheet {
             guard let target = destination[line(of: address)] else { continue }
             movedComments[moved(address, to: target)] = comment
         }
+        var movedLinks: [CellAddress: CellHyperlink] = [:]
+        for (address, link) in hyperlinks where body.contains(address) {
+            hyperlinks.removeValue(forKey: address)
+            guard let target = destination[line(of: address)] else { continue }
+            movedLinks[moved(address, to: target)] = link
+        }
         cells.merge(movedCells) { _, new in new }
         comments.merge(movedComments) { _, new in new }
+        hyperlinks.merge(movedLinks) { _, new in new }
+    }
+
+    /// Whether a legacy array formula's block, wherever it starts, covers any of `range`.
+    func hasArrayFormula(reaching range: CellRange) -> Bool {
+        cells.contains { address, cell in
+            guard let extent = cell.arrayExtent else { return false }
+            return CellRange(
+                start: address,
+                end: CellAddress(row: address.row + extent.rows - 1, column: address.column + extent.columns - 1)
+            ).intersects(range)
+        }
     }
 
     /// The block of filled cells around `address`: what Excel sorts when one

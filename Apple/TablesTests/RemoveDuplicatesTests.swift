@@ -45,6 +45,24 @@ struct RemoveDuplicatesTests {
         #expect(book.sheets[0].cells[address("A6")] == nil)
     }
 
+    @Test("A link moves with its row, and goes with a row that is removed")
+    func hyperlinks() throws {
+        var book = workbook(Self.people)
+        book.sheets[0].hyperlinks[address("A5")] = CellHyperlink(address: "https://example.com/kept")
+        book.sheets[0].hyperlinks[address("A6")] = CellHyperlink(address: "https://example.com/gone")
+        try book.sheets[0].removeDuplicates(in: range("A1:C6"), comparing: [0, 1], hasHeader: true)
+        #expect(book.sheets[0].hyperlinks == [address("A4"): CellHyperlink(address: "https://example.com/kept")])
+    }
+
+    @Test("An array formula's block reaching in from the header stops it")
+    func arrayBlock() {
+        var book = workbook(Self.people)
+        book.sheets[0].cells[address("C1")]?.arrayExtent = ArrayExtent(rows: 3, columns: 1)
+        #expect(throws: SortFailure.arrayFormula) {
+            try book.sheets[0].removeDuplicates(in: range("A1:C6"), comparing: [0], hasHeader: true)
+        }
+    }
+
     @Test("Comparing one column keeps the first of each value")
     func oneColumn() throws {
         var book = workbook(Self.people)

@@ -15,7 +15,7 @@ extension Worksheet {
         guard firstRow < box.end.row, !columns.isEmpty else { return 0 }
         let body = CellRange(start: CellAddress(row: firstRow, column: box.start.column), end: box.end)
         guard !mergedRanges.contains(where: { $0.intersects(body) }) else { throw .mergedCells }
-        guard !storedAddresses(in: body).contains(where: { cells[$0]?.arrayExtent != nil }) else { throw .arrayFormula }
+        guard !hasArrayFormula(reaching: body) else { throw .arrayFormula }
 
         var seen = Set<[CellValue]>()
         var destination: [Int: Int] = [:]
