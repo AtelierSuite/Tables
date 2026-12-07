@@ -608,8 +608,13 @@ final class WebSession {
         guard let text, !text.isEmpty else { return }
         var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
         if lines.count > 1, lines.last == "" { lines.removeLast() }
-        let cells = lines.map { line in
-            line.split(separator: "\t", omittingEmptySubsequences: false).map { CellInputParser.cell(from: String($0), inheriting: .default) }
+        let sheet = workbook.sheets[activeIndex]
+        let origin = selection.normalized.start
+        let cells = lines.enumerated().map { rowOffset, line in
+            line.split(separator: "\t", omittingEmptySubsequences: false).enumerated().map { columnOffset, field in
+                let address = CellAddress(row: origin.row + rowOffset, column: origin.column + columnOffset)
+                return CellInputParser.cell(from: String(field), inheriting: sheet[address].styleWithoutRuns)
+            }
         }
         paste(cells: cells)
     }

@@ -520,8 +520,14 @@ extension EditorState {
         let text = NSPasteboard.general.string(forType: .string)
         #endif
         guard let text, !text.isEmpty else { return }
-        let rows = Self.pastedRows(from: text)
-        let cells = rows.map { row in row.map { CellInputParser.cell(from: $0, inheriting: .default) } }
+        let sheet = workbook.sheets[activeIndex(in: workbook)]
+        let origin = selection.normalized.start
+        let cells = Self.pastedRows(from: text).enumerated().map { rowOffset, row in
+            row.enumerated().map { columnOffset, field in
+                let address = CellAddress(row: origin.row + rowOffset, column: origin.column + columnOffset)
+                return CellInputParser.cell(from: field, inheriting: sheet[address].styleWithoutRuns)
+            }
+        }
         paste(cells: cells, in: &workbook)
     }
 

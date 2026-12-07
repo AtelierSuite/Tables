@@ -128,4 +128,31 @@ struct KeptFormattingTests {
         #expect(isBoldRed(workbook.sheets[0][address("A2")].style))
         #expect(workbook.sheets[0][address("B1")].value == .text("x"))
     }
+
+    #if canImport(UIKit)
+    @Test("Text pasted from another app takes the formatting of the cells it lands in")
+    func plainTextPasteKeepsFormatting() {
+        var workbook = Workbook()
+        var styled = Cell(value: .number(1))
+        styled.style.fillColorHex = "FFFFFF00"
+        styled.style.isItalic = true
+        styled.style.numberFormat = "0.00"
+        workbook.sheets[0][address("A1")] = styled
+        workbook.sheets[0][address("B1")] = allBold("Total")
+        let state = EditorState()
+        state.activeSheetID = workbook.sheets[0].id
+
+        UIPasteboard.general.string = "2.5\tSum\tplain"
+        state.selection = CellRange(address("A1"))
+        state.paste(in: &workbook)
+
+        let pasted = workbook.sheets[0]
+        #expect(pasted[address("A1")].value == .number(2.5))
+        #expect(pasted[address("A1")].style == styled.style)
+        #expect(pasted[address("B1")].value == .text("Sum"))
+        #expect(pasted[address("B1")].richText == nil)
+        #expect(isBoldRed(pasted[address("B1")].style))
+        #expect(pasted[address("C1")].style == .default)
+    }
+    #endif
 }
