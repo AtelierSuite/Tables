@@ -902,7 +902,7 @@ public sealed partial class MainWindow : Window
         panel.Children.Add(field);
         var dialog = new ContentDialog
         {
-            XamlRoot = Root.XamlRoot, Title = Loc.T("Password.Open.Title").Replace("%@", name), Content = panel,
+            XamlRoot = Root.XamlRoot, Title = Loc.T("Password.Open.Title", name), Content = panel,
             PrimaryButtonText = Loc.T("Password.Open.Confirm"), CloseButtonText = Loc.T("Common.Cancel"),
             DefaultButton = ContentDialogButton.Primary,
         };
