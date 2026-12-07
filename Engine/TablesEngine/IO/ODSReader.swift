@@ -62,13 +62,13 @@ public enum ODSReader {
         var formats: [String: String] = [:]
         private var parents: [String: String] = [:]
         private var dataStyles: [String: String] = [:]
+        /// Cell styles as the file wrote them, until every one a style may inherit from is read.
+        private var pending: [String: XMLElement] = [:]
 
         mutating func read(_ container: XMLElement?) {
             guard let container else { return }
             for element in container.children {
                 guard let name = element.attribute("name") else { continue }
-        /// Cell styles as the file wrote them, until every one a style may inherit from is read.
-        private var pending: [String: XMLElement] = [:]
                 switch element.name {
                 case "number-style", "percentage-style", "currency-style", "date-style", "time-style":
                     formats[name] = ODSReader.format(of: element)
@@ -103,11 +103,6 @@ public enum ODSReader {
             }
         }
 
-        /// The number format a cell style shows its value in, its own or the one it inherits.
-        func format(ofCellStyle name: String) -> String? {
-            var current: String? = name
-            var steps = 0
-            while let style = current, steps < 16 {
         /// Works out every cell style from the one it inherits, wherever in the file that one was.
         mutating func resolve() {
             for name in pending.keys.sorted() { _ = resolved(name, depth: 0) }
@@ -148,6 +143,18 @@ public enum ODSReader {
             return style
         }
 
+        /// The number format a cell style shows its value in, its own or the one it inherits.
+        /// A cell style with the number format it shows values in.
+        func style(ofCellsStyled name: String) -> CellStyle? {
+            guard var style = cells[name] else { return nil }
+            if let format = format(ofCellStyle: name) { style.numberFormat = format }
+            return style
+        }
+
+        func format(ofCellStyle name: String) -> String? {
+            var current: String? = name
+            var steps = 0
+            while let style = current, steps < 16 {
                 if let data = dataStyles[style] { return formats[data] }
                 current = parents[style]
                 steps += 1
@@ -243,6 +250,11 @@ public enum ODSReader {
             }
         }
         gather(table)
+        // The style a cell with none of its own takes from its column.
+        var defaults = [String?](repeating: nil, count: columnIndex)
+        for column in columns where column.cellStyle != nil {
+            for index in column.start..<min(column.start + column.count, columnIndex) { defaults[index] = column.cellStyle }
+        }
 
         var lastRow = -1
         var lastColumn = -1
@@ -250,7 +262,7 @@ public enum ODSReader {
         for row in rows {
             let repeats = count(row.attribute("number-rows-repeated"), atMost: Worksheet.maximumRowCount)
             guard rowIndex < Worksheet.maximumRowCount else { break }
-            let cells = self.cells(in: row, styles: styles)
+            let cells = self.cells(in: row, styles: styles, defaults: defaults)
             let height = row.attribute("style-name").flatMap { styles.rowHeights[$0] }
             let hidden = row.attribute("visibility").map { $0 != "visible" } ?? false
             // A run of identical rows is written once. One with nothing in it
@@ -284,10 +296,12 @@ public enum ODSReader {
         sheet.columnCount = min(Worksheet.maximumColumnCount, max(Worksheet.defaultColumnCount, lastColumn + 1))
         for column in columns {
             let width = column.style.flatMap { styles.columnWidths[$0] }
-            guard width != nil || column.hidden else { continue }
+            let look = column.cellStyle.flatMap { styles.style(ofCellsStyled: $0) }.flatMap { $0 == .default ? nil : $0 }
+            guard width != nil || column.hidden || look != nil else { continue }
             for index in column.start..<min(column.start + column.count, sheet.columnCount) {
                 if let width { sheet.columnWidths[index] = width }
                 if column.hidden { sheet.hiddenColumns.insert(index) }
+                if let look { sheet.columnStyles[index] = look }
             }
         }
         return sheet
@@ -301,29 +315,39 @@ public enum ODSReader {
     }
 
     /// A row's cells that hold or show something, with repeats written out.
-    private static func cells(in row: XMLElement, styles: Styles) -> [Entry] {
+    private static func cells(in row: XMLElement, styles: Styles, defaults: [String?]) -> [Entry] {
         var entries: [Entry] = []
         var column = 0
         for element in row.children {
             guard element.name == "table-cell" || element.name == "covered-table-cell" else { continue }
             let repeats = count(element.attribute("number-columns-repeated"), atMost: Worksheet.maximumColumnCount)
             defer { column = min(Worksheet.maximumColumnCount, column + repeats) }
-            guard element.name == "table-cell", column < Worksheet.maximumColumnCount,
-                  let cell = cell(from: element, styles: styles) else { continue }
+            guard element.name == "table-cell", column < Worksheet.maximumColumnCount else { continue }
+            let own = element.attribute("style-name")
+            let holdsContent = cell(from: element, styleName: nil, inherited: nil, styles: styles) != nil
             // A long run of cells alike in nothing but a fill is a painted row, kept to what a sheet shows.
-            let count = min(repeats, cell.value.isEmpty && cell.formula == nil ? 1_024 : Worksheet.maximumColumnCount - column)
+            let count = min(repeats, holdsContent ? Worksheet.maximumColumnCount - column : 1_024)
             let columnSpan = Self.count(element.attribute("number-columns-spanned"), atMost: Worksheet.maximumColumnCount)
             let rowSpan = Self.count(element.attribute("number-rows-spanned"), atMost: Worksheet.maximumRowCount)
+            // Cells of a run differ only in the style their columns lend them.
+            var made: [String: Cell?] = [:]
             for offset in 0..<count {
+                let inherited = column + offset < defaults.count ? defaults[column + offset] : nil
+                let key = inherited ?? ""
+                if made[key] == nil {
+                    made[key] = .some(cell(from: element, styleName: own ?? inherited, inherited: inherited, styles: styles))
+                }
+                guard let cell = made[key] ?? nil else { continue }
                 entries.append(Entry(column: column + offset, cell: cell, columnSpan: columnSpan, rowSpan: rowSpan))
             }
         }
         return entries
     }
 
-    private static func cell(from element: XMLElement, styles: Styles) -> Cell? {
+    /// The cell an element stands for under the style named, or nil for one
+    /// that neither holds anything nor looks unlike an empty cell of its column.
+    private static func cell(from element: XMLElement, styleName: String?, inherited: String?, styles: Styles) -> Cell? {
         var cell = Cell()
-        let styleName = element.attribute("style-name")
         if let styleName, let style = styles.cells[styleName] { cell.style = style }
         let format = styleName.flatMap(styles.format(ofCellStyle:))
 
@@ -358,7 +382,10 @@ public enum ODSReader {
         if let formula = element.attribute("formula").flatMap(translated) {
             cell.formula = formula
         }
-        guard !cell.value.isEmpty || cell.formula != nil || cell.style.fillColorHex != nil else { return nil }
+        if !cell.value.isEmpty || cell.formula != nil { return cell }
+        // An empty cell is kept for its fill, or for looking unlike the column it is in.
+        let column = inherited.flatMap { styles.style(ofCellsStyled: $0) } ?? .default
+        guard cell.style.fillColorHex != nil ? cell.style != column : column.fillColorHex != nil else { return nil }
         return cell
     }
 
@@ -470,6 +497,15 @@ public enum ODSReader {
                 out += reference(String(body[body.index(after: index)..<close]))
                 index = body.index(after: close)
                 continue
+            case "C", "O":
+                // Functions newer than the format are spelled with their maker's name in front.
+                let rest = body[index...]
+                let isWord = out.last.map { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." } ?? false
+                if !isWord, let maker = ["COM.MICROSOFT.", "ORG.OPENOFFICE."].first(where: rest.hasPrefix) {
+                    index = body.index(index, offsetBy: maker.count)
+                    continue
+                }
+                out.append(character)
             case "{":
                 braces += 1
                 out.append(character)
@@ -525,12 +561,3 @@ public enum ODSReader {
         return out
     }
 }
-            case "C", "O":
-                // Functions newer than the format are spelled with their maker's name in front.
-                let rest = body[index...]
-                let isWord = out.last.map { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." } ?? false
-                if !isWord, let maker = ["COM.MICROSOFT.", "ORG.OPENOFFICE."].first(where: rest.hasPrefix) {
-                    index = body.index(index, offsetBy: maker.count)
-                    continue
-                }
-                out.append(character)

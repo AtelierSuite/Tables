@@ -211,4 +211,38 @@ struct OpenDocumentTests {
         #expect(first.isItalic && first.isBold && first.fillColorHex == "FFFFCC00")
         #expect(sheet[at("B1")].style.isBold)
     }
+
+    @Test("Cells take their column's style where they have none of their own")
+    func columnStyles() throws {
+        let styles = """
+        <style:style style:name="ce2" style:family="table-cell">\
+        <style:table-cell-properties fo:background-color="#ffcc00"/>\
+        <style:text-properties fo:font-style="italic"/></style:style>\
+        <style:style style:name="ce8" style:family="table-cell"><style:text-properties fo:font-weight="bold"/></style:style>\
+        <style:style style:name="plain" style:family="table-cell"/>
+        """
+        let data = try package("""
+        <table:table table:name="T">\
+        <table:table-column table:default-cell-style-name="ce2"/>\
+        <table:table-column table:default-cell-style-name="ce8" table:number-columns-repeated="2"/>\
+        <table:table-row>\
+        <table:table-cell office:value-type="float" office:value="1"/>\
+        <table:table-cell office:value-type="float" office:value="2" table:number-columns-repeated="3"/>\
+        </table:table-row>\
+        <table:table-row>\
+        <table:table-cell table:style-name="plain"/><table:table-cell/>\
+        </table:table-row></table:table>
+        """, styles: styles)
+        let sheet = try ODSReader.workbook(from: data).sheets[0]
+        let first = sheet[at("A1")].style
+        #expect(first.isItalic && first.fillColorHex == "FFFFCC00")
+        #expect(sheet[at("B1")].style.isBold && !sheet[at("B1")].style.isItalic)
+        #expect(sheet[at("C1")].style.isBold)
+        #expect(!sheet[at("D1")].style.isBold)
+        // An empty cell shows its column's style, unless it has one of its own that differs.
+        #expect(sheet[at("A9")].style.fillColorHex == "FFFFCC00")
+        #expect(sheet[at("A2")].style.fillColorHex == nil)
+        #expect(sheet[at("B2")].style.isBold)
+        #expect(sheet.cells[at("B2")] == nil)
+    }
 }
