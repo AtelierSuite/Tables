@@ -139,8 +139,6 @@
 				<array>
 					<string>application/vnd.openxmlformats-officedocument.spreadsheetml.template</string>
 				</array>
-				<key>NSDocumentClass</key>
-				<string>$(PRODUCT_MODULE_NAME).WorkbookDocument</string>
 			</dict>
 		</dict>
 		<dict>
@@ -164,8 +162,6 @@
 				<array>
 					<string>application/vnd.ms-excel.template.macroenabled.12</string>
 				</array>
-				<key>NSDocumentClass</key>
-				<string>$(PRODUCT_MODULE_NAME).WorkbookDocument</string>
 			</dict>
 		</dict>
 		<dict>
@@ -189,8 +185,6 @@
 				<array>
 					<string>application/vnd.oasis.opendocument.spreadsheet</string>
 				</array>
-				<key>NSDocumentClass</key>
-				<string>$(PRODUCT_MODULE_NAME).WorkbookDocument</string>
 			</dict>
 		</dict>
 		<dict>
@@ -213,8 +207,6 @@
 				<array>
 					<string>application/vnd.ms-excel</string>
 				</array>
-				<key>NSDocumentClass</key>
-				<string>$(PRODUCT_MODULE_NAME).WorkbookDocument</string>
 			</dict>
 		</dict>
 	</array>
@@ -302,6 +294,8 @@
 			<array>
 				<string>org.openxmlformats.spreadsheetml.template</string>
 			</array>
+			<key>NSDocumentClass</key>
+			<string>$(PRODUCT_MODULE_NAME).WorkbookDocument</string>
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
@@ -314,6 +308,8 @@
 			<array>
 				<string>org.openxmlformats.spreadsheetml.template.macroenabled</string>
 			</array>
+			<key>NSDocumentClass</key>
+			<string>$(PRODUCT_MODULE_NAME).WorkbookDocument</string>
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
@@ -326,6 +322,8 @@
 			<array>
 				<string>org.oasis-open.opendocument.spreadsheet</string>
 			</array>
+			<key>NSDocumentClass</key>
+			<string>$(PRODUCT_MODULE_NAME).WorkbookDocument</string>
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
@@ -338,6 +336,8 @@
 			<array>
 				<string>com.microsoft.excel.xls</string>
 			</array>
+			<key>NSDocumentClass</key>
+			<string>$(PRODUCT_MODULE_NAME).WorkbookDocument</string>
 		</dict>
 	</array>
 </dict>
