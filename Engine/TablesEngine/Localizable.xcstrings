@@ -3536,6 +3536,41 @@
         }
       }
     },
+    "UnsupportedFeature.FormulasAsValues" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Formulas kept only as their results"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "結果のみが保持された数式"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "결과만 유지된 수식"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅保留结果的公式"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅保留結果的公式"
+          }
+        }
+      }
+    },
     "UnsupportedFeature.FrozenPanes" : {
       "extractionState" : "manual",
       "localizations" : {
