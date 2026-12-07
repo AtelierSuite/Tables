@@ -46,7 +46,7 @@ public struct SortKey: Hashable, Sendable {
         case .cellColor(let color):
             return [(cells.map { .number(sameColor($0.style.fillColorHex, color) ? 0 : 1) }, direction)]
         case .fontColor(let color):
-            return [(cells.map { .number(sameColor($0.style.textColorHex, color) ? 0 : 1) }, direction)]
+            return [(cells.map { .number(sameColor($0.styleWithoutRuns.textColorHex, color) ? 0 : 1) }, direction)]
         }
     }
 }
@@ -250,7 +250,7 @@ extension SortState {
         for condition in element.children(named: "sortCondition") {
             guard let start = condition.attribute("ref").flatMap(CellRange.init(a1Range:))?.normalized.start,
                   condition.attribute("sortBy") == nil || condition.attribute("sortBy") == "value" else { return nil }
-            let list = condition.attribute("customList").map { $0.components(separatedBy: ",") }
+            let list = condition.attribute("customList").flatMap { $0.isEmpty ? nil : $0.components(separatedBy: ",") }
             keys.append(SortKey(
                 column: isLeftToRight ? start.row : start.column,
                 isAscending: !["1", "true"].contains(condition.attribute("descending") ?? ""),
@@ -277,7 +277,7 @@ extension SortState {
             case .value: break
             case .customList(let list):
                 // The format separates the list's items with commas, so one holding a comma can't be written.
-                guard !list.contains(where: { $0.contains(",") }) else { return nil }
+                guard !list.isEmpty, !list.contains(where: { $0.contains(",") }) else { return nil }
                 xml += " customList=\"\(XMLLite.escape(list.joined(separator: ",")))\""
             case .cellColor, .fontColor: return nil
             }

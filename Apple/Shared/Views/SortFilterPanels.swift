@@ -51,7 +51,7 @@ struct SortPanel: View {
             }
             ForEach(levels.indices, id: \.self) { index in
                 Section(index == 0 ? "Sort.SortBy" : "Sort.ThenBy") {
-                    Picker(isLeftToRight ? "Sort.Row" : "Sort.Column", selection: $levels[index].column) {
+                    Picker(isLeftToRight ? "Sort.Row" : "Sort.Column", selection: line(index)) {
                         ForEach(lines, id: \.self) { line in Text(lineTitle(line)).tag(line) }
                     }
                     Picker("Sort.SortOn", selection: sortOn(index)) {
@@ -96,7 +96,22 @@ struct SortPanel: View {
     // MARK: Levels
 
     private func colors(_ index: Int, text: Bool) -> [String?] {
-        sheet.sortColors(ofLine: levels[index].column, in: range, isLeftToRight: isLeftToRight, text: text)
+        var body = range.normalized
+        if hasHeader, !isLeftToRight, body.start.row < body.end.row { body.start.row += 1 }
+        return sheet.sortColors(ofLine: levels[index].column, in: body, isLeftToRight: isLeftToRight, text: text)
+    }
+
+    /// The row or column a level goes by; a colour chosen in the last one is not carried to the next.
+    private func line(_ index: Int) -> Binding<Int> {
+        Binding {
+            levels[index].column
+        } set: { line in
+            levels[index].column = line
+            let kind = SortOnKind(levels[index].order)
+            if kind == .cellColor || kind == .fontColor {
+                levels[index].order = kind.order(colors: colors(index, text: kind == .fontColor))
+            }
+        }
     }
 
     private func sortOn(_ index: Int) -> Binding<SortOnKind> {

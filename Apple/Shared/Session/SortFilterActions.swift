@@ -175,7 +175,7 @@ extension Worksheet {
             ? CellRange(start: CellAddress(row: line, column: box.start.column), end: CellAddress(row: line, column: box.end.column))
             : CellRange(start: CellAddress(row: box.start.row, column: line), end: CellAddress(row: box.end.row, column: line)))
             .sorted(by: { ($0.row, $0.column) < ($1.row, $1.column) }) {
-            let style = self[address].style
+            let style = self[address].styleWithoutRuns
             let color = (text ? style.textColorHex : style.fillColorHex)?.uppercased()
             if seen.insert(color).inserted { colors.append(color) }
         }
