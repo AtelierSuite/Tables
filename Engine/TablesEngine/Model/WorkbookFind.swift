@@ -159,7 +159,7 @@ private struct FindTarget {
         if source == .shown, cell.formula != nil || cell.isSpilled {
             return .failure(Skip(reason: .formulaResult))
         }
-        let parsed = CellInputParser.cell(from: new, inheriting: cell.style)
+        let parsed = CellInputParser.cell(from: new, replacing: cell)
         if cell.formula != nil || parsed.formula != nil {
             guard let formula = parsed.formula, (try? FormulaParser.parse(formula)) != nil else {
                 return .failure(Skip(reason: .invalidFormula))
@@ -169,9 +169,15 @@ private struct FindTarget {
             guard case .number = parsed.value else { return .failure(Skip(reason: .notANumber)) }
         }
         var updated = cell
+        updated.richText = nil
         updated.value = parsed.value
         updated.formula = parsed.formula
-        updated.style = source == .shown ? cell.style : parsed.style
+        if source == .shown {
+            updated.style = parsed.richText == nil ? cell.styleWithoutRuns : cell.style
+        } else {
+            updated.style = parsed.style
+        }
+        updated.richText = parsed.richText
         updated.savedResultInputs = nil
         if parsed.formula == nil { updated.arrayExtent = nil }
         return .success(updated)

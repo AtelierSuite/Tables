@@ -85,4 +85,47 @@ struct KeptFormattingTests {
         #expect(workbook.sheets[0][address("A1")].isBlank)
         #expect(isBoldRed(workbook.sheets[0][address("A1")].style))
     }
+
+    @Test("Replacing text keeps the runs around the change")
+    func replaceKeepsRuns() {
+        var workbook = Workbook()
+        workbook.sheets[0][address("A1")] = boldEnding("very ", "bold")
+        workbook.sheets[0][address("A2")] = allBold("Total 1")
+        workbook.replaceAll("very", with: "so")
+        workbook.replaceAll("Total 1", with: "5", options: FindOptions(matchesWholeCell: true))
+
+        let bold = boldEnding("", "x").richText!.runs[1].font
+        #expect(workbook.sheets[0][address("A1")].richText?.runs
+            == [TextRun(text: "so "), TextRun(text: "bold", font: bold)])
+        #expect(workbook.sheets[0][address("A2")].value == .number(5))
+        #expect(isBoldRed(workbook.sheets[0][address("A2")].style))
+    }
+
+    @Test("A macro writing text keeps the runs around the change")
+    func macroWriteKeepsRuns() throws {
+        var sheet = Worksheet(name: "S")
+        sheet[address("A1")] = boldEnding("very ", "bold")
+        sheet[address("A2")] = allBold("Total")
+        let host = VBAExcelHost(workbook: Workbook(sheets: [sheet]), name: "Book.xlsm")
+        let interpreter = try VBAInterpreter(modules: [], host: host)
+        try host.write(.string("very bald"), to: address("A1"), in: &sheet, interpreter: interpreter)
+        try host.write(.double(3), to: address("A2"), in: &sheet, interpreter: interpreter)
+
+        #expect(sheet[address("A1")].richText?.runs.map(\.text) == ["very ", "bald"])
+        #expect(isBoldRed(sheet[address("A2")].style))
+    }
+
+    @Test("Shortcuts setting text keeps the runs around the change")
+    func automationKeepsRuns() throws {
+        var workbook = Workbook()
+        workbook.sheets[0][address("A1")] = boldEnding("very ", "bold")
+        workbook.sheets[0][address("A2")] = allBold("Total")
+        try WorkbookAutomation.setCell("very bald", at: address("A1"), sheet: 0, in: &workbook)
+        try WorkbookAutomation.setCell("3", at: address("A2"), sheet: 0, in: &workbook)
+        try WorkbookAutomation.fill(CellRange(address("B1")), with: "x", sheet: 0, in: &workbook)
+
+        #expect(workbook.sheets[0][address("A1")].richText?.runs.map(\.text) == ["very ", "bald"])
+        #expect(isBoldRed(workbook.sheets[0][address("A2")].style))
+        #expect(workbook.sheets[0][address("B1")].value == .text("x"))
+    }
 }
