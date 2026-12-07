@@ -1,12 +1,12 @@
 import Foundation
-import TablesEngine
 
 /// A Compound File Binary container ([MS-CFB]), the "file system in a file"
-/// that `vbaProject.bin` is. Storages hold streams and further storages, much
-/// as folders hold files.
+/// that `vbaProject.bin`, a legacy workbook and a password-protected one
+/// are. Storages hold streams and further storages, much as folders hold
+/// files.
 ///
-/// Read whole on open: a macro project runs to tens of kilobytes, and holding
-/// it as a tree of values is what lets an edited one be written back out.
+/// Read whole on open, as a tree of values, which is what lets an edited
+/// macro project be written back out.
 public struct CompoundFile: Hashable, Sendable {
     public struct FormatError: LocalizedError, Sendable {
         public var message: String
@@ -22,6 +22,13 @@ public struct CompoundFile: Hashable, Sendable {
         /// The class id the file gave the storage. Office reads it on some
         /// storages, so it is kept rather than regenerated.
         public var classID = Data(count: 16)
+
+        public init(name: String, streams: [Stream] = [], storages: [Storage] = [], classID: Data = Data(count: 16)) {
+            self.name = name
+            self.streams = streams
+            self.storages = storages
+            self.classID = classID
+        }
 
         public func stream(named name: String) -> Data? {
             streams.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.data
@@ -49,6 +56,11 @@ public struct CompoundFile: Hashable, Sendable {
     public struct Stream: Hashable, Sendable {
         public var name: String
         public var data: Data
+
+        public init(name: String, data: Data) {
+            self.name = name
+            self.data = data
+        }
     }
 
     public var root: Storage
@@ -74,6 +86,7 @@ public struct CompoundFile: Hashable, Sendable {
     fileprivate static let freeSector: UInt32 = 0xFFFF_FFFF
     fileprivate static let endOfChain: UInt32 = 0xFFFF_FFFE
     fileprivate static let fatSectorMarker: UInt32 = 0xFFFF_FFFD
+    fileprivate static let listSectorMarker: UInt32 = 0xFFFF_FFFC
     fileprivate static let noStream: UInt32 = 0xFFFF_FFFF
     fileprivate static let headerSize = 512
     fileprivate static let directoryEntrySize = 128
@@ -152,12 +165,12 @@ private struct Parser {
 
     init(bytes: [UInt8]) throws {
         guard bytes.count >= CompoundFile.headerSize, Array(bytes[0..<8]) == CompoundFile.signature else {
-            throw Error(message: "The macro project is not a compound file.")
+            throw Error(message: "The compound file is not a compound file.")
         }
         self.bytes = bytes
         let sectorShift = Int(ByteReader.uint16(bytes, 0x1E))
         guard sectorShift == 9 || sectorShift == 12, ByteReader.uint16(bytes, 0x20) == 6 else {
-            throw Error(message: "The macro project uses an unsupported sector size.")
+            throw Error(message: "The compound file uses an unsupported sector size.")
         }
         isVersion4 = sectorShift == 12
         sectorSize = 1 << sectorShift
@@ -169,7 +182,7 @@ private struct Parser {
                          by: CompoundFile.directoryEntrySize)
             .map { DirectoryEntry(directory, at: $0, isVersion4: isVersion4) }
         guard let rootEntry = entries.first, rootEntry.type == CompoundFile.EntryType.root.rawValue else {
-            throw Error(message: "The macro project has no root storage.")
+            throw Error(message: "The compound file has no root storage.")
         }
 
         let miniFATSectors = Int(ByteReader.uint32(bytes, 0x40))
@@ -184,7 +197,7 @@ private struct Parser {
 
     private func offset(ofSector sector: UInt32) throws -> Int {
         guard Int(sector) < sectorCount else {
-            throw Error(message: "The macro project names a sector past the end of the file.")
+            throw Error(message: "The compound file names a sector past the end of the file.")
         }
         return CompoundFile.headerSize + Int(sector) * sectorSize
     }
@@ -197,7 +210,7 @@ private struct Parser {
         var difatSector = ByteReader.uint32(bytes, 0x44)
         var visited = 0
         while difatSector != CompoundFile.endOfChain, difatSector != CompoundFile.freeSector {
-            guard visited < sectorCount else { throw Error(message: "The macro project's DIFAT loops.") }
+            guard visited < sectorCount else { throw Error(message: "The compound file's DIFAT loops.") }
             let start = try offset(ofSector: difatSector)
             fatSectors += (0..<perDIFATSector).map { ByteReader.uint32(bytes, start + $0 * 4) }
             difatSector = ByteReader.uint32(bytes, start + perDIFATSector * 4)
@@ -217,7 +230,7 @@ private struct Parser {
         var current = start
         while current != CompoundFile.endOfChain, current != CompoundFile.freeSector {
             guard Int(current) < table.count, sectors.count < table.count else {
-                throw Error(message: "The macro project has a broken sector chain.")
+                throw Error(message: "The compound file has a broken sector chain.")
             }
             sectors.append(current)
             current = table[Int(current)]
@@ -234,7 +247,7 @@ private struct Parser {
             if let size, out.count >= size { break }
         }
         guard let size else { return out }
-        guard out.count >= size else { throw Error(message: "A stream in the macro project is truncated.") }
+        guard out.count >= size else { throw Error(message: "A stream in the compound file is truncated.") }
         return Array(out.prefix(size))
     }
 
@@ -246,12 +259,12 @@ private struct Parser {
         for sector in try chain(from: entry.startSector, in: miniFAT) {
             let begin = Int(sector) * CompoundFile.miniSectorSize
             guard begin < miniStream.count else {
-                throw Error(message: "The macro project names a mini sector past the mini stream.")
+                throw Error(message: "The compound file names a mini sector past the mini stream.")
             }
             out += miniStream[begin..<min(begin + CompoundFile.miniSectorSize, miniStream.count)]
             if out.count >= size { break }
         }
-        guard out.count >= size else { throw Error(message: "A stream in the macro project is truncated.") }
+        guard out.count >= size else { throw Error(message: "A stream in the compound file is truncated.") }
         return Data(out.prefix(size))
     }
 
@@ -414,19 +427,35 @@ private struct Builder {
         for _ in 0..<padding { directory += Self.emptyEntry() }
         let directoryStart = place(directory)
 
-        // The FAT has to describe its own sectors too, so size it to fit.
+        // The FAT has to describe its own sectors too, and past the header's
+        // 109 the sectors listing them, so both are sized until they fit.
+        let slots = sectorSize / 4
         var fatSectorCount = 0
-        while (fat.count + fatSectorCount + sectorSize / 4 - 1) / (sectorSize / 4) > fatSectorCount {
-            fatSectorCount += 1
+        var listSectorCount = 0
+        while true {
+            let needed = (fat.count + fatSectorCount + listSectorCount + slots - 1) / slots
+            let listed = max(0, needed - CompoundFile.headerDIFATCount)
+            let neededLists = (listed + slots - 2) / (slots - 1)
+            if needed == fatSectorCount, neededLists == listSectorCount { break }
+            fatSectorCount = needed
+            listSectorCount = neededLists
         }
-        guard fatSectorCount <= CompoundFile.headerDIFATCount else {
-            throw Error(message: "The macro project is too large to write.")
-        }
+        let listStart = fat.count
+        fat += [UInt32](repeating: CompoundFile.listSectorMarker, count: listSectorCount)
         let fatStart = fat.count
         fat += [UInt32](repeating: CompoundFile.fatSectorMarker, count: fatSectorCount)
-        fat += [UInt32](repeating: CompoundFile.freeSector, count: fatSectorCount * sectorSize / 4 - fat.count)
+        fat += [UInt32](repeating: CompoundFile.freeSector, count: fatSectorCount * slots - fat.count)
         var fatBytes: [UInt8] = []
+        fatBytes.reserveCapacity(fat.count * 4)
         for value in fat { fatBytes += Self.bytes(value) }
+        var listBytes: [UInt8] = []
+        for sector in 0..<listSectorCount {
+            for slot in 0..<(slots - 1) {
+                let index = CompoundFile.headerDIFATCount + sector * (slots - 1) + slot
+                listBytes += Self.bytes(index < fatSectorCount ? UInt32(fatStart + index) : CompoundFile.freeSector)
+            }
+            listBytes += Self.bytes(sector == listSectorCount - 1 ? CompoundFile.endOfChain : UInt32(listStart + sector + 1))
+        }
 
         var header = CompoundFile.signature
         header += [UInt8](repeating: 0, count: 16)               // CLSID
@@ -440,12 +469,12 @@ private struct Builder {
         header += Self.bytes(UInt32(CompoundFile.miniStreamCutoff))
         header += Self.bytes(miniFATSectorCount > 0 ? miniFATStart : CompoundFile.endOfChain)
         header += Self.bytes(UInt32(miniFATSectorCount))
-        header += Self.bytes(CompoundFile.endOfChain)            // first DIFAT sector
-        header += Self.bytes(0)                                  // DIFAT sectors
+        header += Self.bytes(listSectorCount > 0 ? UInt32(listStart) : CompoundFile.endOfChain)
+        header += Self.bytes(UInt32(listSectorCount))
         for slot in 0..<CompoundFile.headerDIFATCount {
             header += Self.bytes(slot < fatSectorCount ? UInt32(fatStart + slot) : CompoundFile.freeSector)
         }
-        return Data(header + body + fatBytes)
+        return Data(header + body + listBytes + fatBytes)
     }
 
     private static func serialize(_ entry: Entry) -> [UInt8] {

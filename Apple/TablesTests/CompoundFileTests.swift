@@ -32,6 +32,16 @@ struct CompoundFileTests {
         }
     }
 
+    @Test("A file too large for the header to list its table sectors keeps a list of them in sectors of its own")
+    func largeFile() throws {
+        let huge = Data((0..<9_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        var root = CompoundFile.Storage(name: "Root Entry")
+        root.streams = [.init(name: "Huge", data: huge), .init(name: "Note", data: Data([1, 2, 3]))]
+        let reread = try CompoundFile(data: CompoundFile(root: root).data())
+        #expect(reread.root.stream(named: "Huge") == huge)
+        #expect(reread.root.stream(named: "Note") == Data([1, 2, 3]))
+    }
+
     @Test("Things that are not compound files are refused")
     func rejectsGarbage() {
         #expect(throws: (any Error).self) { try CompoundFile(data: Data("PK".utf8)) }
