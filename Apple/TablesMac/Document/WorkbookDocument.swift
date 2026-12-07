@@ -85,6 +85,9 @@ final class WorkbookDocument: NSDocument {
     }
 
     /// Asks for the password a locked file opens with. Nil when the user gives up.
+    /// True while a file's password is asked for, which the launch's Open panel must not cover.
+    static private(set) var isAskingForPassword = false
+
     private static func askForPassword(opening name: String, wasWrong: Bool) -> String? {
         let alert = NSAlert()
         alert.messageText = String(format: String(localized: "Password.Open.Title"), name)
@@ -96,6 +99,8 @@ final class WorkbookDocument: NSDocument {
         field.setAccessibilityIdentifier("openPassword")
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
+        isAskingForPassword = true
+        defer { isAskingForPassword = false }
         return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
     }
 
