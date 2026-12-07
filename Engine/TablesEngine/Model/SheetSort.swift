@@ -103,12 +103,8 @@ extension Worksheet {
         guard !stored.contains(where: { cells[$0]?.arrayExtent != nil }) else { throw .arrayFormula }
 
         // A line is a row, or a column when sorting from left to right.
-        func line(of address: CellAddress) -> Int { isLeftToRight ? address.column : address.row }
         func address(line: Int, key: Int) -> CellAddress {
             isLeftToRight ? CellAddress(row: key, column: line) : CellAddress(row: line, column: key)
-        }
-        func moved(_ address: CellAddress, to line: Int) -> CellAddress {
-            isLeftToRight ? CellAddress(row: address.row, column: line) : CellAddress(row: line, column: address.column)
         }
         let lines = Array(isLeftToRight ? body.columnRange : body.rowRange)
         let first = lines[0]
@@ -125,12 +121,30 @@ extension Worksheet {
             return
         }
 
-        var movedCells: [CellAddress: Cell] = [:]
-        var movedComments: [CellAddress: CellComment] = [:]
         // Where each stored cell's line lands.
         var destination: [Int: Int] = [:]
         for (offset, source) in order.enumerated() { destination[source] = first + offset }
-        for address in stored {
+        moveLines(of: body, to: destination, isLeftToRight: isLeftToRight)
+        spills = [:]
+        dataTables = [:]
+        rememberSort(state)
+        // The rows a filter hides are the ones its criteria turn away, wherever
+        // the sort put them.
+        if autoFilter != nil { applyAutoFilter() }
+    }
+
+    /// Moves the cells and notes of `body` a line at a time to where
+    /// `destination` sends their row, or their column from left to right. A
+    /// line it has no place for is emptied. A formula's relative references
+    /// follow it.
+    mutating func moveLines(of body: CellRange, to destination: [Int: Int], isLeftToRight: Bool) {
+        func line(of address: CellAddress) -> Int { isLeftToRight ? address.column : address.row }
+        func moved(_ address: CellAddress, to line: Int) -> CellAddress {
+            isLeftToRight ? CellAddress(row: address.row, column: line) : CellAddress(row: line, column: address.column)
+        }
+        var movedCells: [CellAddress: Cell] = [:]
+        var movedComments: [CellAddress: CellComment] = [:]
+        for address in storedAddresses(in: body) {
             guard var cell = cells.removeValue(forKey: address), let target = destination[line(of: address)] else { continue }
             // A spilled value is its formula's, and is worked out again.
             guard !cell.isSpilled else { continue }
@@ -142,18 +156,12 @@ extension Worksheet {
             movedCells[moved(address, to: target)] = cell
         }
         for (address, comment) in comments where body.contains(address) {
-            guard let target = destination[line(of: address)] else { continue }
             comments.removeValue(forKey: address)
+            guard let target = destination[line(of: address)] else { continue }
             movedComments[moved(address, to: target)] = comment
         }
         cells.merge(movedCells) { _, new in new }
         comments.merge(movedComments) { _, new in new }
-        spills = [:]
-        dataTables = [:]
-        rememberSort(state)
-        // The rows a filter hides are the ones its criteria turn away, wherever
-        // the sort put them.
-        if autoFilter != nil { applyAutoFilter() }
     }
 
     /// The block of filled cells around `address`: what Excel sorts when one
