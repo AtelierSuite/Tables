@@ -94,4 +94,12 @@ extension EditorState {
         editingText = result.text
         return result.caret
     }
+
+    /// The syntax of the function being written at `caret`, cut around the
+    /// argument the caret is in.
+    func formulaHint(caret: Int? = nil) -> (before: String, current: String, after: String)? {
+        guard isEnteringFormula, let call = FormulaCallContext.call(in: editingText, caret: caret),
+              let entry = FunctionReference.named[call.name] else { return nil }
+        return FormulaCallContext.parts(ofSyntax: entry.syntax, argument: call.argument)
+    }
 }

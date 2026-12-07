@@ -68,6 +68,9 @@ struct FunctionReference: Identifiable, Hashable, Decodable {
         return entries
     }()
 
+    /// Every function by its name.
+    static let named: [String: FunctionReference] = Dictionary(all.map { ($0.name, $0) }) { first, _ in first }
+
     /// The functions in a category, or every function, matching a search of
     /// their names and summaries.
     static func entries(in category: Category?, matching query: String) -> [FunctionReference] {

@@ -117,10 +117,23 @@ final class SheetTabBar: NSVisualEffectView, NSTextFieldDelegate {
         return name
     }
 
-    /// What the selection adds up to.
+    /// The arguments of the function being typed, or else what the selection adds up to.
     private func refreshStatus(in document: WorkbookDocument) {
         let state = document.state
-        if let summary = state.selectionSummary(in: document.workbook) {
+        let caret = (window?.firstResponder as? NSTextView).map { textView in
+            (textView.string as NSString).substring(to: min(textView.selectedRange().location, textView.string.utf16.count)).count
+        }
+        if let hint = state.formulaHint(caret: caret) {
+            let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+            let text = NSMutableAttributedString(
+                string: hint.before, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
+            text.append(NSAttributedString(string: hint.current, attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .bold), .foregroundColor: NSColor.labelColor,
+            ]))
+            text.append(NSAttributedString(
+                string: hint.after, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
+            statusLabel.attributedStringValue = text
+        } else if let summary = state.selectionSummary(in: document.workbook) {
             statusLabel.stringValue = summary.kinds.map(summary.text).joined(separator: "    ")
         } else {
             statusLabel.stringValue = ""
