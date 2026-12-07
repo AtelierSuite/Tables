@@ -15,7 +15,11 @@ public enum OfficeEncryption {
     /// Whether the compound file is a locked package rather than a legacy workbook.
     public static func isEncrypted(_ data: Data) -> Bool {
         guard let file = try? CompoundFile(data: data) else { return false }
-        return file.root.stream(named: "EncryptedPackage") != nil && file.root.stream(named: "EncryptionInfo") != nil
+        return isEncrypted(file)
+    }
+
+    public static func isEncrypted(_ file: CompoundFile) -> Bool {
+        file.root.stream(named: "EncryptedPackage") != nil && file.root.stream(named: "EncryptionInfo") != nil
     }
 
     private struct Key {
@@ -44,10 +48,6 @@ public enum OfficeEncryption {
             self.salt = [UInt8](salt)
         }
 
-        static func hash(named name: String) -> (([UInt8]) -> [UInt8])? {
-            switch name {
-            case "SHA1": return SHA1Digest.hash
-            case "SHA256": return { SHA256Digest.hash(Data($0)) }
         /// How many bytes a hash comes to, which is what a file must say it keeps of one.
         static func digestSize(named name: String) -> Int? {
             switch name {
@@ -62,6 +62,10 @@ public enum OfficeEncryption {
         /// The block a hash works through at a time, which its keyed form pads keys to.
         var hashBlockSize: Int { hashName == "SHA384" || hashName == "SHA512" ? 128 : 64 }
 
+        static func hash(named name: String) -> (([UInt8]) -> [UInt8])? {
+            switch name {
+            case "SHA1": return SHA1Digest.hash
+            case "SHA256": return { SHA256Digest.hash(Data($0)) }
             case "SHA384": return SHA512Digest.hash384
             case "SHA512": return { SHA512Digest.hash($0) }
             default: return nil
@@ -84,13 +88,13 @@ public enum OfficeEncryption {
         }
     }
 
+    /// The most rounds of hashing a file may ask for: ten times what Excel writes.
+    static let maximumSpinCount = 1_000_000
+
     private static let verifierInputBlock: [UInt8] = [0xFE, 0xA7, 0xD2, 0x76, 0x3B, 0x4B, 0x9E, 0x79]
     private static let verifierValueBlock: [UInt8] = [0xD7, 0xAA, 0x0F, 0x6D, 0x30, 0x61, 0x34, 0x4E]
     private static let keyValueBlock: [UInt8] = [0x14, 0x6E, 0x0B, 0xE7, 0xAB, 0xAC, 0xD0, 0xD6]
     private static let integrityKeyBlock: [UInt8] = [0x5F, 0xB2, 0xAD, 0x01, 0x0C, 0xB9, 0xE1, 0xF6]
-    /// The most rounds of hashing a file may ask for: ten times what Excel writes.
-    static let maximumSpinCount = 1_000_000
-
     private static let integrityValueBlock: [UInt8] = [0xA0, 0x67, 0x7F, 0x02, 0xB2, 0x2C, 0x84, 0x33]
 
     private static func little(_ value: Int) -> [UInt8] {
@@ -159,13 +163,6 @@ public enum OfficeEncryption {
         }
 
         let body = [UInt8](locked)
-        var length: UInt64 = 0
-        for index in (0..<8).reversed() { length = length << 8 | UInt64(body[index]) }
-        guard length <= UInt64(body.count - 8) else { throw Failure.damaged }
-        let size = Int(length)
-        var out: [UInt8] = []
-        out.reserveCapacity(body.count)
-        var segment = 0
         // The keyed hash of the locked bytes, which shows whether they are the ones that were written.
         func integrity(_ name: String, _ block: [UInt8]) -> [UInt8]? {
             guard let sealed = root.firstChild(named: "dataIntegrity")?.attribute(name)
@@ -178,11 +175,19 @@ public enum OfficeEncryption {
               let expected = integrity("encryptedHmacValue", integrityValueBlock),
               authentication(of: body, key: integrityKey, with: dataKey) == expected else { throw Failure.damaged }
 
+        var length: UInt64 = 0
+        for index in (0..<8).reversed() { length = length << 8 | UInt64(body[index]) }
+        guard length <= UInt64(body.count - 8) else { throw Failure.damaged }
+        let size = Int(length)
+        var out: [UInt8] = []
+        out.reserveCapacity(body.count)
+        var segment = 0
         for start in stride(from: 8, to: body.count, by: 4096) {
             let iv = dataKey.fitted(dataKey.hash(dataKey.salt + little(segment)), to: 16)
             out += cipher.decrypted(Array(body[start..<min(body.count, start + 4096)]), iv: iv)
             segment += 1
         }
+        guard out.count >= size else { throw Failure.damaged }
         return Data(out.prefix(size))
     }
 

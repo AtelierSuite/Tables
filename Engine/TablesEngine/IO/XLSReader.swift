@@ -19,6 +19,10 @@ public enum XLSReader {
 
     public static func workbook(from data: Data) throws -> Workbook {
         guard let file = try? CompoundFile(data: data) else { throw Failure.notAWorkbook }
+        return try workbook(from: file)
+    }
+
+    public static func workbook(from file: CompoundFile) throws -> Workbook {
         guard let stream = file.root.stream(named: "Workbook") else {
             throw file.root.stream(named: "Book") != nil ? Failure.tooOld : Failure.notAWorkbook
         }
