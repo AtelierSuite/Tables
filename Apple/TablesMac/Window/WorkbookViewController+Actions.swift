@@ -465,13 +465,23 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
 
     // MARK: - Insert
 
+    /// Tells the shared session what is on screen, so new objects land there.
+    private func noteVisibleArea() {
+        guard let state = document?.state else { return }
+        let visible = grid.visibleRect
+        state.scrollOffset = visible.origin
+        state.viewportSize = CGSize(width: visible.width + 60, height: visible.height + 40)
+    }
+
     @objc func insertChart(_ sender: Any?) {
         guard let raw = representedString(sender), let kind = ChartKind(rawValue: raw) else { return }
+        noteVisibleArea()
         edit { $0.insertChart(kind, in: &$1) }
     }
 
     @objc func insertShape(_ sender: Any?) {
         guard let raw = representedString(sender), let kind = DrawingShape.Kind(rawValue: raw) else { return }
+        noteVisibleArea()
         edit { $0.insertShape(kind, in: &$1) }
     }
 
@@ -483,6 +493,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
             let data = (try? Data(contentsOf: url)) ?? Data()
+            self?.noteVisibleArea()
             self?.edit { $0.insertPicture(data, in: &$1) }
         }
     }
