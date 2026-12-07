@@ -476,6 +476,7 @@ final class Bridge {
             "allowsFreeze": session.allowsFreezingPanes,
             "allowsInsertDelete": session.allowsInsertingAndDeleting,
             "allowsComments": session.allowsComments,
+            "allowsCharts": session.allowsCharts,
             "allowsFiltering": session.allowsFiltering, "allowsValidation": session.allowsDataValidation,
             "hasPivots": !document.workbook.pivotTables.isEmpty,
             "allowsLayingOutTables": session.allowsLayingOutTables,

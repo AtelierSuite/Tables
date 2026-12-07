@@ -250,6 +250,35 @@ test("describes the cells around the active one for the accessible grid", () => 
   assert.equal(result.formula, "=1+2");
 });
 
+test("charts the selection, reads the chart's data back and keeps it through a save", () => {
+  call("new", { name: "Chart" });
+  const rows = [["Month", "North", "South"], ["Jan", "12", "7"], ["Feb", "15", "9"], ["Mar", "9", "14"]];
+  rows.forEach((row, r) => row.forEach((text, c) => call("commit", { row: r, column: c, text })));
+  call("selectRange", { row: 0, column: 0, endRow: 3, endColumn: 2 });
+  const { result: added } = call("addChart", { kind: "column" });
+  let chart = call("charts").result.charts[0];
+  assert.equal(chart.id, added.chart);
+  assert.deepEqual(chart.categories, ["Jan", "Feb", "Mar"]);
+  assert.deepEqual(chart.series.map((series) => series.name), ["North", "South"]);
+  assert.deepEqual(chart.series[1].values, [7, 9, 14]);
+  call("commit", { row: 1, column: 1, text: "20" });
+  call("updateChart", { chart: chart.id, kind: "line", title: "Sales", legend: "r" });
+  call("placeChart", { chart: chart.id, x: 400, y: 20, w: 300, h: 200 });
+  chart = call("charts").result.charts[0];
+  assert.equal(chart.kind, "line");
+  assert.equal(chart.title, "Sales");
+  assert.equal(chart.legend, "r");
+  assert.equal(chart.series[0].values[0], 20);
+  assert.deepEqual(chart.frame.map(Math.round), [400, 20, 300, 200]);
+  const { payload } = call("save", { format: "xlsx", keep: true });
+  call("open", { name: "Chart.xlsx" }, payload);
+  assert.equal(call("charts").result.charts[0].title, "Sales");
+  call("deleteChart", { chart: call("charts").result.charts[0].id });
+  assert.equal(call("charts").result.charts.length, 0);
+  call("select", { row: 10, column: 0 });
+  assert.equal(engine.call({ cmd: "addChart", kind: "pie" }).response.ok, false);
+});
+
 for (const path of process.argv.slice(2)) {
   const name = path.split("/").pop();
   test(`opens ${name}`, () => {
