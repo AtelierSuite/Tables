@@ -47,7 +47,7 @@ struct WorkbookView: View {
                 .modifier(HyperlinkEditor(workbook: workbook, state: state))
                 // Keyboard navigation belongs to the grid, and only while no
                 // text field is up — otherwise it holds focus away from them.
-                .focusable(state.editingAddress == nil && !state.isFormulaBarActive)
+                .focusable(state.editingAddress == nil && !state.isFormulaBarActive && !document.isLocked)
                 .focusEffectDisabled()
                 .onKeyPress(action: handleKeyPress)
                 .focusedSceneValue(
@@ -212,7 +212,7 @@ struct WorkbookView: View {
             }
         }
         #if os(iOS)
-        .toolbar { editorToolbar }
+        .toolbar { if !document.isLocked { editorToolbar } }
         // The title sits over the page, so on a dark one it is drawn light.
         .toolbarColorScheme(activeSheet.isBackgroundDark ? .dark : nil, for: .navigationBar)
         .sheet(isPresented: $state.isShowingUnsupportedFeatureNotice) {
@@ -1007,6 +1007,7 @@ struct WorkbookView: View {
     // MARK: - Keyboard
 
     private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
+        guard !document.isLocked else { return .ignored }
         let sheet = state.activeSheet(in: document.workbook)
         let isEditing = state.editingAddress != nil
         let extending = press.modifiers.contains(.shift)
