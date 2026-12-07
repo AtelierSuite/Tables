@@ -342,6 +342,14 @@ export class WorkbookWindow {
       },
       openLink: { label: t("Hyperlink.Menu.Open"), enabled: hasDocument && Boolean(state?.flags?.linked), run: () => tools.openLink(this) },
       names: { label: t("Mac.Menu.Names"), enabled: hasDocument, run: () => tools.showNames(this) },
+      groupRows: { label: t("Outline.GroupRows"), enabled: hasDocument, run: () => this.engine.call("group", { axis: "row" }) },
+      groupColumns: { label: t("Outline.GroupColumns"), enabled: hasDocument, run: () => this.engine.call("group", { axis: "column" }) },
+      ungroupRows: { label: t("Outline.UngroupRows"), enabled: hasDocument, run: () => this.engine.call("ungroup", { axis: "row" }) },
+      ungroupColumns: { label: t("Outline.UngroupColumns"), enabled: hasDocument, run: () => this.engine.call("ungroup", { axis: "column" }) },
+      toggleGroup: {
+        label: t(tools.foldTarget(this)?.group.collapsed ? "Outline.Expand" : "Outline.Collapse"),
+        enabled: hasDocument && Boolean(tools.foldTarget(this)), run: () => tools.toggleGroup(this),
+      },
       find: { label: t("Mac.Menu.Find"), shortcut: shortcut("F"), enabled: hasDocument, run: () => tools.showFind(this) },
       edit: { label: t("CellMenu.Edit"), enabled: hasDocument, run: () => this.grid.beginEdit() },
       bold: { label: t("Toolbar.Bold"), shortcut: shortcut("B"), enabled: formatting.styles, checked: state?.style.bold, run: () => this.style({ toggle: "bold" }) },
@@ -465,7 +473,8 @@ export class WorkbookWindow {
       { label: t("Mac.Menu.Format"), get items() { return self.formatMenu(); } },
       { label: t("Mac.Menu.Table"), get items() {
         return self.items("sortAscending", "sortDescending", "sortCustom", "-", "toggleFilter", "filterColumn", "clearFilters", "-",
-          "deleteRow", "deleteColumn", "-", "hideRow", "hideColumn", "unhideRow", "unhideColumn", "unhideAll", "-", "fitColumn", "fitRow");
+          "deleteRow", "deleteColumn", "-", "hideRow", "hideColumn", "unhideRow", "unhideColumn", "unhideAll", "-",
+          "groupRows", "groupColumns", "ungroupRows", "ungroupColumns", "toggleGroup", "-", "fitColumn", "fitRow");
       } },
       { label: t("Mac.Menu.Tools"), get items() { return self.items("names"); } },
       { label: t("Mac.Menu.View"), get items() {

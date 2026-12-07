@@ -794,3 +794,28 @@ export async function showNames(app) {
   });
   await refresh().catch(fail(app));
 }
+
+// MARK: - Outline
+
+/** The innermost group holding the active row or column, or the one it summarises. */
+function activeGroup(app, axis) {
+  const groups = app.engine.layout?.outline?.[axis === "column" ? "columns" : "rows"] ?? [];
+  const line = app.engine.state?.active?.[axis === "column" ? 1 : 0];
+  return groups.filter((group) => group.summary === line || (line >= group.start && line <= group.end))
+    .sort((a, b) => b.level - a.level)[0] ?? null;
+}
+
+/** The group to fold from the active cell: its row's if there is one, else its column's. */
+export function foldTarget(app) {
+  for (const axis of ["row", "column"]) {
+    const group = activeGroup(app, axis);
+    if (group) return { axis, group };
+  }
+  return null;
+}
+
+export function toggleGroup(app) {
+  const target = foldTarget(app);
+  if (!target) return null;
+  return app.engine.call("toggleOutline", { summary: target.group.summary, level: target.group.level, axis: target.axis });
+}
