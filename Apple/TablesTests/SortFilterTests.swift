@@ -585,6 +585,31 @@ struct SortFilterTests {
         #expect(book.sheets[0].hiddenRows.isEmpty)
     }
 
+    @Test("A colour filter keeps the cells of one fill, and survives a save")
+    func colorFilter() throws {
+        var book = workbook()
+        book.sheets[0].setAutoFilter(on: range("A1:C6"))
+        for reference in ["A2", "A4"] { book.sheets[0][CellAddress(a1: reference)!].style.fillColorHex = "FFFFCC00" }
+        book.sheets[0][CellAddress(a1: "A3")!].style.textColorHex = "FFFF0000"
+        book.setColorFilter("ffffcc00", isText: false, forColumn: 0, onSheetAt: 0)
+        #expect(book.sheets[0].hiddenRows == [2, 4, 5])
+
+        let read = try XLSXReader.workbook(from: try XLSXWriter.data(from: book))
+        #expect(read.sheets[0].hiddenRows == [2, 4, 5])
+        guard case .color(let color, false, _)? = read.sheets[0].filterCriterion(forColumn: 0) else {
+            Issue.record("the colour filter was not read back")
+            return
+        }
+        #expect(color?.uppercased() == "FFFFCC00")
+
+        book.setColorFilter("FFFF0000", isText: true, forColumn: 0, onSheetAt: 0)
+        #expect(book.sheets[0].hiddenRows == [1, 3, 4, 5])
+        book.setColorFilter(nil, isText: false, forColumn: 0, onSheetAt: 0)
+        #expect(book.sheets[0].hiddenRows == [1, 3])
+        book.sheets[0].clearFilterCriteria()
+        #expect(book.sheets[0].hiddenRows.isEmpty)
+    }
+
     @Test("The filter panel offers the dynamic filters without a value")
     func panelOffersDynamicFilters() {
         #expect(FilterConditionKind.thisMonth.criterion(for: "") == .dynamic(.thisMonth))

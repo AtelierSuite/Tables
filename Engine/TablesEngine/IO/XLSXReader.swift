@@ -893,7 +893,7 @@ public enum XLSXReader {
         )
         sheet.conditionalRules = conditionalRules(in: root, styles: differentialStyles, theme: theme)
         readFrozenPanes(into: &sheet)
-        sheet.readAutoFilter()
+        sheet.readAutoFilter(styles: differentialStyles)
         readViewOptions(into: &sheet)
         return sheet
     }

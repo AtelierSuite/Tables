@@ -69,6 +69,10 @@ public struct AutoFilter: Hashable, Sendable {
         case top(count: Double, isPercent: Bool = false, isBottom: Bool = false)
         /// Values set against the column's average, or dates against today.
         case dynamic(DynamicFilter)
+        /// Cells filled with a colour, or whose text is one; nil is a cell
+        /// with no colour of its own. `differentialFormat` is where the
+        /// workbook's style table describes the colour, which a save names.
+        case color(String?, isText: Bool, differentialFormat: Int? = nil)
         /// A filter Tables does not work out — by colour or by icon — kept
         /// as the file had it.
         case kept(xml: String)
@@ -305,6 +309,13 @@ extension Worksheet {
                     guard let passing, case .number(let value) = cell(row).value, passing(value) else {
                         hidden.insert(row)
                         continue
+                    }
+                }
+            case .color(let color, let isText, _):
+                for row in rows where !hidden.contains(row) {
+                    let style = cell(row).styleWithoutRuns
+                    if (isText ? style.textColorHex : style.fillColorHex)?.uppercased() != color?.uppercased() {
+                        hidden.insert(row)
                     }
                 }
             case .kept:
