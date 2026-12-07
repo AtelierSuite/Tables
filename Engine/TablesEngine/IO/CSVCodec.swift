@@ -43,14 +43,16 @@ public enum CSVCodec {
             let text = CellFormatter.displayText(for: cell)
             if !text.isEmpty { shown[address.row, default: []].append((address.column, text)) }
         }
-        let blank = String(repeating: delimiter, count: max(0, sheet.columnCount - 1))
+        // As wide as the last column that shows anything, rather than the sheet.
+        let width = (shown.values.joined().map(\.column).max() ?? -1) + 1
+        let blank = String(repeating: delimiter, count: max(0, width - 1))
         var lines: [String] = []
         for row in 0..<((shown.keys.max() ?? -1) + 1) {
             guard let entries = shown[row] else {
                 lines.append(blank)
                 continue
             }
-            var fields = [String](repeating: "", count: sheet.columnCount)
+            var fields = [String](repeating: "", count: width)
             for entry in entries { fields[entry.column] = escape(entry.text, delimiter: delimiter) }
             lines.append(fields.joined(separator: String(delimiter)))
         }
