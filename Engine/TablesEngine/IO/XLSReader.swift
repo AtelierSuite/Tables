@@ -72,11 +72,17 @@ public enum XLSReader {
             var records: [Record] = []
             var offset = start
             var depth = 0
+            // Inside a substream of the one being read, such as a chart drawn on a sheet.
+            var isNested = false
             while offset >= 0, offset + 4 <= bytes.count {
                 let type = Int(bytes[offset]) | Int(bytes[offset + 1]) << 8
                 let length = Int(bytes[offset + 2]) | Int(bytes[offset + 3]) << 8
                 let end = min(bytes.count, offset + 4 + length)
-                if type == 0x3C, !records.isEmpty {
+                if type == 0x0809 { depth += 1 }
+                if type != 0x3C { isNested = depth > 1 }
+                if isNested {
+                    // Its records are its own, not the sheet's.
+                } else if type == 0x3C, !records.isEmpty {
                     // A continuation joins the record before it.
                     records[records.count - 1].breaks.append(records[records.count - 1].data.count)
                     records[records.count - 1].data += bytes[(offset + 4)..<end]
@@ -84,7 +90,6 @@ public enum XLSReader {
                     records.append(Record(type: type, data: Array(bytes[(offset + 4)..<end])))
                 }
                 offset = end
-                if type == 0x0809 { depth += 1 }
                 if type == 0x0A {
                     depth -= 1
                     if depth <= 0 { break }

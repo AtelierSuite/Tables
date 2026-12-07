@@ -17,7 +17,9 @@ struct LegacyWorkbookTests {
     }
 
     /// A two-sheet workbook written record by record, as Excel 97 would.
-    func book(version: Int = 0x0600, locked: Bool = false) throws -> Data {
+    func book(
+        version: Int = 0x0600, locked: Bool = false, extra: [UInt8] = [], nameReserved: Int = 0, references: Int = 1
+    ) throws -> Data {
         let bof = { (kind: Int) in self.record(0x0809, self.u16(version) + self.u16(kind) + [UInt8](repeating: 0, count: 12)) }
         let eof = record(0x0A, [])
 
@@ -37,7 +39,7 @@ struct LegacyWorkbookTests {
         // A2: Second!$A$1*2
         first += formula(1, 0, result: f64(20), [0x3A] + u16(0) + u16(0) + u16(0) + [0x1E] + u16(2) + [0x05])
         // B2: Rate+0.5
-        first += formula(1, 1, result: f64(10.5), [0x23] + u32(1) + [0x1F] + f64(0.5) + [0x03])
+        first += formula(1, 1, result: f64(10.5), [0x23] + u16(1) + u16(nameReserved) + [0x1F] + f64(0.5) + [0x03])
         // C2: MOD(7,2)
         first += formula(1, 2, result: f64(1), [0x1E] + u16(7) + [0x1E] + u16(2) + [0x21] + u16(39))
         // D2: IF(B1>2,"y",) with its jumps, and E2 something Tables doesn't write.
@@ -55,6 +57,7 @@ struct LegacyWorkbookTests {
         first += record(0x7D, u16(2) + u16(2) + u16(8 * 256) + u16(0) + u16(1) + u16(0))
         first += record(0x23E, u16(0x08 | 0x02) + [UInt8](repeating: 0, count: 16))
         first += record(0x41, u16(1) + u16(2) + u16(2) + u16(1) + [0, 0])
+        first += extra
         first += eof
         let second = bof(0x10) + record(0x203, cell(0, 0) + f64(10)) + eof
 
@@ -68,7 +71,7 @@ struct LegacyWorkbookTests {
             out += record(0x85, u32(offsets[0]) + [0, 0] + short("First"))
             out += record(0x85, u32(offsets[1]) + [1, 0] + short("Second"))
             out += record(0x1AE, u16(2) + u16(0x0401))
-            out += record(0x17, u16(1) + u16(0) + u16(1) + u16(1))
+            out += record(0x17, u16(references) + u16(0) + u16(1) + u16(1))
             out += record(0x18, u16(0) + [0, 4] + u16(7) + u16(0) + u16(0) + [0, 0, 0, 0, 0] + Array("Rate".utf8)
                           + [0x3A] + u16(0) + u16(0) + u16(0))
             // The second string breaks off part way, and carries on a byte a character.
@@ -153,5 +156,16 @@ struct LegacyWorkbookTests {
         ])).data()
         #expect(throws: XLSReader.Failure.notAWorkbook) { try XLSReader.workbook(from: other) }
         #expect(XLSReader.isWorkbook(try CompoundFile(data: try book())))
+    }
+
+    @Test("A chart drawn on a sheet keeps its records to itself")
+    func nestedSubstream() throws {
+        let chart = record(0x0809, u16(0x0600) + u16(0x20) + [UInt8](repeating: 0, count: 12))
+            + record(0x203, cell(5, 5) + f64(99)) + record(0xE5, u16(1) + u16(8) + u16(9) + u16(2) + u16(3))
+            + record(0x3C, [1, 2, 3]) + record(0x0A, [])
+        let sheet = try XLSReader.workbook(from: try book(extra: chart + record(0x203, cell(6, 0) + f64(5)))).sheets[0]
+        #expect(sheet.cells[at("F6")] == nil)
+        #expect(sheet[at("A7")].value == .number(5))
+        #expect(sheet.mergedRanges == [CellRange(start: at("A6"), end: at("B7"))])
     }
 }
