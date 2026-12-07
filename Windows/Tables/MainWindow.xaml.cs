@@ -656,12 +656,14 @@ public sealed partial class MainWindow : Window
                 break;
             case "column":
                 Call("HeaderMenu.Column.Hide", "hideColumns", new JsonObject { ["hidden"] = true });
+                Call("HeaderMenu.Column.Unhide", "hideColumns", new JsonObject { ["hidden"] = false });
                 Call("Mac.Menu.UnhideAll", "unhideAll");
                 Separator();
                 Add("HeaderMenu.Column.FitToContents", FitColumns);
                 break;
             default:
                 Call("HeaderMenu.Row.Hide", "hideRows", new JsonObject { ["hidden"] = true });
+                Call("HeaderMenu.Row.Unhide", "hideRows", new JsonObject { ["hidden"] = false });
                 Call("Mac.Menu.UnhideAll", "unhideAll");
                 break;
         }

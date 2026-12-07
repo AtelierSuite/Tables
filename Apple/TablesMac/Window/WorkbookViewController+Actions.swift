@@ -238,6 +238,8 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
     @objc func deleteColumns(_ sender: Any?) { edit { $0.deleteSelectedColumns(in: &$1) } }
     @objc func hideRows(_ sender: Any?) { edit { $0.setSelectedRows(hidden: true, in: &$1) } }
     @objc func hideColumns(_ sender: Any?) { edit { $0.setSelectedColumns(hidden: true, in: &$1) } }
+    @objc func unhideRows(_ sender: Any?) { edit { $0.setSelectedRows(hidden: false, in: &$1) } }
+    @objc func unhideColumns(_ sender: Any?) { edit { $0.setSelectedColumns(hidden: false, in: &$1) } }
     @objc func unhideAll(_ sender: Any?) { edit { $0.unhideEverything(in: &$1) } }
     @objc func groupRows(_ sender: Any?) { edit { $0.groupSelection(.row, in: &$1) } }
     @objc func ungroupRows(_ sender: Any?) { edit { $0.ungroupSelection(.row, in: &$1) } }
@@ -571,6 +573,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
             menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Column.AddAtEnd"), #selector(addColumnAtEnd(_:))))
             menu.addItem(.separator())
             menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Column.Hide"), #selector(hideColumns(_:))))
+            menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Column.Unhide"), #selector(unhideColumns(_:))))
             menu.addItem(MainMenu.item(String(localized: "Mac.Menu.UnhideAll"), #selector(unhideAll(_:))))
             menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Column.FitToContents"), #selector(fitColumnWidth(_:))))
             menu.addItem(.separator())
@@ -584,6 +587,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
             menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Row.AddAtEnd"), #selector(addRowAtEnd(_:))))
             menu.addItem(.separator())
             menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Row.Hide"), #selector(hideRows(_:))))
+            menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Row.Unhide"), #selector(unhideRows(_:))))
             menu.addItem(MainMenu.item(String(localized: "Mac.Menu.UnhideAll"), #selector(unhideAll(_:))))
             menu.addItem(.separator())
             menu.addItem(MainMenu.item(String(localized: "Outline.GroupRows"), #selector(groupRows(_:))))
@@ -681,6 +685,10 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
              #selector(insertColumnsAfter(_:)), #selector(deleteRows(_:)), #selector(deleteColumns(_:)),
              #selector(showRemoveDuplicatesPanel(_:)):
             return isCells && state.allowsInsertingAndDeleting
+        case #selector(unhideRows(_:)):
+            return isCells && state.selectionHasHiddenLines(columns: false, in: document.workbook)
+        case #selector(unhideColumns(_:)):
+            return isCells && state.selectionHasHiddenLines(columns: true, in: document.workbook)
         case #selector(sortAscending(_:)), #selector(sortDescending(_:)), #selector(showSortPanel(_:)),
              #selector(showGoalSeekPanel(_:)):
             return isCells

@@ -235,6 +235,8 @@ enum MainMenu {
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "HeaderMenu.Row.Hide"), #selector(WorkbookViewController.hideRows(_:))))
         menu.addItem(item(String(localized: "HeaderMenu.Column.Hide"), #selector(WorkbookViewController.hideColumns(_:))))
+        menu.addItem(item(String(localized: "HeaderMenu.Row.Unhide"), #selector(WorkbookViewController.unhideRows(_:))))
+        menu.addItem(item(String(localized: "HeaderMenu.Column.Unhide"), #selector(WorkbookViewController.unhideColumns(_:))))
         menu.addItem(item(String(localized: "Mac.Menu.UnhideAll"), #selector(WorkbookViewController.unhideAll(_:))))
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "Sort.Ascending"), #selector(WorkbookViewController.sortAscending(_:))))

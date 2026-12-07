@@ -335,6 +335,13 @@ extension EditorState {
         finishStructuralEdit(in: workbook)
     }
 
+    /// Whether any row the selection runs through is hidden, or any column.
+    func selectionHasHiddenLines(columns: Bool, in workbook: Workbook) -> Bool {
+        let sheet = activeSheet(in: workbook)
+        return columns ? !sheet.hiddenColumns.isDisjoint(with: selectedColumnRange(in: sheet))
+            : !sheet.hiddenRows.isDisjoint(with: selectedRowRange(in: sheet))
+    }
+
     func unhideEverything(in workbook: inout Workbook) {
         let index = activeIndex(in: workbook)
         workbook.sheets[index].unhideAll()

@@ -323,6 +323,8 @@ export class WorkbookWindow {
       deleteColumn: { label: t("HeaderMenu.Column.Delete"), enabled: info?.allowsInsertDelete, run: () => this.engine.call("deleteColumns") },
       hideRow: { label: t("HeaderMenu.Row.Hide"), enabled: hasDocument, run: () => this.engine.call("hideRows", { hidden: true }) },
       hideColumn: { label: t("HeaderMenu.Column.Hide"), enabled: hasDocument, run: () => this.engine.call("hideColumns", { hidden: true }) },
+      unhideRow: { label: t("HeaderMenu.Row.Unhide"), enabled: hasDocument, run: () => this.engine.call("hideRows", { hidden: false }) },
+      unhideColumn: { label: t("HeaderMenu.Column.Unhide"), enabled: hasDocument, run: () => this.engine.call("hideColumns", { hidden: false }) },
       unhideAll: { label: t("Mac.Menu.UnhideAll"), enabled: hasDocument, run: () => this.engine.call("unhideAll") },
       fitColumn: {
         label: t("HeaderMenu.Column.FitToContents"), enabled: hasDocument,
@@ -411,7 +413,7 @@ export class WorkbookWindow {
       } },
       { label: t("Mac.Menu.Format"), get items() { return self.formatMenu(); } },
       { label: t("Mac.Menu.Table"), get items() {
-        return self.items("deleteRow", "deleteColumn", "-", "hideRow", "hideColumn", "unhideAll", "-", "fitColumn");
+        return self.items("deleteRow", "deleteColumn", "-", "hideRow", "hideColumn", "unhideRow", "unhideColumn", "unhideAll", "-", "fitColumn");
       } },
       { label: t("Mac.Menu.View"), get items() {
         const current = readSetting("appearance", "");
@@ -546,9 +548,9 @@ export class WorkbookWindow {
     }
     if (kind === "column") {
       return [...clipboard, { separator: true },
-        ...this.items("insertColumnBefore", "insertColumnAfter", "deleteColumn", "-", "hideColumn", "unhideAll", "-", "fitColumn")];
+        ...this.items("insertColumnBefore", "insertColumnAfter", "deleteColumn", "-", "hideColumn", "unhideColumn", "unhideAll", "-", "fitColumn")];
     }
-    return [...clipboard, { separator: true }, ...this.items("insertRowAbove", "insertRowBelow", "deleteRow", "-", "hideRow", "unhideAll")];
+    return [...clipboard, { separator: true }, ...this.items("insertRowAbove", "insertRowBelow", "deleteRow", "-", "hideRow", "unhideRow", "unhideAll")];
   }
 
   /** The menu for a table on a canvas: its name, which canvas it is on, and deleting it. */
