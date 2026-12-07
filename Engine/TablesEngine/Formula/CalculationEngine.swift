@@ -257,9 +257,18 @@ public final class CalculationEngine: FormulaContext {
             }
             var inner = bound
             if upper == "LET" {
-                for (index, argument) in arguments.enumerated() where index % 2 == 0 && index < arguments.count - 1 {
-                    if case .definedName(nil, let variable) = argument { inner.insert(variable.lowercased()) }
+                // A variable is bound only after its own value: that may read a name it shadows.
+                var pending: String?
+                for (index, argument) in arguments.enumerated() {
+                    if index % 2 == 0, index < arguments.count - 1, case .definedName(nil, let variable) = argument {
+                        pending = variable.lowercased()
+                        continue
+                    }
+                    guard visit(argument, inner) else { return false }
+                    if let variable = pending { inner.insert(variable) }
+                    pending = nil
                 }
+                return true
             } else if upper == "LAMBDA" {
                 for argument in arguments.dropLast() {
                     if case .definedName(nil, let variable) = argument { inner.insert(variable.lowercased()) }
