@@ -29,6 +29,19 @@ struct FormulaSuggestionsBar: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 6)
                 }
+                Button {
+                    state.cycleLastReference()
+                } label: {
+                    Text(verbatim: "$A$1")
+                        .font(.callout.monospaced().weight(.medium))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(.fill.tertiary, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Mac.Menu.ToggleAbsoluteReference")
+                .accessibilityIdentifier("toggleAbsoluteReference")
+                .padding(.trailing, 16)
             }
             .background(.bar)
             .overlay(alignment: .top) { Divider() }

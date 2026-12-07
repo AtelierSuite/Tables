@@ -102,4 +102,13 @@ extension EditorState {
               let entry = FunctionReference.named[call.name] else { return nil }
         return FormulaCallContext.parts(ofSyntax: entry.syntax, argument: call.argument)
     }
+
+    /// Turns the reference that ends the formula being typed absolute, then mixed, then relative.
+    @discardableResult
+    func cycleLastReference() -> Bool {
+        guard isEnteringFormula,
+              let cycled = FormulaReferenceCycler.cycled(editingText, caret: editingText.count) else { return false }
+        editingText = cycled.text
+        return true
+    }
 }
