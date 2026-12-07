@@ -329,6 +329,8 @@ export class WorkbookWindow {
       toggleFilter: { label: t("Mac.Menu.Filter"), checked: Boolean(state?.flags?.filter), enabled: hasDocument, run: () => this.engine.call("toggleFilter") },
       filterColumn: { label: t("Filter.Show"), enabled: hasDocument, run: () => tools.showFilter(this) },
       clearFilters: { label: t("Filter.ClearAll"), enabled: hasDocument && Boolean(state?.flags?.filtering), run: () => this.engine.call("clearFilters") },
+      rules: { label: `${t("CellRules.Formatting")}…`, enabled: hasDocument && formatting.styles, run: () => tools.showRules(this) },
+      validation: { label: `${t("DataValidation.Title")}…`, enabled: hasDocument, run: () => tools.showValidation(this) },
       find: { label: t("Mac.Menu.Find"), shortcut: shortcut("F"), enabled: hasDocument, run: () => tools.showFind(this) },
       edit: { label: t("CellMenu.Edit"), enabled: hasDocument, run: () => this.grid.beginEdit() },
       bold: { label: t("Toolbar.Bold"), shortcut: shortcut("B"), enabled: formatting.styles, checked: state?.style.bold, run: () => this.style({ toggle: "bold" }) },
@@ -553,7 +555,7 @@ export class WorkbookWindow {
       })) },
       { label: t("Mac.Menu.Borders"), submenu: this.borderItems() },
       { separator: true },
-      ...this.items("noFill", "-", "merge", "unmerge", "-", "resetFormatting"),
+      ...this.items("noFill", "-", "merge", "unmerge", "-", "resetFormatting", "-", "rules", "validation"),
     ];
   }
 

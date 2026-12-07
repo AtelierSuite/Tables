@@ -370,3 +370,213 @@ export async function showFilter(app) {
     return apply(everything ? {} : { values: [...checked], blanks: blanks && info.hasBlanks });
   });
 }
+
+// MARK: - Data validation
+
+const COMPARISONS = [
+  ["between", "Between"], ["notBetween", "NotBetween"], ["equal", "Equal"], ["notEqual", "NotEqual"],
+  ["greaterThan", "GreaterThan"], ["lessThan", "LessThan"], ["greaterThanOrEqual", "GreaterThanOrEqual"], ["lessThanOrEqual", "LessThanOrEqual"],
+];
+const VALIDATION_KINDS = [
+  ["none", "Any"], ["whole", "Whole"], ["decimal", "Decimal"], ["list", "List"], ["date", "Date"], ["time", "Time"], ["textLength", "TextLength"], ["custom", "Custom"],
+];
+
+export async function showValidation(app) {
+  const info = await app.engine.call("validationInfo");
+  if (!info.allowed) return;
+  const rule = info.rule ?? {
+    kind: "none", comparison: "between", value1: "", value2: "", allowsBlank: true, showsDropDown: true,
+    showsInput: true, promptTitle: "", promptMessage: "", showsError: true, style: "stop", errorTitle: "", errorMessage: "",
+  };
+  const group = (title, body) => `<fieldset class="ds-group-box"><legend class="ds-group-box__title">${escapeHTML(title)}</legend><div class="ds-form">${body}</div></fieldset>`;
+  const { backdrop, form, close, field } = openSheet(app, {
+    title: t("DataValidation.Title"),
+    body: `
+      <div class="app__tool-stack">
+        <div class="ds-form">
+          ${html.row(t("DataValidation.Allow"), html.popup("kind", t("DataValidation.Allow"), VALIDATION_KINDS.map(([id, key]) => [id, t(`DataValidation.Kind.${key}`)]), rule.kind))}
+          <span class="ds-form__label" data-part="comparison">${escapeHTML(t("DataValidation.Condition"))}</span>
+          <span class="ds-form__control" data-part="comparison">${html.popup("comparison", t("DataValidation.Condition"), COMPARISONS.map(([id, key]) => [id, t(`DataValidation.Comparison.${key}`)]), rule.comparison)}</span>
+          <span class="ds-form__label" data-part="value1" data-label="value1"></span>
+          <span class="ds-form__control" data-part="value1">${html.input("value1", t("DataValidation.Value"), rule.value1)}</span>
+          <span class="ds-form__label" data-part="value2">${escapeHTML(t("DataValidation.Maximum"))}</span>
+          <span class="ds-form__control" data-part="value2">${html.input("value2", t("DataValidation.Maximum"), rule.value2)}</span>
+          <span class="ds-form__label" data-part="value1"></span>
+          <span class="ds-form__control ds-caption" data-part="value1" data-footer></span>
+          ${html.row("", html.check("allowsBlank", t("DataValidation.IgnoreBlank"), rule.allowsBlank))}
+          <span class="ds-form__label" data-part="dropDown"></span>
+          <span class="ds-form__control" data-part="dropDown">${html.check("showsDropDown", t("DataValidation.ShowDropDown"), rule.showsDropDown)}</span>
+        </div>
+        ${group(t("DataValidation.Input.Section"),
+          html.row("", html.check("showsInput", t("DataValidation.Input.Show"), rule.showsInput))
+          + html.row(t("DataValidation.Field.Title"), html.input("promptTitle", t("DataValidation.Field.Title"), rule.promptTitle))
+          + html.row(t("DataValidation.Field.Message"), html.input("promptMessage", t("DataValidation.Field.Message"), rule.promptMessage)))}
+        ${group(t("DataValidation.Error.Section"),
+          html.row("", html.check("showsError", t("DataValidation.Error.Show"), rule.showsError))
+          + html.row(t("DataValidation.Error.Style"), html.popup("style", t("DataValidation.Error.Style"),
+            [["stop", t("DataValidation.Style.Stop")], ["warning", t("DataValidation.Style.Warning")], ["information", t("DataValidation.Style.Information")]], rule.style))
+          + html.row(t("DataValidation.Field.Title"), html.input("errorTitle", t("DataValidation.Field.Title"), rule.errorTitle))
+          + html.row(t("DataValidation.Field.Message"), html.input("errorMessage", t("DataValidation.Field.Message"), rule.errorMessage)))}
+      </div>`,
+    buttons: `
+      ${info.rule ? html.button(t("DataValidation.Clear"), "data-clear") : ""}
+      ${html.button(t("Common.Cancel"), "data-close")}
+      ${html.primary(t("DataValidation.Done"))}`,
+  });
+  const show = (part, visible) => {
+    for (const element of backdrop.querySelectorAll(`[data-part="${part}"]`)) element.hidden = !visible;
+  };
+  const draw = () => {
+    const kind = field("kind").value;
+    const compares = ["whole", "decimal", "date", "time", "textLength"].includes(kind);
+    const ranged = compares && ["between", "notBetween"].includes(field("comparison").value);
+    show("comparison", compares);
+    show("value1", kind !== "none");
+    show("value2", ranged);
+    show("dropDown", kind === "list");
+    const label = kind === "list" ? "DataValidation.Source" : kind === "custom" ? "DataValidation.Formula" : ranged ? "DataValidation.Minimum" : "DataValidation.Value";
+    backdrop.querySelector('[data-label="value1"]').textContent = t(label);
+    field("value1").setAttribute("aria-label", t(label));
+    backdrop.querySelector("[data-footer]").textContent = kind === "list" ? t("DataValidation.Source.Footer") : kind === "custom" ? "" : t("DataValidation.Value.Footer");
+  };
+  draw();
+  field("kind").addEventListener("change", draw);
+  field("comparison").addEventListener("change", draw);
+  backdrop.querySelector("[data-clear]")?.addEventListener("click", () => app.engine.call("clearValidation").then(close, fail(app)));
+  form.addEventListener("submit", () => {
+    const args = {};
+    for (const name of ["kind", "comparison", "value1", "value2", "style", "promptTitle", "promptMessage", "errorTitle", "errorMessage"]) args[name] = field(name).value;
+    for (const name of ["allowsBlank", "showsDropDown", "showsInput", "showsError"]) args[name] = field(name).checked;
+    app.engine.call("setValidation", args).then(close, fail(app));
+  });
+}
+
+// MARK: - Conditional formatting
+
+const RULE_PRESETS = [
+  ["CellRules.Add.Highlight", [
+    ["greaterThan", "CellRules.Preset.GreaterThan"], ["lessThan", "CellRules.Preset.LessThan"], ["equalTo", "CellRules.Preset.EqualTo"],
+    ["between", "CellRules.Preset.Between"], ["textContains", "CellRules.Preset.TextContains"], ["duplicates", "CellRules.Kind.Duplicates"],
+    ["unique", "CellRules.Kind.Unique"], ["formula", "CellRules.Kind.Formula"],
+  ]],
+  ["CellRules.Add.Ranking", [
+    ["top", "CellRules.Preset.Top10"], ["bottom", "CellRules.Preset.Bottom10"], ["aboveAverage", "CellRules.Kind.AboveAverage"], ["belowAverage", "CellRules.Kind.BelowAverage"],
+  ]],
+  ["CellRules.Add.Visual", [["dataBar", "CellRules.Kind.DataBar"], ["colorScale", "CellRules.Kind.ColorScale"], ["iconSet", "CellRules.Kind.IconSet"]]],
+];
+const RULE_STYLES = [["lightRed", "LightRed"], ["yellow", "Yellow"], ["green", "Green"], ["lightRedFill", "LightRedFill"], ["redText", "RedText"], ["bold", "Bold"]];
+
+function ruleSummary(rule) {
+  const symbol = { lessThan: "<", lessThanOrEqual: "≤", equal: "=", notEqual: "≠", greaterThanOrEqual: "≥", greaterThan: ">" };
+  switch (rule.category) {
+    case "cellValue": {
+      const [first = "", second = ""] = rule.values;
+      const condition = rule.comparison === "between" ? t("CellRules.Summary.Between", first, second)
+        : rule.comparison === "notBetween" ? t("CellRules.Summary.NotBetween", first, second) : `${symbol[rule.comparison] ?? ""} ${first}`;
+      return t("CellRules.Summary.CellValue", condition);
+    }
+    case "formula": return `=${rule.formula}`;
+    case "topBottom": return t(rule.bottom ? "CellRules.Summary.Bottom" : "CellRules.Summary.Top", `${rule.count}${rule.percent ? "%" : ""}`);
+    case "average": return t(rule.above ? "CellRules.Kind.AboveAverage" : "CellRules.Kind.BelowAverage");
+    case "duplicates": return t("CellRules.Kind.Duplicates");
+    case "unique": return t("CellRules.Kind.Unique");
+    case "colorScale": return t(rule.stops > 2 ? "CellRules.Summary.ThreeColorScale" : "CellRules.Summary.TwoColorScale");
+    case "dataBar": return t("CellRules.Kind.DataBar");
+    default: return t("CellRules.Kind.IconSet");
+  }
+}
+
+const cssHex = (argb) => /^[0-9a-f]{8}$/i.test(argb ?? "") ? `#${argb.slice(2)}` : null;
+
+export async function showRules(app) {
+  const first = await app.engine.call("rules");
+  if (!first.allowed) return;
+  const presets = RULE_PRESETS.map(([groupKey, entries]) =>
+    `<optgroup label="${escapeHTML(t(groupKey))}">${entries.map(([id, key]) => `<option value="${id}">${escapeHTML(t(key).replace(/…$/, ""))}</option>`).join("")}</optgroup>`).join("");
+  const { backdrop, form, field } = openSheet(app, {
+    title: t("CellRules.Formatting"),
+    wide: true,
+    body: `
+      <div class="app__tool-stack">
+        <div class="ds-form">
+          ${html.row(t("CellRules.Formatting.Scope"), html.popup("scope", t("CellRules.Formatting.Scope"),
+            [["selection", t("CellRules.Formatting.Selection")], ["sheet", t("CellRules.Formatting.Sheet")]], "selection"))}
+        </div>
+        <div class="app__tool-list app__tool-rules"></div>
+        <p class="ds-caption app__tool-status">${escapeHTML(t("CellRules.Formatting.Footer"))}</p>
+        <fieldset class="ds-group-box"><legend class="ds-group-box__title">${escapeHTML(t("CellRules.Add"))}</legend><div class="ds-form">
+          <span class="ds-form__label">${escapeHTML(t("CellRules.Kind"))}</span>
+          <span class="ds-form__control"><span class="ds-popup app__tool-popup"><select class="ds-popup__select" name="preset" aria-label="${escapeHTML(t("CellRules.Kind"))}">${presets}</select>${CHEVRON}</span></span>
+          <span class="ds-form__label" data-part="value1" data-label="value1"></span>
+          <span class="ds-form__control" data-part="value1">${html.input("value1", t("CellRules.Value"))}</span>
+          <span class="ds-form__label" data-part="value2">${escapeHTML(t("DataValidation.Maximum"))}</span>
+          <span class="ds-form__control" data-part="value2">${html.input("value2", t("DataValidation.Maximum"))}</span>
+          <span class="ds-form__label" data-part="count">${escapeHTML(t("CellRules.Rank.Count"))}</span>
+          <span class="ds-form__control" data-part="count">${html.input("count", t("CellRules.Rank.Count"), "10", 'type="number" min="1"')}${html.check("percent", t("CellRules.Rank.Percent"))}</span>
+          <span class="ds-form__label" data-part="style">${escapeHTML(t("CellRules.Style"))}</span>
+          <span class="ds-form__control" data-part="style">${html.popup("style", t("CellRules.Style"), RULE_STYLES.map(([id, key]) => [id, t(`CellRules.Style.${key}`)]), "lightRed")}</span>
+        </div></fieldset>
+      </div>`,
+    buttons: `${html.button(t("CellRules.Add"), "data-add")}${html.primary(t("DataValidation.Done"), "data-close")}`,
+  });
+  const list = backdrop.querySelector(".app__tool-rules");
+  const show = (part, visible) => {
+    for (const element of backdrop.querySelectorAll(`[data-part="${part}"]`)) element.hidden = !visible;
+  };
+  const drawForm = () => {
+    const preset = field("preset").value;
+    const valued = ["greaterThan", "lessThan", "equalTo", "between", "textContains", "formula"].includes(preset);
+    show("value1", valued);
+    show("value2", preset === "between");
+    show("count", preset === "top" || preset === "bottom");
+    show("style", !["dataBar", "colorScale", "iconSet"].includes(preset));
+    const label = preset === "formula" ? "CellRules.Formula" : preset === "between" ? "DataValidation.Minimum" : "CellRules.Value";
+    backdrop.querySelector('[data-label="value1"]').textContent = t(label);
+    field("value1").setAttribute("aria-label", t(label));
+  };
+  const drawList = (rules) => {
+    const shown = rules.filter((rule) => field("scope").value === "sheet" || rule.touches);
+    list.innerHTML = shown.length ? shown.map((rule) => {
+      const fill = cssHex(rule.fill) ?? cssHex(rule.colors?.at(-1)) ?? "transparent";
+      const text = cssHex(rule.text);
+      return `
+        <div class="app__tool-rule">
+          <span class="app__tool-sample" style="background: ${fill}; ${text ? `color: ${text};` : ""} ${rule.bold ? "font-weight: 600;" : ""}" aria-hidden="true">Aa</span>
+          <span class="app__tool-rule-text"><span>${escapeHTML(ruleSummary(rule))}</span><span class="ds-caption ds-numeric">${escapeHTML(rule.ranges)}</span></span>
+          ${html.button(t("CellRules.MoveUp"), `data-move="-1" data-index="${rule.index}" ${rule.index === 0 ? "disabled" : ""}`, "ds-button--ghost ds-button--xs")}
+          ${html.button(t("CellRules.MoveDown"), `data-move="1" data-index="${rule.index}" ${rule.index === rules.length - 1 ? "disabled" : ""}`, "ds-button--ghost ds-button--xs")}
+          ${html.button(t("CellRules.DeleteRule"), `data-remove data-index="${rule.index}"`, "ds-button--ghost ds-button--xs")}
+        </div>`;
+    }).join("") : `<p class="ds-sheet__message app__tool-empty">${escapeHTML(t("CellRules.Formatting.Empty"))}</p>`;
+  };
+  const refresh = async () => drawList((await app.engine.call("rules")).rules);
+  drawForm();
+  drawList(first.rules);
+  field("preset").addEventListener("change", drawForm);
+  field("scope").addEventListener("change", () => refresh().catch(fail(app)));
+  list.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-index]");
+    if (!button) return;
+    const index = Number(button.dataset.index);
+    try {
+      if (button.dataset.move) await app.engine.call("moveRule", { index, by: Number(button.dataset.move) });
+      else await app.engine.call("removeRule", { index });
+      await refresh();
+    } catch (error) {
+      fail(app)(error);
+    }
+  });
+  const add = async () => {
+    try {
+      await app.engine.call("addRule", {
+        preset: field("preset").value, value1: field("value1").value, value2: field("value2").value,
+        count: Math.max(1, Math.round(Number(field("count").value) || 10)), percent: field("percent").checked, style: field("style").value,
+      });
+      await refresh();
+    } catch (error) {
+      fail(app)(error);
+    }
+  };
+  backdrop.querySelector("[data-add]").addEventListener("click", add);
+  form.addEventListener("submit", () => {});
+}

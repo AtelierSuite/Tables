@@ -418,6 +418,43 @@ body {
   min-width: 0;
 }
 
+.app__tool-rule {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-spacing-03);
+  padding: var(--ds-spacing-03) var(--ds-spacing-04);
+  border-bottom: 1px solid var(--ds-border-subtle-01);
+}
+
+.app__tool-rule-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  font: var(--ds-type-body-compact);
+}
+
+.app__tool-sample {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 24px;
+  border: 1px solid var(--ds-border-subtle-01);
+  font: var(--ds-type-label);
+}
+
+.app__tool-empty {
+  padding: var(--ds-spacing-04);
+}
+
+.app__tool .ds-group-box {
+  margin: 0;
+}
+
+.app__tool .ds-check {
+  white-space: nowrap;
+}
+
 .app__tool-list-text {
   overflow: hidden;
   text-overflow: ellipsis;
