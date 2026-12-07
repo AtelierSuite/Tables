@@ -92,7 +92,7 @@ public sealed class FormulaAssist
     /// True when the key was the list's: the arrows through it, Tab to take a name, Escape to put it away.
     public bool HandleKey(VirtualKey key)
     {
-        if (key == VirtualKey.F4) return CycleReference();
+        if (key == VirtualKey.F4) return !IsDown(VirtualKey.Menu) && !IsDown(VirtualKey.Control) && !IsDown(VirtualKey.Shift) && CycleReference();
         if (!IsOpen) return false;
         switch (key)
         {
@@ -105,8 +105,11 @@ public sealed class FormulaAssist
     }
 
     static readonly Regex reference = new(
-        @"(?<![A-Za-z0-9_.$])\$?[A-Za-z]{1,3}\$?[0-9]+(:\$?[A-Za-z]{1,3}\$?[0-9]+)?(?![A-Za-z0-9_(])", RegexOptions.Compiled);
+        @"(?<![A-Za-z0-9_.$])\$?[A-Za-z]{1,3}\$?[0-9]+(:\$?[A-Za-z]{1,3}\$?[0-9]+)?(?![A-Za-z0-9_(!'])", RegexOptions.Compiled);
     static readonly Regex corner = new(@"(\$?)([A-Za-z]{1,3})(\$?)([0-9]+)", RegexOptions.Compiled);
+
+    static bool IsDown(VirtualKey key) =>
+        Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
     /// F4, as in Excel: the reference at the caret turns absolute, then mixed, then relative.
     bool CycleReference()
@@ -115,7 +118,8 @@ public sealed class FormulaAssist
         if (!text.StartsWith('=')) return false;
         var caret = Math.Min(box.SelectionStart + box.SelectionLength, text.Length);
         var touching = reference.Matches(text)
-            .Where(match => match.Index <= caret && caret <= match.Index + match.Length && !InsideText(text, match.Index)).ToList();
+            .Where(match => match.Index <= caret && caret <= match.Index + match.Length && !InsideText(text, match.Index)
+                && text.Take(match.Index).Count(character => character == '\'') % 2 == 0).ToList();
         var found = touching.LastOrDefault(match => match.Index + match.Length == caret) ?? touching.FirstOrDefault();
         if (found == null) return true;
         var first = corner.Match(found.Value);

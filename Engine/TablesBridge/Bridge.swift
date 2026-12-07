@@ -130,7 +130,7 @@ final class Bridge {
         case "border":
             applyBorder(r)
         case "cycleReference":
-            guard let text = r["text"] as? String, let caret = r["caret"] as? Int,
+            guard let text = r["text"] as? String, let caret = r["caret"] as? Int, caret >= 0,
                   let cycled = FormulaReferenceCycler.cycled(
                       text, caret: String(decoding: Array(text.utf16.prefix(caret)), as: UTF16.self).count
                   ) else { break }

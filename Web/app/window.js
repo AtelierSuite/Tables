@@ -252,7 +252,7 @@ export class WorkbookWindow {
       } else if (event.key === "Escape") {
         event.preventDefault();
         this.grid.cancelEdit();
-      } else if (event.key === "F4") {
+      } else if (event.key === "F4" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
         event.preventDefault();
         await this.grid.cycleReference(formula);
       }

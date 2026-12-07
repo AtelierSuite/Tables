@@ -1730,6 +1730,7 @@ export class GridView extends EventTarget {
           this.cancelEdit();
           return;
         case "F4":
+          if (command || event.altKey || event.shiftKey) return;
           event.preventDefault();
           await this.cycleReference(this.editor);
           return;
