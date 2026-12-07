@@ -23,6 +23,19 @@ function pointColor(chart, series, index) {
   return round === 0 ? base : `color-mix(in srgb, ${base} ${Math.max(35, 100 - round * 22)}%, white)`;
 }
 
+/** The smallest and the largest of any number of values, which spreading into Math.min would not take. */
+function least(values, from = Infinity) {
+  let found = from;
+  for (const value of values) if (value < found) found = value;
+  return found;
+}
+
+function most(values, from = -Infinity) {
+  let found = from;
+  for (const value of values) if (value > found) found = value;
+  return found;
+}
+
 /** Tick values covering a range in steps of 1, 2 or 5 times a power of ten. */
 function ticks(low, high, wanted = 5) {
   if (!(high > low)) high = low + 1;
@@ -36,7 +49,7 @@ function ticks(low, high, wanted = 5) {
 }
 
 function formatter(chart, values, percent = chart.percent) {
-  const largest = Math.max(...values.map(Math.abs), 0);
+  const largest = most(values.map(Math.abs), 0);
   const step = values.length > 1 ? Math.abs(values[1] - values[0]) : 1;
   const digits = percent ? Math.max(0, Math.min(2, -Math.floor(Math.log10(step)) - 2)) : Math.max(0, Math.min(4, -Math.floor(Math.log10(step))));
   return new Intl.NumberFormat(language, {
@@ -152,7 +165,7 @@ function drawLegend(ctx, chart, area, theme) {
     if (side === "t") area.y += tall;
     area.height -= tall;
   } else {
-    const wide = Math.min(Math.max(...widths), area.width * 0.35);
+    const wide = Math.min(most(widths, 0), area.width * 0.35);
     const count = Math.min(entries.length, Math.floor(area.height / line));
     const x = side === "l" ? area.x : area.x + area.width - wide;
     let y = area.y + (area.height - count * line) / 2 + line / 2;
@@ -203,9 +216,9 @@ function drawRadial(ctx, chart, area, theme) {
 }
 
 function drawRadar(ctx, chart, area, theme) {
-  const count = Math.max(...chart.series.map((series) => series.values.length), 3);
+  const count = most(chart.series.map((series) => series.values.length), 3);
   const all = chart.series.flatMap((series) => series.values.filter((value) => value != null));
-  const marks = ticks(Math.min(0, ...all), Math.max(...all), 4);
+  const marks = ticks(least(all, 0), all.length ? most(all) : 1, 4);
   const low = marks[0], high = marks.at(-1);
   const cx = area.x + area.width / 2, cy = area.y + area.height / 2;
   const radius = Math.max(4, Math.min(area.width, area.height) / 2 - 16);
@@ -248,7 +261,7 @@ function drawCartesian(ctx, chart, area, theme) {
   const sideways = chart.kind === "bar";
   const stacked = chart.grouping !== "standard" && !xy;
   const percentStacked = chart.grouping === "percentStacked" && !xy;
-  const count = Math.max(...chart.series.map((series) => series.values.length), 1);
+  const count = most(chart.series.map((series) => series.values.length), 1);
   const kindOf = (series) => (series.kind === "stock" ? "line" : series.kind === "bar" && !sideways ? "column" : series.kind);
   const bars = chart.series.filter((series) => ["column", "bar"].includes(kindOf(series)));
 
@@ -274,18 +287,26 @@ function drawCartesian(ctx, chart, area, theme) {
   }
   const ends = spans.flat().filter(Boolean).flat();
   const needsZero = bars.length > 0 || chart.series.some((series) => kindOf(series) === "area") || stacked;
-  let low = Math.min(...ends.filter((_, index) => needsZero || index % 2 === 1)), high = Math.max(...ends);
+  let low = least(ends.filter((_, index) => needsZero || index % 2 === 1)), high = most(ends);
+  if (!ends.length) [low, high] = [0, 1];
   if (needsZero) low = Math.min(low, 0);
   if (low === high) high = low + 1;
   const axis = chart.valueAxis ?? {};
   if (typeof axis.minimum === "number") low = axis.minimum;
   if (typeof axis.maximum === "number") high = axis.maximum;
+  // Bounds the wrong way round leave no axis to draw: the one asked for keeps its place.
+  if (!(high > low)) {
+    if (typeof axis.minimum === "number") high = low + 1;
+    else low = high - 1;
+  }
   let marks = ticks(low, high);
   if (typeof axis.minimum === "number") marks = marks.filter((mark) => mark >= axis.minimum);
   if (typeof axis.maximum === "number") marks = marks.filter((mark) => mark <= axis.maximum);
   if (percentStacked) marks = marks.filter((mark) => mark >= -1 && mark <= 1);
-  low = typeof axis.minimum === "number" ? axis.minimum : marks[0];
-  high = typeof axis.maximum === "number" ? axis.maximum : marks.at(-1);
+  if (!marks.length) marks = [low, high];
+  low = typeof axis.minimum === "number" && axis.minimum < high ? axis.minimum : marks[0];
+  high = typeof axis.maximum === "number" && axis.maximum > low ? axis.maximum : marks.at(-1);
+  if (!(high > low)) high = low + 1;
   const valueText = formatter(chart, marks, chart.percent || percentStacked);
 
   // The numbers along the other axis of a scatter chart: points without any are counted from 1, as Excel does.
@@ -293,7 +314,7 @@ function drawCartesian(ctx, chart, area, theme) {
   let xLow = 0, xHigh = 1, xMarks = [], xText = null;
   if (xy) {
     const xs = chart.series.flatMap((series) => series.values.map((value, index) => (value == null ? null : xOf(series, index))).filter((value) => value != null));
-    xMarks = ticks(Math.min(...xs, 0), Math.max(...xs, 1));
+    xMarks = ticks(least(xs, 0), most(xs, 1));
     xLow = xMarks[0];
     xHigh = xMarks.at(-1);
     xText = formatter(chart, xMarks, false);
@@ -301,11 +322,11 @@ function drawCartesian(ctx, chart, area, theme) {
 
   ctx.font = `10px ${FONT}`;
   const valueLabels = marks.map((mark) => valueText.format(mark));
-  const valueRoom = axis.visible === false ? 0 : Math.max(...valueLabels.map((label) => ctx.measureText(label).width)) + 6;
+  const valueRoom = axis.visible === false ? 0 : most(valueLabels.map((label) => ctx.measureText(label).width), 0) + 6;
   const categoryVisible = chart.categoryAxis?.visible !== false;
   const categoryLabels = xy ? xMarks.map((mark) => xText.format(mark)) : chart.categories.slice(0, count);
   const categoryRoom = !categoryVisible ? 0 : sideways
-    ? Math.min(Math.max(...categoryLabels.map((label) => ctx.measureText(label).width), 0), area.width * 0.3) + 6 : 16;
+    ? Math.min(most(categoryLabels.map((label) => ctx.measureText(label).width), 0), area.width * 0.3) + 6 : 16;
   const titleRoom = (text) => (text ? 16 : 0);
   const valueTitle = axis.title ?? "", categoryTitle = chart.categoryAxis?.title ?? "";
   const left = area.x + (sideways ? categoryRoom + titleRoom(categoryTitle) : valueRoom + titleRoom(valueTitle));
@@ -380,7 +401,7 @@ function drawCartesian(ctx, chart, area, theme) {
       });
     } else {
       ctx.textAlign = "center";
-      const widest = Math.max(...categoryLabels.map((label) => ctx.measureText(label).width), 1);
+      const widest = most(categoryLabels.map((label) => ctx.measureText(label).width), 1);
       const step = Math.max(1, Math.ceil((Math.min(widest, 80) + 8) / slot));
       categoryLabels.forEach((label, index) => {
         if (index % step === 0) ctx.fillText(fit(ctx, label, Math.max(slot * step - 4, 20)), across(index), plot.y + plot.height + 9);
@@ -443,7 +464,7 @@ function drawCartesian(ctx, chart, area, theme) {
     ctx.strokeStyle = ctx.fillStyle = css(series.color);
     if (kind === "bubble") {
       const sizes = series.sizes ?? [];
-      const largest = Math.max(...sizes.filter((size) => size != null), 1);
+      const largest = most(sizes.filter((size) => size != null), 1);
       ctx.globalAlpha = 0.7;
       for (const point of points.filter(Boolean)) {
         const size = sizes[point[2]];
