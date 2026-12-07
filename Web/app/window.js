@@ -11,6 +11,7 @@ import { attachMenuBar, attachToolbarOverflow, openMenu } from "../design/menus.
 import { dismissSheet } from "../design/sheets.js";
 import * as fonts from "./fonts.js";
 import { FormulaAssist } from "./formula-assist.js";
+import * as tools from "./tools.js";
 
 const isApple = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 /** Tables for iPhone, iPad and Mac: one App Store listing, opened in the visitor's own storefront. */
@@ -322,6 +323,7 @@ export class WorkbookWindow {
       pasteFormat: { label: t("Format.PasteFormatting"), enabled: formatting.styles, run: () => this.engine.call("pasteFormat") },
       clear: { label: t("Mac.Menu.ClearContents"), enabled: hasDocument, run: () => this.engine.call("clear") },
       selectAll: { label: t("Mac.Menu.SelectAll"), shortcut: shortcut("A"), enabled: hasDocument, run: () => this.engine.call("selectAll") },
+      find: { label: t("Mac.Menu.Find"), shortcut: shortcut("F"), enabled: hasDocument, run: () => tools.showFind(this) },
       edit: { label: t("CellMenu.Edit"), enabled: hasDocument, run: () => this.grid.beginEdit() },
       bold: { label: t("Toolbar.Bold"), shortcut: shortcut("B"), enabled: formatting.styles, checked: state?.style.bold, run: () => this.style({ toggle: "bold" }) },
       italic: { label: t("Toolbar.Italic"), shortcut: shortcut("I"), enabled: formatting.styles, checked: state?.style.italic, run: () => this.style({ toggle: "italic" }) },
@@ -393,6 +395,7 @@ export class WorkbookWindow {
   run(id) {
     const command = this.commands[id];
     if (!command || command.enabled === false || this.hasCrashed) return;
+    if (this.root.querySelector(".app__sheet-backdrop:not(.is-closing)")) return;
     return Promise.resolve(command.run()).catch((error) => this.showMessage(error.message, "error"));
   }
 
@@ -432,7 +435,7 @@ export class WorkbookWindow {
     const appearance = readSetting("appearance", "");
     const menus = [
       { label: t("Mac.Menu.File"), get items() { return self.fileMenu(); } },
-      { label: t("Mac.Menu.Edit"), get items() { return [...self.items("undo", "redo", "-", "cut", "copy", "paste"), self.pasteSpecialMenu(), ...self.items("copyFormat", "pasteFormat", "-", "clear", "selectAll", "-", "flashFill", "autoComplete")]; } },
+      { label: t("Mac.Menu.Edit"), get items() { return [...self.items("undo", "redo", "-", "cut", "copy", "paste"), self.pasteSpecialMenu(), ...self.items("copyFormat", "pasteFormat", "-", "clear", "selectAll", "-", "find", "-", "flashFill", "autoComplete")]; } },
       { label: t("Mac.Menu.Insert"), get items() {
         return [
           ...self.items("insertRowAbove", "insertRowBelow", "insertColumnBefore", "insertColumnAfter", "-", "addRow", "addColumn", "-", "newSheet", "newTable"),
@@ -1398,7 +1401,7 @@ export class WorkbookWindow {
       const map = {
         n: event.shiftKey ? "newSheet" : "new", o: "open", s: event.shiftKey ? "saveAs" : "save", w: "close",
         z: event.shiftKey ? "redo" : "undo", y: "redo", b: "bold", i: "italic", u: "underline", t: "showFonts",
-        "=": "zoomIn", "+": "zoomIn", "-": "zoomOut", "0": "actualSize", a: "selectAll",
+        "=": "zoomIn", "+": "zoomIn", "-": "zoomOut", "0": "actualSize", a: "selectAll", f: "find",
       };
       const command = sizeKey ?? map[key];
       if (!command) return;

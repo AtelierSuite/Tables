@@ -356,6 +356,63 @@ body {
   margin-top: var(--ds-spacing-04);
 }
 
+.app__tool {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - var(--ds-spacing-06));
+}
+
+.app__tool--wide {
+  width: min(640px, 100% - 32px);
+}
+
+.app__tool .ds-sheet__body {
+  overflow: auto;
+}
+
+.app__tool .ds-text-input {
+  margin-top: 0;
+}
+
+.app__tool textarea.ds-text-input {
+  height: auto;
+  min-height: 72px;
+  padding: var(--ds-spacing-03) var(--ds-spacing-04);
+  resize: vertical;
+}
+
+.app__tool-stack {
+  display: grid;
+  gap: var(--ds-spacing-04);
+}
+
+.app__tool-popup {
+  flex: 1;
+  min-width: 0;
+}
+
+.app__tool-status {
+  margin: 0;
+  min-height: 1lh;
+}
+
+.app__tool-list {
+  max-height: 200px;
+  overflow: auto;
+  border: 1px solid var(--ds-border-subtle-01);
+}
+
+.app__tool-list .ds-source-list__item {
+  flex: none;
+}
+
+.app__tool-list-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ds-text-secondary);
+}
+
 /* The Update button, at the menu bar's trailing end: borderless and the bar's
    full height like the menu titles. */
 .app__update {
