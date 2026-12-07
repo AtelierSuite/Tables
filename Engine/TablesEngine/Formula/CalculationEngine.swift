@@ -462,6 +462,16 @@ public final class CalculationEngine: FormulaContext {
         guard !sheet.conditionalRules.isEmpty else { return [:] }
         var styles: [CellAddress: ConditionalStyle] = [:]
         var stopped = Set<CellAddress>()
+        /// Every cell of a range, or only those holding something when it is
+        /// too large to walk, as a whole column of a tall sheet is.
+        func each(in range: CellRange, _ body: (CellAddress) -> Void) {
+            guard Int64(range.rowRange.count) * Int64(range.columnRange.count) > 250_000 else {
+                return range.forEachAddress(body)
+            }
+            for address in sheet.cells.keys.filter(range.contains).sorted(by: { ($0.row, $0.column) < ($1.row, $1.column) }) {
+                body(address)
+            }
+        }
         for rule in sheet.conditionalRules {
             guard let base = rule.base else { continue }
             if rule.kind != .test {
@@ -471,9 +481,9 @@ public final class CalculationEngine: FormulaContext {
                 for range in rule.ranges {
                     let box = range.normalized
                     guard box.start.row < sheet.rowCount, box.start.column < sheet.columnCount else { continue }
-                    CellRange(start: box.start, end: CellAddress(
+                    each(in: CellRange(start: box.start, end: CellAddress(
                         row: min(box.end.row, sheet.rowCount - 1), column: min(box.end.column, sheet.columnCount - 1)
-                    )).forEachAddress { address in
+                    ))) { address in
                         if seen.insert(address).inserted { cells.append((address, sheet[address].value)) }
                     }
                 }
@@ -497,7 +507,7 @@ public final class CalculationEngine: FormulaContext {
                     row: min(box.end.row, sheet.rowCount - 1),
                     column: min(box.end.column, sheet.columnCount - 1)
                 ))
-                shown.forEachAddress { address in
+                each(in: shown) { address in
                     guard !stopped.contains(address) else { return }
                     let result: FormulaValue
                     if let node = fill?.node(
