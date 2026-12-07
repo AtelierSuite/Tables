@@ -51,8 +51,22 @@ final class Bridge {
         case "open":
             guard let payload else { throw Failure(message: "No file was given.") }
             let name = r["name"] as? String ?? "Untitled"
-            session = WebSession(document: try WebDocument(data: payload, fileName: name))
+            do {
+                session = WebSession(
+                    document: try WebDocument(data: payload, fileName: name, password: r["password"] as? String))
+            } catch WorkbookImport.Failure.passwordNeeded {
+                return ["locked": true, "wrong": false]
+            } catch WorkbookImport.Failure.wrongPassword {
+                return ["locked": true, "wrong": true]
+            }
             return info()
+        case "password":
+            guard session.document.allowsPassword else { return nil }
+            let password = (r["password"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            guard password != session.document.password else { return nil }
+            session.document.password = password
+            session.markChanged(layout: false)
+            return nil
         case "save":
             let requested = (r["format"] as? String).flatMap(WebDocument.SaveFormat.init(rawValue:))
             let format = requested ?? session.document.defaultSaveFormat
@@ -479,6 +493,8 @@ final class Bridge {
             "allowsCharts": session.allowsCharts,
             "allowsFiltering": session.allowsFiltering, "allowsValidation": session.allowsDataValidation,
             "hasPivots": !document.workbook.pivotTables.isEmpty,
+            "allowsPassword": document.allowsPassword, "hasPassword": document.password != nil,
+            "imported": document.isImported,
             "allowsLayingOutTables": session.allowsLayingOutTables,
             "allowsArrangingCanvases": session.allowsArrangingCanvases,
             "canvases": canvases(),

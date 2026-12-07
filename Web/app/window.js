@@ -306,6 +306,10 @@ export class WorkbookWindow {
       save: { label: t("Web.Menu.Save"), shortcut: shortcut("S"), enabled: hasDocument, run: () => this.save() },
       saveAs: { label: t("Web.Menu.SaveAs"), shortcut: shortcut("S", { shift: true }), enabled: hasDocument, run: () => this.saveAs() },
       rename: { label: t("Mac.Menu.Rename"), enabled: hasDocument, run: () => this.renameDocument() },
+      setPassword: {
+        label: t("Mac.Menu.SetPassword"), enabled: hasDocument && Boolean(this.engine.info?.allowsPassword),
+        run: () => tools.showPassword(this),
+      },
       undo: { label: t("Toolbar.Undo"), shortcut: shortcut("Z"), enabled: hasDocument && state?.canUndo, run: () => this.engine.call("undo") },
       redo: { label: t("Toolbar.Redo"), shortcut: shortcut("Z", { shift: true }), enabled: hasDocument && state?.canRedo, run: () => this.engine.call("redo") },
       cut: { label: t("CellMenu.Cut"), shortcut: shortcut("X"), enabled: hasDocument, run: () => this.grid.copy(true) },
@@ -541,7 +545,7 @@ export class WorkbookWindow {
       ...this.items("new", "open"),
       { label: t("Mac.Menu.OpenRecent"), submenu: this.recentItems() },
       { separator: true },
-      ...this.items("close", "save", "saveAs", "rename"),
+      ...this.items("close", "save", "saveAs", "rename", "setPassword"),
       { separator: true },
       {
         label: t("Mac.Menu.ExportTo"),
@@ -1573,12 +1577,24 @@ export class WorkbookWindow {
   /** @param {{ name: string, bytes: Uint8Array, handle?: FileSystemFileHandle }} file */
   async openFile(file, { id = null, draftOf = null } = {}) {
     await this.flushAutosave();
+    let opened;
     try {
-      await this.engine.call("open", { name: file.name }, file.bytes);
+      // A locked workbook is a compound file, sent again with each password
+      // tried, so the bytes handed over are a copy.
+      const isCompound = [0xd0, 0xcf, 0x11, 0xe0].every((byte, index) => file.bytes[index] === byte);
+      let password;
+      for (;;) {
+        opened = await this.engine.call("open", { name: file.name, password }, isCompound ? file.bytes.slice() : file.bytes);
+        if (!opened?.locked) break;
+        password = await tools.askPassword(this, file.name, opened.wrong);
+        if (password === null) return;
+      }
     } catch (error) {
       this.showMessage(t("Web.Error.Open", file.name, error.message), "error");
       return;
     }
+    // A template, or a file of a kind that is only read, opens as a new workbook.
+    if (opened?.imported) file = { name: opened.fileName, bytes: file.bytes };
     const recents = await storage.recentDocuments();
     const existing = file.handle
       ? await (async () => {

@@ -10,16 +10,22 @@ struct WebDocument {
 
         init(fileName: String, data: Data) {
             switch (fileName as NSString).pathExtension.lowercased() {
-            case "xlsx": self = .xlsx
-            case "xlsm": self = .xlsm
+            case "xlsx", "xltx", "ods", "xls": self = .xlsx
+            case "xlsm", "xltm": self = .xlsm
             case "csv": self = .csv
             case "tsv", "tab": self = .tsv
-            case "txt": self = data.starts(with: [0x50, 0x4B]) ? .xlsx : .csv
+            case "txt": self = Self.isPackage(data) ? .xlsx : .csv
             case "numbers": self = .numbers
             default:
-                // Content sniffing, as the Apple apps fall back on: ZIP packages start with "PK".
-                self = data.starts(with: [0x50, 0x4B]) ? .xlsx : .csv
+                // Content sniffing, as the Apple apps fall back on.
+                self = Self.isPackage(data) ? .xlsx : .csv
             }
+        }
+
+        /// ZIP packages start with "PK", locked and legacy workbooks with a
+        /// compound file's signature.
+        private static func isPackage(_ data: Data) -> Bool {
+            data.starts(with: [0x50, 0x4B]) || data.starts(with: [0xD0, 0xCF, 0x11, 0xE0])
         }
     }
 
@@ -37,6 +43,13 @@ struct WebDocument {
     var kind: Kind
     var fileName: String
     let numbersSource: NumbersSource?
+    /// The password the workbook is locked with on save.
+    var password: String?
+    /// Whether the file was a template or of a kind that is only read, so
+    /// what is open is a new workbook holding what it held.
+    private(set) var isImported = false
+
+    var allowsPassword: Bool { !isPlainText && !isNumbers }
 
     var isPlainText: Bool { kind == .csv || kind == .tsv }
     var isMacroEnabled: Bool { kind == .xlsm }
@@ -49,7 +62,7 @@ struct WebDocument {
         numbersSource = nil
     }
 
-    init(data: Data, fileName: String) throws {
+    init(data: Data, fileName: String, password: String? = nil) throws {
         self.fileName = fileName
         kind = Kind(fileName: fileName, data: data)
         switch kind {
@@ -58,8 +71,16 @@ struct WebDocument {
             workbook = document.workbook
             numbersSource = document.source
         case .xlsx, .xlsm:
-            workbook = try XLSXReader.workbook(from: data)
+            let opened = try WorkbookImport.open(data, password: password)
+            workbook = opened.workbook
+            self.password = opened.password
             numbersSource = nil
+            let pathExtension = (fileName as NSString).pathExtension.lowercased()
+            if opened.origin != .workbook || ["xltx", "xltm", "ods", "xls"].contains(pathExtension) {
+                isImported = true
+                let base = (fileName as NSString).deletingPathExtension
+                self.fileName = "\(base.isEmpty ? "Untitled" : base).\(kind.rawValue)"
+            }
         case .csv, .tsv, .new:
             let name = (fileName as NSString).deletingPathExtension
             workbook = CSVCodec.workbook(from: data, sheetName: name.isEmpty ? Workbook.defaultSheetName(1) : name)
@@ -105,7 +126,7 @@ struct WebDocument {
         case .csv:
             return CSVCodec.data(from: workbook.sheet(at: sheetIndex))
         case .xlsx, .xlsm:
-            return try XLSXWriter.data(from: workbook, macroEnabled: format == .xlsm)
+            return try WorkbookImport.data(from: workbook, macroEnabled: format == .xlsm, password: password)
         }
     }
 

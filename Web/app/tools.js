@@ -855,6 +855,59 @@ export async function showProtection(app, target) {
   return null;
 }
 
+// MARK: - Passwords
+
+/** Asks for the password a locked workbook opens with; null when given up on. */
+export function askPassword(app, name, wasWrong) {
+  return new Promise((resolve) => {
+    const label = t("Protection.Password");
+    const { form, close, backdrop, field } = openSheet(app, {
+      title: t("Password.Open.Title", name),
+      body: `
+        <div class="app__tool-stack">
+          <p class="ds-sheet__message">${escapeHTML(t(wasWrong ? "Password.Open.Wrong" : "Password.Open.Message"))}</p>
+          ${html.input("password", label, "", `type="password" autocomplete="off" placeholder="${escapeHTML(label)}" data-first`)}
+        </div>`,
+      buttons: `${html.button(t("Common.Cancel"), "data-close")}${html.primary(t("Password.Open.Confirm"))}`,
+    });
+    let answer = null;
+    form.addEventListener("submit", () => {
+      if (!field("password").value) return;
+      answer = field("password").value;
+      close();
+    });
+    new MutationObserver((_, observer) => {
+      if (backdrop.isConnected) return;
+      observer.disconnect();
+      resolve(answer);
+    }).observe(app.root, { childList: true });
+  });
+}
+
+/** Sets, changes or takes away the password the workbook is saved with. */
+export function showPassword(app) {
+  const input = (name, key, first) => html.input(name, t(key), "",
+    `type="password" autocomplete="new-password" placeholder="${escapeHTML(t(key))}" ${first ? "data-first" : ""}`);
+  const { form, close, field } = openSheet(app, {
+    title: t("Password.Set.Title"),
+    body: `
+      <div class="app__tool-stack">
+        <p class="ds-sheet__message">${escapeHTML(t("Password.Set.Message"))}</p>
+        ${input("password", "Password.Set.Placeholder", true)}
+        ${input("again", "Password.Set.Again", false)}
+      </div>`,
+    buttons: `${html.button(t("Common.Cancel"), "data-close")}${html.primary(t("Common.OK"))}`,
+  });
+  form.addEventListener("submit", () => {
+    if (field("password").value !== field("again").value) {
+      app.showMessage(t("Password.Set.Mismatch"), "error");
+      field("again").select();
+      return;
+    }
+    app.engine.call("password", { password: field("password").value }).then(close, fail(app));
+  });
+}
+
 // MARK: - Charts
 
 export const CHART_KINDS = ["column", "bar", "line", "area", "pie", "doughnut", "scatter", "bubble", "radar", "stock"];

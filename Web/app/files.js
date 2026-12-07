@@ -10,6 +10,10 @@ const openTypes = () => [
     accept: {
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
       "application/vnd.ms-excel.sheet.macroEnabled.12": [".xlsm"],
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.template": [".xltx"],
+      "application/vnd.ms-excel.template.macroEnabled.12": [".xltm"],
+      "application/vnd.oasis.opendocument.spreadsheet": [".ods"],
+      "application/vnd.ms-excel": [".xls"],
       "application/vnd.apple.numbers": [".numbers"],
       "text/csv": [".csv"],
       "text/tab-separated-values": [".tsv", ".tab"],
