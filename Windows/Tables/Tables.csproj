@@ -27,9 +27,12 @@
     <AssemblyTitle>Tables</AssemblyTitle>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <StringsDir Condition="'$(StringsDir)' == ''">$(MSBuildProjectDirectory)\..\build\strings</StringsDir>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.*" />
+    <!-- The components Tables uses, not the Microsoft.WindowsAppSDK package, which also brings ~45 MB of on-device AI. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="1.*" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="1.*" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.*" />
     <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.*" />
   </ItemGroup>
@@ -40,4 +43,13 @@
     <Content Include="$(StringsDir)\*.json" Link="Strings\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\Apple\Shared\Resources\FunctionReference.json" Link="FunctionReference.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- The .NET runtime's debugger and crash-dump support, and WinUI's strings in languages Tables isn't translated into. -->
+  <Target Name="RemoveUnusedPublishFiles" AfterTargets="Publish">
+    <ItemGroup>
+      <UnusedPublishFile Include="$(PublishDir)createdump.exe;$(PublishDir)mscordaccore*.dll;$(PublishDir)mscordbi.dll;$(PublishDir)Microsoft.DiaSymReader.Native.*.dll" />
+      <UnusedMuiFile Include="$(PublishDir)*\*.mui" Exclude="$(PublishDir)en-us\*;$(PublishDir)ja-JP\*;$(PublishDir)ko-KR\*;$(PublishDir)zh-CN\*;$(PublishDir)zh-TW\*" />
+    </ItemGroup>
+    <Delete Files="@(UnusedPublishFile);@(UnusedMuiFile)" />
+    <RemoveDir Directories="@(UnusedMuiFile->'%(RootDir)%(Directory)'->Distinct())" />
+  </Target>
 </Project>
