@@ -67,6 +67,10 @@ struct OpenDocumentTests {
         #expect(ODSReader.translated("of:=SUM({1;2|3;4})") == "SUM({1,2;3,4})")
         #expect(ODSReader.translated("of:=COM.MICROSOFT.IFS([.A1]>1;1)") == "IFS(A1>1,1)")
         #expect(ODSReader.translated("plain text") == nil)
+        // A maker's prefix inside text is text, and a bracket inside a quoted sheet name is part of the name.
+        #expect(ODSReader.translated("of:=IF([.A1]=\"COM.MICROSOFT.X\";1;2)") == "IF(A1=\"COM.MICROSOFT.X\",1,2)")
+        #expect(ODSReader.translated("of:=ORG.OPENOFFICE.ERRORTYPE([.A1])+COM.MICROSOFT.XOR(1;0)") == "ERRORTYPE(A1)+XOR(1,0)")
+        #expect(ODSReader.translated("of:=SUM([$'a]b'.A1:.B2])") == "SUM('a]b'!A1:B2)")
 
         let data = try package("""
         <table:table table:name="One"><table:table-row>\

@@ -440,7 +440,14 @@ public enum ODSReader {
                 index = stop
                 continue
             case "[":
-                guard let close = body[index...].firstIndex(of: "]") else { return nil }
+                // A bracket inside a quoted sheet name is part of the name.
+                var close = body.index(after: index)
+                var quoted = false
+                while close < body.endIndex, quoted || body[close] != "]" {
+                    if body[close] == "'" { quoted.toggle() }
+                    close = body.index(after: close)
+                }
+                guard close < body.endIndex else { return nil }
                 out += reference(String(body[body.index(after: index)..<close]))
                 index = body.index(after: close)
                 continue
@@ -459,8 +466,7 @@ public enum ODSReader {
             }
             index = body.index(after: index)
         }
-        // Functions newer than the format are spelled with their maker's name in front.
-        return out.replacingOccurrences(of: "COM.MICROSOFT.", with: "").replacingOccurrences(of: "ORG.OPENOFFICE.", with: "")
+        return out
     }
 
     /// `.A1`, `.A1:.B2`, `$Sheet1.A1` or `$'My Sheet'.A1:.B2` as Tables writes them.
@@ -500,3 +506,12 @@ public enum ODSReader {
         return out
     }
 }
+            case "C", "O":
+                // Functions newer than the format are spelled with their maker's name in front.
+                let rest = body[index...]
+                let isWord = out.last.map { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." } ?? false
+                if !isWord, let maker = ["COM.MICROSOFT.", "ORG.OPENOFFICE."].first(where: rest.hasPrefix) {
+                    index = body.index(index, offsetBy: maker.count)
+                    continue
+                }
+                out.append(character)
