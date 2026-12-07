@@ -112,6 +112,20 @@ struct CellShiftTests {
         #expect(done6)
         #expect(inside.sheets[0].mergedRanges == [range("A6:A7")])
 
+        // The merge moves past the last row, so the sheet grows to hold it.
+        #expect(inside.sheets[0].rowCount == 7)
+
+        var straddling = workbook(Self.grid)
+        straddling.sheets[0].mergedRanges = [range("A2:A4")]
+        let done9 = straddling.deleteCells(in: range("A2:A3"), on: straddling.sheets[0].id, shifting: .vertical)
+        #expect(!done9)
+        #expect(straddling.sheets[0].mergedRanges == [range("A2:A4")])
+
+        var array = workbook(Self.grid)
+        array.sheets[0].cells[address("A1")]?.arrayExtent = ArrayExtent(rows: 3, columns: 1)
+        let done10 = array.insertCells(at: range("A2"), on: array.sheets[0].id, shifting: .vertical)
+        #expect(!done10)
+
         var filtered = workbook(Self.grid)
         filtered.sheets[0].setAutoFilter(on: range("A1:C4"))
         let done7 = filtered.deleteCells(in: range("A2"), on: filtered.sheets[0].id, shifting: .vertical)

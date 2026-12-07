@@ -65,15 +65,17 @@ extension Workbook {
 
         // Things that only move whole.
         guard !sheet.mergedRanges.contains(where: { $0.intersects(reach) && !reach.contains($0) }),
+              isInserting || !sheet.mergedRanges.contains(where: { $0.intersects(box) && !box.contains($0) }),
+              !sheet.hasArrayFormula(reaching: reach),
               !tables.contains(where: { $0.sheetID == sheetID && $0.range.intersects(reach) }),
               !(sheet.autoFilter.map { $0.range.intersects(reach) } ?? false) else { return false }
         let stored = sheet.storedAddresses(in: reach)
-        guard !stored.contains(where: { sheet.cells[$0]?.arrayExtent != nil }) else { return false }
 
         // Room for what is pushed past the edge.
         if isInserting {
             let filled = stored.filter { !(sheet.cells[$0]?.isEmptyEntirely ?? true) }
                 + sheet.comments.keys.filter(isAffected) + sheet.hyperlinks.keys.filter(isAffected)
+                + sheet.mergedRanges.filter { reach.contains($0) }.map(\.normalized.end)
             let last = (filled.map(along).max() ?? first - 1) + count
             if isVertical {
                 guard last < Worksheet.maximumRowCount else { return false }
