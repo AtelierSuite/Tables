@@ -704,6 +704,9 @@ public enum DrawingReader {
               let target = relationships.first(where: { $0.id == id && $0.isPackagePart })?.target
         else { return nil }
         var result = DrawingPicture(target: target)
+        if let turn = picture.firstChild(named: "spPr")?.firstChild(named: "xfrm")?.attribute("rot").flatMap(Double.init) {
+            result.rotation = turn / 60_000
+        }
         if let crop = fill.firstChild(named: "srcRect") {
             // Thousandths of a percent of the image's own size.
             func edge(_ name: String) -> Double {
