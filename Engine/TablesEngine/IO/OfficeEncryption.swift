@@ -31,10 +31,10 @@ public enum OfficeEncryption {
         init?(_ element: XMLElement) {
             guard element.attribute("cipherAlgorithm") == "AES",
                   element.attribute("cipherChaining") == "ChainingModeCBC",
-                  let name = element.attribute("hashAlgorithm"), Self.hash(named: name) != nil,
+                  let name = element.attribute("hashAlgorithm"), let digest = Self.digestSize(named: name),
                   let bits = element.attribute("keyBits").flatMap(Int.init), [128, 192, 256].contains(bits),
                   let block = element.attribute("blockSize").flatMap(Int.init), block == 16,
-                  let size = element.attribute("hashSize").flatMap(Int.init), size > 0, size <= 64,
+                  let size = element.attribute("hashSize").flatMap(Int.init), size == digest,
                   let salt = element.attribute("saltValue").flatMap({ Data(base64Encoded: $0) }) else { return nil }
             keyBits = bits
             blockSize = block
@@ -88,6 +88,9 @@ public enum OfficeEncryption {
     private static let verifierValueBlock: [UInt8] = [0xD7, 0xAA, 0x0F, 0x6D, 0x30, 0x61, 0x34, 0x4E]
     private static let keyValueBlock: [UInt8] = [0x14, 0x6E, 0x0B, 0xE7, 0xAB, 0xAC, 0xD0, 0xD6]
     private static let integrityKeyBlock: [UInt8] = [0x5F, 0xB2, 0xAD, 0x01, 0x0C, 0xB9, 0xE1, 0xF6]
+    /// The most rounds of hashing a file may ask for: ten times what Excel writes.
+    static let maximumSpinCount = 1_000_000
+
     private static let integrityValueBlock: [UInt8] = [0xA0, 0x67, 0x7F, 0x02, 0xB2, 0x2C, 0x84, 0x33]
 
     private static func little(_ value: Int) -> [UInt8] {
@@ -131,7 +134,7 @@ public enum OfficeEncryption {
               let entry = root.firstChild(named: "keyEncryptors")?.children.lazy
                 .compactMap({ $0.firstChild(named: "encryptedKey") }).first,
               let passwordKey = Key(entry),
-              let spinCount = entry.attribute("spinCount").flatMap(Int.init), spinCount >= 0, spinCount <= 10_000_000
+              let spinCount = entry.attribute("spinCount").flatMap(Int.init), spinCount >= 0, spinCount <= maximumSpinCount
         else { throw Failure.unsupported }
         func bytes(_ name: String) -> [UInt8]? {
             entry.attribute(name).flatMap { Data(base64Encoded: $0) }.map { [UInt8]($0) }

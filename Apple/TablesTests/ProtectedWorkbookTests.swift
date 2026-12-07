@@ -104,4 +104,16 @@ struct ProtectedWorkbookTests {
         }
         #expect(throws: OfficeEncryption.Failure.damaged) { try OfficeEncryption.package(from: unchecked, password: "pw") }
     }
+
+    @Test("A lock that checks its password by less than a whole hash, or spins it for too long, is refused")
+    func weakLocks() throws {
+        let (_, file) = try lockedPackage()
+        let short = try relocked(file) { xml in
+            let key = xml.range(of: "<p:encryptedKey")!.lowerBound
+            return xml.replacingOccurrences(of: "hashSize=\"64\"", with: "hashSize=\"1\"", range: key..<xml.endIndex)
+        }
+        #expect(throws: OfficeEncryption.Failure.unsupported) { try OfficeEncryption.package(from: short, password: "pw") }
+        let slow = try relocked(file) { $0.replacingOccurrences(of: "spinCount=\"100000\"", with: "spinCount=\"10000000\"") }
+        #expect(throws: OfficeEncryption.Failure.unsupported) { try OfficeEncryption.package(from: slow, password: "pw") }
+    }
 }
