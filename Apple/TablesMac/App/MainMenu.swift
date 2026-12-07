@@ -140,6 +140,8 @@ enum MainMenu {
             entry.representedObject = name
             functions.addItem(entry)
         }
+        functions.addItem(.separator())
+        functions.addItem(item(String(localized: "Mac.Menu.MoreFunctions"), #selector(AppDelegate.showFunctionReference(_:))))
         menu.addItem(submenu(functions))
         menu.addItem(item(String(localized: "Mac.Menu.ToggleAbsoluteReference"),
                           #selector(WorkbookViewController.toggleAbsoluteReference(_:)),
