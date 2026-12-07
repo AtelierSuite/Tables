@@ -27,6 +27,45 @@ function Invoke-Checked([string]$command, [string[]]$arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$command failed ($LASTEXITCODE)." }
 }
 
+# The DLL names in a PE file's import and delay-load tables.
+function Get-DllImports([string]$path) {
+    $bytes = [IO.File]::ReadAllBytes($path)
+    $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+    $sectionCount = [BitConverter]::ToUInt16($bytes, $pe + 6)
+    $optional = $pe + 24
+    $directories = $optional + $(if ([BitConverter]::ToUInt16($bytes, $optional) -eq 0x20B) { 112 } else { 96 })
+    $sections = $optional + [BitConverter]::ToUInt16($bytes, $pe + 20)
+    $toOffset = {
+        param([uint32]$rva)
+        for ($i = 0; $i -lt $sectionCount; $i++) {
+            $section = $sections + 40 * $i
+            $start = [BitConverter]::ToUInt32($bytes, $section + 12)
+            $size = [Math]::Max([BitConverter]::ToUInt32($bytes, $section + 8), [BitConverter]::ToUInt32($bytes, $section + 16))
+            if ($rva -ge $start -and $rva -lt $start + $size) { return [int]($rva - $start + [BitConverter]::ToUInt32($bytes, $section + 20)) }
+        }
+        return -1
+    }
+    $readName = {
+        param([int]$offset)
+        $end = $offset
+        while ($bytes[$end] -ne 0) { $end++ }
+        [Text.Encoding]::ASCII.GetString($bytes, $offset, $end - $offset)
+    }
+    # Import table: 20-byte entries, name at +12. Delay-load table: 32-byte entries, name at +4.
+    foreach ($table in @(@{ Index = 1; Size = 20; Name = 12 }, @{ Index = 13; Size = 32; Name = 4 })) {
+        $rva = [BitConverter]::ToUInt32($bytes, $directories + 8 * $table.Index)
+        if ($rva -eq 0) { continue }
+        $entry = & $toOffset $rva
+        if ($entry -lt 0) { continue }
+        while ($true) {
+            $nameRva = [BitConverter]::ToUInt32($bytes, $entry + $table.Name)
+            if ($nameRva -eq 0) { break }
+            & $readName (& $toOffset $nameRva)
+            $entry += $table.Size
+        }
+    }
+}
+
 if (-not $SkipStrings -and (-not $SkipEngine -or -not (Test-Path $stringsDir))) {
     Write-Host "Converting strings..."
     $catalogues = @(
@@ -60,21 +99,40 @@ foreach ($architecture in $Architecture) {
             "build", "--package-path", (Join-Path $root "Engine"), "--scratch-path", $scratch, "--build-system", "native",
             "-c", "release", "--triple", $triple, "--product", "TablesCore"
         )
-        if (Test-Path $engine) { Remove-Item -Recurse -Force $engine }
-        New-Item -ItemType Directory -Force $engine | Out-Null
+        $runtime = Join-Path $build "runtime-$architecture"
+        foreach ($folder in $engine, $runtime) {
+            if (Test-Path $folder) { Remove-Item -Recurse -Force $folder }
+            New-Item -ItemType Directory -Force $folder | Out-Null
+        }
 
         # The Swift runtime: installed for this PC's own architecture, a merge module for the other.
         if ($architecture -eq $hostArchitecture) {
-            Copy-Item (Join-Path $swiftRoot "Runtimes\$swiftVersion\usr\bin\*.dll") $engine
+            Copy-Item (Join-Path $swiftRoot "Runtimes\$swiftVersion\usr\bin\*.dll") $runtime
         } else {
             $module = if ($architecture -eq "arm64") { "rtl.shared.arm64.msm" } else { "rtl.shared.amd64.msm" }
-            & (Join-Path $windows "expand-msm.ps1") -Module (Join-Path $swiftRoot "Redistributables\$swiftVersion\$module") -Destination $engine
-            Get-ChildItem $engine -Exclude *.dll | Remove-Item -Force
-            $redistributable = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\$architecture\Microsoft.VC*.CRT" -ErrorAction SilentlyContinue |
-                Sort-Object FullName | Select-Object -Last 1
-            if ($redistributable) { Copy-Item (Join-Path $redistributable.FullName "*.dll") $engine }
+            & (Join-Path $windows "expand-msm.ps1") -Module (Join-Path $swiftRoot "Redistributables\$swiftVersion\$module") -Destination $runtime
+        }
+        $redistributable = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\$architecture\Microsoft.VC*.CRT" -ErrorAction SilentlyContinue |
+            Sort-Object FullName | Select-Object -Last 1
+        if ($redistributable) {
+            Get-ChildItem (Join-Path $redistributable.FullName "*.dll") | Where-Object { -not (Test-Path (Join-Path $runtime $_.Name)) } |
+                Copy-Item -Destination $runtime
         }
         Copy-Item (Join-Path $scratch "$triple\release\TablesCore.dll") $engine
+
+        # Only the runtime DLLs TablesCore.dll loads, directly or through each other.
+        $pending = [Collections.Generic.Queue[string]]::new()
+        $pending.Enqueue((Join-Path $engine "TablesCore.dll"))
+        while ($pending.Count -gt 0) {
+            foreach ($name in Get-DllImports $pending.Dequeue()) {
+                $source = Join-Path $runtime $name
+                if ((Test-Path $source) -and -not (Test-Path (Join-Path $engine $name))) {
+                    Copy-Item $source $engine
+                    $pending.Enqueue((Join-Path $engine $name))
+                }
+            }
+        }
+        Remove-Item -Recurse -Force $runtime
     }
 
     Write-Host "Building the app for $architecture..."
