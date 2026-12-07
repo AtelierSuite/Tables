@@ -54,10 +54,11 @@ struct WorkbookFile {
     /// locked and not yet opened, or of a kind Tables only reads.
     private(set) var original: Data?
     private(set) var isLocked = false
+    private var isReadOnlyKind = false
 
     /// Whether the file is of a kind Tables only reads, so nothing changes
     /// until it is saved as a workbook.
-    var isImported: Bool { original != nil && !isLocked }
+    var isImported: Bool { isReadOnlyKind && !isLocked }
 
     /// Opens a locked file with its password.
     mutating func unlock(with password: String) throws {
@@ -66,12 +67,14 @@ struct WorkbookFile {
         workbook = opened.workbook
         self.password = opened.password
         isLocked = false
-        self.original = nil
+        if opened.origin != .workbook { isReadOnlyKind = true }
+        if !isReadOnlyKind { self.original = nil }
     }
 
     /// The file has been saved as a workbook, and is one from here on.
     mutating func finishImport() {
         guard isImported else { return }
+        isReadOnlyKind = false
         original = nil
     }
 
@@ -141,7 +144,8 @@ struct WorkbookFile {
             workbook = Workbook()
             isPlainText = false
             try open(data, password: ask)
-            if isImportedType, !isLocked { original = data }
+            if isImportedType { isReadOnlyKind = true }
+            if isReadOnlyKind { original = data }
         } else if contentType.conforms(to: .commaSeparatedText)
                     || contentType.conforms(to: .tabSeparatedText)
                     || contentType.conforms(to: .text) {
@@ -154,6 +158,7 @@ struct WorkbookFile {
                 workbook = Workbook()
                 isPlainText = false
                 try open(data, password: ask)
+                if isReadOnlyKind { original = data }
             } else {
                 workbook = CSVCodec.workbook(from: data, sheetName: name)
                 isPlainText = true
@@ -163,7 +168,9 @@ struct WorkbookFile {
 
     private mutating func open(_ data: Data, password ask: ((_ wasWrong: Bool) -> String?)?) throws {
         do {
-            workbook = try WorkbookImport.open(data).workbook
+            let opened = try WorkbookImport.open(data)
+            workbook = opened.workbook
+            if opened.origin != .workbook { isReadOnlyKind = true }
         } catch WorkbookImport.Failure.passwordNeeded {
             guard let ask else {
                 original = data
@@ -174,7 +181,9 @@ struct WorkbookFile {
             while true {
                 guard let given = ask(wasWrong) else { throw CocoaError(.userCancelled) }
                 do {
-                    workbook = try WorkbookImport.open(data, password: given).workbook
+                    let opened = try WorkbookImport.open(data, password: given)
+                    workbook = opened.workbook
+                    if opened.origin != .workbook { isReadOnlyKind = true }
                     password = given
                     return
                 } catch WorkbookImport.Failure.wrongPassword {
@@ -194,7 +203,9 @@ struct WorkbookFile {
             return try NumbersWriter.fileWrapper(for: workbook, source: numbersSource, existing: existing)
         }
         // A file still locked, or of a kind that is only read, is left as it was.
-        if let original, isLocked || Self.isImported(contentType) {
+        let isWorkbook = !Self.isImported(contentType)
+            && (contentType.conforms(to: .openXMLWorkbook) || contentType.conforms(to: .macroEnabledWorkbook))
+        if let original, isLocked || isReadOnlyKind && !isWorkbook {
             return FileWrapper(regularFileWithContents: original)
         }
         let data: Data
