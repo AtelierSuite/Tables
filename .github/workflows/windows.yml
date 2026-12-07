@@ -77,7 +77,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: Windows/build/engine/${{ matrix.platform }}
-          key: windows-engine-${{ matrix.arch }}-${{ env.SWIFT_VERSION }}-${{ hashFiles('Engine/**') }}
+          key: windows-engine-${{ matrix.arch }}-${{ env.SWIFT_VERSION }}-${{ hashFiles('Engine/**', 'Windows/build.ps1') }}
 
       - name: Restore converted strings
         id: strings-cache
