@@ -236,6 +236,53 @@ struct LargeWorkbookTests {
         #expect(edit * 4 < whole)
     }
 
+    // MARK: - The full grid
+
+    @Test("A sheet as large as Excel's holds, calculates, reshapes and saves without walking its empty cells")
+    func fullGrid() throws {
+        var sheet = Worksheet(name: "Sheet 1")
+        sheet.rowCount = Worksheet.maximumRowCount
+        sheet.columnCount = Worksheet.maximumColumnCount
+        #expect(sheet.rowCount == 1_048_576)
+        #expect(sheet.columnCount == 16_384)
+        let corner = CellAddress(row: sheet.rowCount - 1, column: sheet.columnCount - 1)
+        for step in 0..<2_000 {
+            sheet[CellAddress(row: step * 524, column: step * 8)] = Cell(value: .number(Double(step)))
+        }
+        sheet[corner] = Cell(value: .number(5))
+        sheet[CellAddress(row: 0, column: 1)] = Cell(value: .empty, formula: "COUNT(A:A)+SUM(XFD:XFD)", style: .default)
+        sheet[CellAddress(row: 1, column: 1)] = Cell(value: .empty, formula: "XFD1048576*2", style: .default)
+        sheet.rowHeights[900_000] = 60
+        sheet.columnWidths[12_000] = 200
+        var workbook = Workbook(sheets: [sheet])
+
+        let started = Date()
+        workbook.recalculate()
+        #expect(workbook.sheets[0][CellAddress(row: 0, column: 1)].value == .number(6))
+        #expect(workbook.sheets[0][CellAddress(row: 1, column: 1)].value == .number(10))
+
+        let metrics = SheetMetrics(sheet: workbook.sheets[0], zoom: 2)
+        #expect(metrics.row(atY: metrics.y(ofRow: 1_000_000) + 1) == 1_000_000)
+        #expect(metrics.column(atX: metrics.x(ofColumn: 16_000) + 1) == 16_000)
+        #expect(metrics.height(ofRow: 900_000) == 120)
+
+        workbook.sheets[0].removeRows(3...3)
+        workbook.sheets[0].insertRows(1, at: 3)
+        workbook.sheets[0].removeColumns(3...3)
+        workbook.sheets[0].insertColumns(1, at: 3)
+        workbook.recalculate()
+        #expect(workbook.sheets[0][corner].value == .number(5))
+        #expect(workbook.sheets[0][CellAddress(row: 1, column: 1)].value == .number(10))
+
+        let reopened = try XLSXReader.workbook(from: try XLSXWriter.data(from: workbook))
+        #expect(reopened.sheets[0].rowCount == 1_048_576)
+        #expect(reopened.sheets[0].columnCount == 16_384)
+        #expect(reopened.sheets[0][corner].value == .number(5))
+        #expect(reopened.sheets[0][CellAddress(row: 0, column: 1)].value == .number(6))
+        #expect(reopened.unsupportedFeatures.lost.isEmpty)
+        #expect(Date().timeIntervalSince(started) < 30)
+    }
+
     // MARK: - Saving
 
     @Test("Saving a tall sheet does not rescan its cells once per row")

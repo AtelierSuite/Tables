@@ -180,8 +180,8 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
     /// file said, however thin, because Excel users make spacer rows that way.
     public static let minimumColumnWidth: Double = 24
     public static let minimumRowHeight: Double = 12
-    public static let maximumRowCount = 100_000
-    public static let maximumColumnCount = 4_096
+    public static let maximumRowCount = 1_048_576
+    public static let maximumColumnCount = 16_384
 
     /// Width in 96-dpi pixels of the "0" glyph in Excel's default font, which
     /// is the unit an OOXML `width` attribute counts.

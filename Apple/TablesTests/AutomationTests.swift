@@ -381,8 +381,8 @@ struct FillRangeTests {
         var workbook = Workbook(sheets: [Worksheet(name: "Data")])
         #expect(throws: WorkbookAutomation.Failure.invalidRange("B2:")) { try range("B2:", in: workbook) }
         #expect(throws: WorkbookAutomation.Failure.invalidRange("SUM(A1)")) { try range("SUM(A1)", in: workbook) }
-        let tooFar = try range("A99999:A100001", in: workbook)
-        #expect(throws: WorkbookAutomation.Failure.outsideSheet("A100001")) {
+        let tooFar = try range("A1048575:A1048577", in: workbook)
+        #expect(throws: WorkbookAutomation.Failure.outsideSheet("A1048577")) {
             try WorkbookAutomation.fill(tooFar, with: "1", sheet: 0, in: &workbook)
         }
         #expect(workbook.sheets[0].cells.isEmpty)
