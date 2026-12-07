@@ -494,11 +494,13 @@ extension WebSession {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         let sheet = activeSheet
         if let name = workbook.definedName(named: trimmed, scope: sheet.id) ?? workbook.definedName(named: trimmed, scope: nil),
-           let target = workbook.target(of: name, from: sheet.id) {
+           let target = workbook.target(of: name, from: sheet.id),
+           workbook[target.sheetID]?.contains(target.range.normalized.start) == true {
             reveal(target.range, onSheet: target.sheetID)
             return true
         }
-        guard let place = workbook.destination(ofLocation: trimmed, from: sheet.id) else { return false }
+        guard let place = workbook.destination(ofLocation: trimmed, from: sheet.id),
+              workbook[place.sheet]?.contains(place.range.normalized.start) == true else { return false }
         reveal(place.range, onSheet: place.sheet)
         return true
     }
