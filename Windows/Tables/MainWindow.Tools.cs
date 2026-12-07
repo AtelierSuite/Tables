@@ -516,6 +516,19 @@ public sealed partial class MainWindow
         await Try(isProtected ? "unprotect" : "protect", request);
     }
 
+    async Task SetPassword()
+    {
+        var password = new PasswordBox { PlaceholderText = Loc.T("Password.Set.Placeholder") };
+        var again = new PasswordBox { PlaceholderText = Loc.T("Password.Set.Again") };
+        if (await Ask(Heading("Password.Set.Title"), Form(Note(Loc.T("Password.Set.Message")), password, again), Loc.T("Common.OK")) != ContentDialogResult.Primary) return;
+        if (password.Password != again.Password)
+        {
+            await ShowMessage(Loc.T("Password.Set.Mismatch"));
+            return;
+        }
+        await Try("password", new JsonObject { ["password"] = password.Password });
+    }
+
     // MARK: - Properties
 
     async Task ShowProperties()

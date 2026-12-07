@@ -109,7 +109,7 @@ public sealed partial class MainWindow : Window
 
     readonly MenuFlyoutSubItem numberFormatsItem = new(), hiddenSheetsItem = new();
     readonly ToggleMenuFlyoutItem gridLinesItem = new(), headingsItem = new(), zerosItem = new(), formulasItem = new(), filterItem = new();
-    readonly MenuFlyoutItem protectSheetItem = new(), protectWorkbookItem = new(), pivotsItem = new();
+    readonly MenuFlyoutItem protectSheetItem = new(), protectWorkbookItem = new(), pivotsItem = new(), passwordItem = new();
     readonly List<MenuFlyoutItem> linkItems = new(), commentItems = new(), filterItems = new();
 
     void BuildMenus()
@@ -134,7 +134,7 @@ public sealed partial class MainWindow : Window
             Command("Web.Menu.Save", "save", "Ctrl+S"), Command("Web.Menu.SaveAs", "saveAs", "Ctrl+Shift+S"),
             Sub("Mac.Menu.ExportTo", Command("Mac.Menu.Export.Workbook", "export:xlsx"), Command("Mac.Menu.Export.CSV", "export:csv"), Command("Mac.Menu.Export.TSV", "export:tsv")),
             Line(), Command("Mac.Menu.PageSetup", "pageSetup"), Command("Mac.Menu.Print", "print", "Ctrl+P"),
-            Line(), Command("Mac.Menu.Properties", "properties"),
+            Line(), Configure(passwordItem, "Mac.Menu.SetPassword", "setPassword"), Command("Mac.Menu.Properties", "properties"),
             Line(), Command("Mac.Menu.Close", "close", "Alt+F4"));
 
         var edit = Bar("Mac.Menu.Edit",
@@ -259,6 +259,7 @@ public sealed partial class MainWindow : Window
         pivotsItem.IsEnabled = Allows("hasPivots");
         validationItem.IsEnabled = rulesItem.IsEnabled = Allows("allowsValidation");
         protectSheetItem.IsEnabled = protectWorkbookItem.IsEnabled = comments;
+        passwordItem.IsEnabled = Allows("allowsPassword");
     }
 
     static readonly (string Preset, string Key)[] BorderPresets =
@@ -790,6 +791,7 @@ public sealed partial class MainWindow : Window
             case "functions": _ = ShowFunctions(); return;
             case "protectSheet": _ = ToggleProtection(false); return;
             case "protectWorkbook": _ = ToggleProtection(true); return;
+            case "setPassword": _ = SetPassword(); return;
             case "properties": _ = ShowProperties(); return;
             case "cut": grid.Copy(true); break;
             case "copy": grid.Copy(false); break;
