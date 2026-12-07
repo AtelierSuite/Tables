@@ -361,7 +361,7 @@ export class WorkbookWindow {
 
   run(id) {
     const command = this.commands[id];
-    if (!command || command.enabled === false) return;
+    if (!command || command.enabled === false || this.hasCrashed) return;
     return Promise.resolve(command.run()).catch((error) => this.showMessage(error.message, "error"));
   }
 
@@ -1063,10 +1063,7 @@ export class WorkbookWindow {
       this.renderTabs();
       this.updateTitle();
     });
-    this.engine.addEventListener("fatal", () => this.showMessage(t("Web.Error.Engine"), "error", {
-      action: { label: t("Web.Error.Reload"), run: () => location.reload() },
-      sticky: true,
-    }));
+    this.engine.addEventListener("fatal", () => this.showCrash());
     this.grid.addEventListener("edit", (event) => {
       if (document.activeElement !== this.formula) this.formula.value = event.detail;
     });
@@ -1139,8 +1136,34 @@ export class WorkbookWindow {
 
   // MARK: - Messages
 
+  /** The engine is gone and nothing works until a reload: says so once, over everything, with no way past it. */
+  showCrash() {
+    if (this.hasCrashed) return;
+    this.hasCrashed = true;
+    clearTimeout(this.autosaveTimer);
+    for (const sheet of this.root.querySelectorAll(".app__sheet-backdrop")) sheet.remove();
+    this.banners.replaceChildren();
+    for (const child of this.root.children) child.inert = true;
+    const backdrop = document.createElement("div");
+    backdrop.className = "ds-sheet-backdrop app__sheet-backdrop";
+    backdrop.innerHTML = `
+      <div class="ds-sheet ds-alert" role="alertdialog" aria-describedby="crash-message">
+        <div class="ds-sheet__body">
+          ${icon("warning", "ds-alert__icon")}
+          <p class="ds-sheet__message" id="crash-message"></p>
+        </div>
+        <div class="ds-sheet__buttons">
+          <button class="ds-button ds-button--primary" type="button">${escapeHTML(t("Web.Error.Reload"))}</button>
+        </div>
+      </div>`;
+    backdrop.querySelector("#crash-message").textContent = t("Web.Error.Engine");
+    backdrop.querySelector("button").addEventListener("click", () => location.reload());
+    this.root.append(backdrop);
+    backdrop.querySelector("button").focus();
+  }
+
   showMessage(text, kind = "info", { action = null, sticky = false } = {}) {
-    if (!text) return;
+    if (!text || this.hasCrashed) return;
     const banner = document.createElement("div");
     banner.className = `ds-notification ds-notification--${kind === "info" ? "info" : kind} app__banner`;
     banner.setAttribute("role", kind === "error" ? "alert" : "status");
