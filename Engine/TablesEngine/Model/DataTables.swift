@@ -113,12 +113,28 @@ extension Workbook {
                     trial.sheets[index][input] = cell
                 }
                 func keep(_ value: CellValue, at address: CellAddress) {
+                    guard heads.contains(address.row) || heads.contains(-address.column - 1) else { return }
                     guard sheets[index][address].value != value || sheets[index][address].formula != nil else { return }
                     sheets[index][address].value = value
                     sheets[index][address].formula = nil
                     changed = true
                 }
                 let top = results.start.row - 1, left = results.start.column - 1
+                // Results with nothing heading them keep what the file came with.
+                var heads = Set<Int>()
+                if table.rowInput != nil, table.columnInput != nil {
+                    if !sheet[CellAddress(row: top, column: left)].isBlank {
+                        heads.formUnion(results.rowRange)
+                    }
+                } else if table.columnInput != nil {
+                    for column in results.columnRange where !sheet[CellAddress(row: top, column: column)].isBlank {
+                        heads.insert(-column - 1)
+                    }
+                } else {
+                    for row in results.rowRange where !sheet[CellAddress(row: row, column: left)].isBlank {
+                        heads.insert(row)
+                    }
+                }
                 if let rowInput = table.rowInput, let columnInput = table.columnInput {
                     for row in results.rowRange {
                         for column in results.columnRange {
