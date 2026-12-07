@@ -580,3 +580,78 @@ export async function showRules(app) {
   backdrop.querySelector("[data-add]").addEventListener("click", add);
   form.addEventListener("submit", () => {});
 }
+
+// MARK: - Comments
+
+function readName() {
+  try {
+    return localStorage.getItem("tables.author") ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function keepName(name) {
+  try {
+    localStorage.setItem("tables.author", name);
+  } catch {
+    // Asked for again next time.
+  }
+}
+
+/** The comment on the active cell: a note to edit, a conversation to reply to, or a new one of either. */
+export async function showComment(app, { note = true } = {}) {
+  const info = await app.engine.call("commentInfo");
+  const cell = app.engine.state?.name ?? "";
+  const area = (name, placeholder, value = "") =>
+    `<textarea class="ds-text-input" name="${name}" aria-label="${escapeHTML(placeholder)}" placeholder="${escapeHTML(placeholder)}" data-first>${escapeHTML(value)}</textarea>`;
+  const author = `<div class="ds-form">${html.row(t("Comment.Author.Title"), html.input("author", t("Comment.Author.Title"), readName(), `placeholder="${escapeHTML(t("Comment.Author.Placeholder"))}"`))}</div>`;
+  const cancel = html.button(t("Common.Cancel"), "data-close");
+  let body, buttons;
+  if (!info) {
+    body = `
+      <div class="ds-form">${html.row(t("Comment.Kind"), html.popup("kind", t("Comment.Kind"), [["note", t("Comment.Kind.Note")], ["thread", t("Comment.Kind.Thread")]], note ? "note" : "thread"))}</div>
+      ${area("text", t(note ? "Comment.NewNote.Placeholder" : "Comment.NewThread.Placeholder"))}
+      ${author}`;
+    buttons = `${cancel}${html.primary(t("Comment.Post"))}`;
+  } else if (info.note) {
+    body = area("text", t("Comment.NewNote.Placeholder"), info.entries[0]?.text ?? "");
+    buttons = `${html.button(t("Comment.Delete"), "data-delete", "ds-button--danger")}${cancel}${html.primary(t("Names.Save"))}`;
+  } else {
+    body = `
+      <div class="app__tool-list app__tool-thread">${info.entries.map((entry) => `
+        <div class="app__tool-entry">
+          <span class="app__tool-entry-author">${escapeHTML(entry.author)}</span><span class="ds-caption">${escapeHTML(entry.date)}</span>
+          <p>${escapeHTML(entry.text)}</p>
+        </div>`).join("")}</div>
+      ${info.resolved ? `<p class="ds-caption app__tool-status">${escapeHTML(t("Comment.Resolved.Footer"))}</p>` : `${area("text", t("Comment.Reply.Placeholder"))}${author}`}`;
+    buttons = `
+      ${html.button(t("Comment.Delete"), "data-delete", "ds-button--danger")}
+      ${html.button(t(info.resolved ? "Comment.Reopen" : "Comment.Resolve"), "data-resolve")}
+      ${cancel}${info.resolved ? "" : html.primary(t("Comment.Reply"))}`;
+  }
+  const { backdrop, form, close, field } = openSheet(app, {
+    title: t("Comment.Cell.Header", cell),
+    body: `<div class="app__tool-stack">${body}</div>`,
+    buttons,
+  });
+  field("kind")?.addEventListener("change", () => {
+    const placeholder = t(field("kind").value === "note" ? "Comment.NewNote.Placeholder" : "Comment.NewThread.Placeholder");
+    field("text").placeholder = placeholder;
+    field("text").setAttribute("aria-label", placeholder);
+  });
+  field("text")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) form.requestSubmit();
+  });
+  backdrop.querySelector("[data-delete]")?.addEventListener("click", () => app.engine.call("deleteComments").then(close, fail(app)));
+  backdrop.querySelector("[data-resolve]")?.addEventListener("click", () => app.engine.call("resolveComment", { resolved: !info.resolved }).then(close, fail(app)));
+  form.addEventListener("submit", () => {
+    const text = field("text")?.value.trim();
+    if (!text) return;
+    const name = field("author")?.value.trim() ?? "";
+    if (field("author")) keepName(name);
+    const call = !info ? app.engine.call("addComment", { text, note: field("kind").value === "note", author: name })
+      : info.note ? app.engine.call("updateNote", { text }) : app.engine.call("replyComment", { text, author: name });
+    call.then(close, fail(app));
+  });
+}

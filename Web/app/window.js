@@ -331,6 +331,11 @@ export class WorkbookWindow {
       clearFilters: { label: t("Filter.ClearAll"), enabled: hasDocument && Boolean(state?.flags?.filtering), run: () => this.engine.call("clearFilters") },
       rules: { label: `${t("CellRules.Formatting")}…`, enabled: hasDocument && formatting.styles, run: () => tools.showRules(this) },
       validation: { label: `${t("DataValidation.Title")}…`, enabled: hasDocument, run: () => tools.showValidation(this) },
+      comment: {
+        label: t(state?.flags?.comment ? "CellMenu.ShowComment" : "CellMenu.NewComment"), enabled: hasDocument,
+        run: () => tools.showComment(this, { note: false }),
+      },
+      note: { label: t("CellMenu.NewNote"), enabled: hasDocument && !state?.flags?.comment, run: () => tools.showComment(this, { note: true }) },
       find: { label: t("Mac.Menu.Find"), shortcut: shortcut("F"), enabled: hasDocument, run: () => tools.showFind(this) },
       edit: { label: t("CellMenu.Edit"), enabled: hasDocument, run: () => this.grid.beginEdit() },
       bold: { label: t("Toolbar.Bold"), shortcut: shortcut("B"), enabled: formatting.styles, checked: state?.style.bold, run: () => this.style({ toggle: "bold" }) },
@@ -446,7 +451,7 @@ export class WorkbookWindow {
       { label: t("Mac.Menu.Edit"), get items() { return [...self.items("undo", "redo", "-", "cut", "copy", "paste"), self.pasteSpecialMenu(), ...self.items("copyFormat", "pasteFormat", "-", "clear", "selectAll", "-", "find", "-", "flashFill", "autoComplete")]; } },
       { label: t("Mac.Menu.Insert"), get items() {
         return [
-          ...self.items("insertRowAbove", "insertRowBelow", "insertColumnBefore", "insertColumnAfter", "-", "addRow", "addColumn", "-", "newSheet", "newTable"),
+          ...self.items("insertRowAbove", "insertRowBelow", "insertColumnBefore", "insertColumnAfter", "-", "addRow", "addColumn", "-", "newSheet", "newTable", "-", "comment", "note"),
           { separator: true },
           { label: t("Toolbar.InsertFunction"), submenu: self.aggregateItems() },
         ];
@@ -592,7 +597,7 @@ export class WorkbookWindow {
         { label: t("CellMenu.InsertCells"), submenu: this.items("insertCellsRight", "insertCellsDown") },
         ...this.items("-", "deleteRow", "deleteColumn"),
         { label: t("CellMenu.DeleteCells"), submenu: this.items("deleteCellsLeft", "deleteCellsUp") },
-        ...this.items("-", "clear", "resetFormatting"),
+        ...this.items("-", "clear", "resetFormatting", "-", "comment"),
         ...(this.engine.state?.canMerge ? this.items("merge") : []),
         ...(this.engine.state?.canUnmerge ? this.items("unmerge") : []),
       ];

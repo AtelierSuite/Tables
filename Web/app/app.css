@@ -455,6 +455,26 @@ body {
   white-space: nowrap;
 }
 
+.app__tool-thread {
+  display: grid;
+}
+
+.app__tool-entry {
+  padding: var(--ds-spacing-03) var(--ds-spacing-04);
+  border-bottom: 1px solid var(--ds-border-subtle-01);
+  font: var(--ds-type-body-compact);
+}
+
+.app__tool-entry p {
+  margin: var(--ds-spacing-02) 0 0;
+  white-space: pre-wrap;
+}
+
+.app__tool-entry-author {
+  margin-inline-end: var(--ds-spacing-03);
+  font-weight: 600;
+}
+
 .app__tool-list-text {
   overflow: hidden;
   text-overflow: ellipsis;
