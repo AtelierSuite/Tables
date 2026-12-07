@@ -19,6 +19,8 @@ struct WorkbookCommands: Commands {
     private var sheet: Worksheet? { context.map { $0.state.activeSheet(in: $0.document.wrappedValue.workbook) } }
     private var isEditing: Bool { state?.editingAddress != nil }
     private var hasStyles: Bool { state?.formatting.contains(.styles) == true }
+    /// A chart sheet has no cells for the commands that work on them.
+    private var hasCells: Bool { sheet?.isChartSheet == false }
 
     private func edit(_ change: (EditorState, inout Workbook) -> Void) {
         guard let context else { return }
@@ -53,13 +55,13 @@ struct WorkbookCommands: Commands {
                     Button(kind.title) { edit { $0.paste(kind.options, in: &$1) } }
                 }
             }
-            .disabled(isEditing)
+            .disabled(isEditing || !hasCells)
             Button("Format.CopyFormatting") { edit { state, workbook in state.copyFormatting(in: workbook) } }
                 .keyboardShortcut("c", modifiers: [.command, .option])
-                .disabled(isEditing || !hasStyles)
+                .disabled(isEditing || !hasStyles || !hasCells)
             Button("Format.PasteFormatting") { edit { $0.pasteFormatting(in: &$1) } }
                 .keyboardShortcut("v", modifiers: [.command, .option])
-                .disabled(isEditing || !hasStyles || state?.copiedFormats == nil)
+                .disabled(isEditing || !hasStyles || !hasCells || state?.copiedFormats == nil)
             Divider()
             Button("Mac.Menu.SelectAll") {
                 if isEditing {
@@ -70,7 +72,7 @@ struct WorkbookCommands: Commands {
             }
             .keyboardShortcut("a")
             Button("Mac.Menu.ClearContents") { edit { $0.clearContents(in: &$1) } }
-                .disabled(isEditing)
+                .disabled(isEditing || !hasCells)
             Divider()
             Button("Toolbar.Find") { show(.find) }
                 .keyboardShortcut("f")
@@ -84,7 +86,7 @@ struct WorkbookCommands: Commands {
                     Button("HeaderMenu.Column.InsertBefore") { edit { $0.insertColumns(before: true, in: &$1) } }
                     Button("HeaderMenu.Column.InsertAfter") { edit { $0.insertColumns(before: false, in: &$1) } }
                 }
-                .disabled(state?.allowsInsertingAndDeleting != true)
+                .disabled(state?.allowsInsertingAndDeleting != true || !hasCells)
                 Divider()
                 Button("Mac.Menu.NewSheet") { edit { $0.addSheet(in: &$1) } }
                 Button("Toolbar.InsertFunction") { show(.functions) }
@@ -94,13 +96,15 @@ struct WorkbookCommands: Commands {
                     guard let context else { return }
                     context.state.showComment(at: context.state.selectedAddress, kind: .thread, in: context.document.wrappedValue.workbook)
                 }
-                .disabled(state?.allowsComments != true)
+                .disabled(state?.allowsComments != true || !hasCells)
                 Button("Mac.Menu.Names") { show(.names) }
                     .disabled(state?.allowsDefinedNames != true)
             }
             .disabled(context == nil)
         }
+                    .disabled(!hasCells)
 
+                    .disabled(!hasCells)
         CommandMenu("Mac.Menu.Format") {
             Group {
                 Group {
@@ -124,7 +128,7 @@ struct WorkbookCommands: Commands {
                 Button("CellMenu.ResetFormatting") { edit { $0.clearFormatting(in: &$1) } }
                     .disabled(state?.formatting.isEmpty != false)
             }
-            .disabled(context == nil)
+            .disabled(context == nil || !hasCells)
         }
 
         CommandMenu("Mac.Menu.Table") {
@@ -160,7 +164,7 @@ struct WorkbookCommands: Commands {
                 }
                 .disabled(state?.allowsOutlines != true)
             }
-            .disabled(context == nil || isEditing)
+            .disabled(context == nil || isEditing || !hasCells)
         }
 
         CommandGroup(after: .toolbar) {
@@ -181,7 +185,7 @@ struct WorkbookCommands: Commands {
                 Toggle("View.Headings", isOn: viewOption(\.showsHeadings))
                 Toggle("View.ShowFormulas", isOn: viewOption(\.showsFormulas))
             }
-            .disabled(state?.allowsFreezingPanes != true)
+            .disabled(state?.allowsFreezingPanes != true || !hasCells)
         }
     }
 
