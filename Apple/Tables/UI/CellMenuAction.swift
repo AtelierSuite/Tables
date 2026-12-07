@@ -132,6 +132,10 @@ struct CellMenuBuilder {
                 target()
                 state.isEditingCellRules = true
             })
+            actions.append(HeaderMenuAction(title: String(localized: "Pivot.Menu"), symbol: "tablecells.badge.ellipsis") {
+                target()
+                state.beginEditingPivotTable(in: &workbook.wrappedValue)
+            })
         }
         return actions
     }

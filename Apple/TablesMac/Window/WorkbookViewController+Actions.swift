@@ -608,6 +608,28 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         edit { _, workbook in workbook = refreshed }
     }
 
+    /// Shows the fields of the PivotTable the selection is in, making one
+    /// of the cells around it first when it is in none.
+    @objc func editPivotTable(_ sender: Any?) {
+        guard let document else { return }
+        let state = document.state
+        if state.editingAddress != nil { grid.commitEditing(then: nil) }
+        document.edit { state.beginEditingPivotTable(in: &$0) }
+        document.refreshCapabilities()
+        document.notify()
+        guard let pivot = state.editingPivotTable.flatMap(document.workbook.pivotTable) else { return }
+        weak var sheet: NSViewController?
+        let host = NSHostingController(rootView: PivotTablePanel(
+            workbook: document.workbook, pivot: pivot
+        ) { [weak self, weak document] outcome in
+            document?.edit { state.finishEditingPivotTable(outcome, in: &$0) }
+            if let sheet { self?.dismiss(sheet) }
+        })
+        host.sizingOptions = .preferredContentSize
+        sheet = host
+        presentAsSheet(host)
+    }
+
     // MARK: - Context menus
 
     /// The menu for a right-click on a cell.
@@ -843,6 +865,8 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
                 && state.selection.normalized.start != CellAddress(row: 0, column: 0)
         case #selector(unfreezePanes(_:)):
             return isCells && state.allowsFreezingPanes && !onCanvas && (sheet.frozenRows > 0 || sheet.frozenColumns > 0)
+        case #selector(editPivotTable(_:)):
+            return isCells && !document.isPlainText && !document.isNumbers
         case #selector(editCellRules(_:)):
             return isCells && state.allowsDataValidation
         case #selector(toggleGridLines(_:)), #selector(toggleHeadings(_:)), #selector(toggleZeros(_:)),

@@ -105,6 +105,7 @@ struct WorkbookView: View {
             Text("Macros.Confirm.Message")
         }
         .toolbarTitleMenu { if !document.isLocked { titleMenu } }
+        .modifier(PivotTableEditor(workbook: workbook, state: state))
         .modifier(DocumentPassword(
             isLocked: document.isLocked, fileName: fileName, current: document.password,
             isSetting: $isSettingPassword, unlock: unlock(with:), set: { document.password = $0 }

@@ -137,6 +137,8 @@ final class EditorState {
     var validationAlert: ValidationAlert?
     /// Whether the cell rules editor is up, where it is shown as a sheet.
     var isEditingCellRules = false
+    /// The PivotTable whose fields are being edited, where that is shown as a sheet.
+    var editingPivotTable: PivotTable.ID?
     /// Delimited text and Numbers documents have nowhere to keep grouped
     /// rows and columns either.
     var allowsOutlines: Bool { allowsFreezingPanes }

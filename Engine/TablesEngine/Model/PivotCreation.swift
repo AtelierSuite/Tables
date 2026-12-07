@@ -107,3 +107,78 @@ extension PivotParts {
         """.utf8)
     }
 }
+
+extension Workbook {
+    /// What each entry of a field's item list is called; nil for a subtotal.
+    public func pivotItemLabels(of pivot: PivotTable, field: Int) -> [String?] {
+        guard let cache = pivotCache(pivot.cacheID), pivot.fields.indices.contains(field),
+              cache.fields.indices.contains(field) else { return [] }
+        return pivot.fields[field].items.indices.map { position in
+            pivot.fields[field].items[position].sharedIndex == nil
+                ? nil : pivot.value(ofItem: position, field: field, in: cache).label
+        }
+    }
+
+    /// What a slicer's buttons are called, by the shared item each stands for.
+    public func slicerItemLabels(of slicer: SlicerCache) -> [Int: String] {
+        guard let cache = slicer.pivotCacheID.flatMap(pivotCache) ?? pivotCaches.first(where: { cache in
+            pivotTables.contains { $0.cacheID == cache.cacheID && slicerCaches(for: $0).contains { $0.id == slicer.id } }
+        }), let field = cache.fields.first(where: { $0.name.caseInsensitiveCompare(slicer.sourceName) == .orderedSame })
+        else { return [:] }
+        var labels: [Int: String] = [:]
+        for item in slicer.items where field.sharedItems.indices.contains(item.sharedIndex) {
+            labels[item.sharedIndex] = field.sharedItems[item.sharedIndex].label
+        }
+        return labels
+    }
+
+    /// The PivotTable the selection is in, or a new one made of the cells
+    /// around it.
+    public mutating func pivotTableToEdit(at selection: CellRange, on sheetID: Worksheet.ID) throws -> PivotTable.ID {
+        if let pivot = pivotTable(at: selection.normalized.start, on: sheetID) { return pivot.id }
+        guard let source = pivotSourceSuggestion(for: selection, on: sheetID) else { throw PivotRefreshError.sourceNotFound }
+        return try addPivotTable(from: source)
+    }
+
+    /// Makes a PivotTable what an edited copy of it says: its areas, its
+    /// value fields, its totals and which items it shows, and its slicers'
+    /// buttons. Nothing changes when it throws.
+    public mutating func applyPivotTable(_ edited: PivotTable, slicers: [SlicerCache.ID: Set<Int>] = [:]) throws {
+        guard let current = pivotTable(edited.id) else { throw PivotRefreshError.missing }
+        var copy = self
+        var wanted = current
+        wanted.rowFields = edited.rowFields
+        wanted.columnFields = edited.columnFields
+        wanted.filters = edited.filters
+        wanted.dataFields = edited.dataFields
+        wanted.showsRowGrandTotals = edited.showsRowGrandTotals
+        wanted.showsColumnGrandTotals = edited.showsColumnGrandTotals
+        for field in wanted.fields.indices where edited.fields.indices.contains(field)
+            && edited.fields[field].items.count == wanted.fields[field].items.count {
+            for item in wanted.fields[field].items.indices {
+                wanted.fields[field].items[item].isHidden = edited.fields[field].items[item].isHidden
+            }
+        }
+        if wanted != current {
+            try copy.updatePivotTable(edited.id) { pivot in
+                pivot.rowFields = wanted.rowFields
+                pivot.columnFields = wanted.columnFields
+                pivot.filters = wanted.filters
+                pivot.dataFields = wanted.dataFields
+                pivot.showsRowGrandTotals = wanted.showsRowGrandTotals
+                pivot.showsColumnGrandTotals = wanted.showsColumnGrandTotals
+                for field in pivot.fields.indices where pivot.fields[field].items.count == wanted.fields[field].items.count {
+                    for item in pivot.fields[field].items.indices {
+                        pivot.fields[field].items[item].isHidden = wanted.fields[field].items[item].isHidden
+                    }
+                }
+            }
+        }
+        for slicer in copy.slicerCaches {
+            guard let selected = slicers[slicer.id],
+                  selected != Set(slicer.items.filter(\.isSelected).map(\.sharedIndex)) else { continue }
+            try copy.setSlicerSelection(slicer.id, selected: selected)
+        }
+        self = copy
+    }
+}

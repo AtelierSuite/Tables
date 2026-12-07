@@ -295,6 +295,7 @@ enum MainMenu {
         menu.addItem(item(String(localized: "HeaderMenu.Row.FitToContents"),
                           #selector(WorkbookViewController.fitRowHeight(_:))))
         menu.addItem(.separator())
+        menu.addItem(item(String(localized: "Pivot.Menu"), #selector(WorkbookViewController.editPivotTable(_:))))
         menu.addItem(item(String(localized: "Mac.Menu.RefreshPivotTables"),
                           #selector(WorkbookViewController.refreshPivotTables(_:))))
         menu.addItem(item(String(localized: "Toolbar.GoalSeek"), #selector(WorkbookViewController.showGoalSeekPanel(_:))))
