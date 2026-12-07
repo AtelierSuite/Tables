@@ -481,6 +481,30 @@ struct SortFilterTests {
         #expect(book.sheets[0].sortState == nil)
     }
 
+    @MainActor
+    @Test("The sort panel reads a typed list and the colours of a column")
+    func sortPanelHelpers() {
+        #expect(SortKey.listItems(from: " Low,Medium ,, High、Top") == ["Low", "Medium", "High", "Top"])
+        #expect(SortKey.presetLists.map(\.count) == [7, 7, 12, 12])
+        #expect(SortOnKind(SortOnKind.cellColor.order(colors: ["FF00FF00", nil])) == .cellColor)
+        #expect(SortOnKind.cellColor.order(colors: ["FF00FF00", nil]) == .cellColor("FF00FF00"))
+
+        var book = workbook()
+        book.sheets[0][CellAddress(a1: "C3")!].style.fillColorHex = "ff00ff00"
+        book.sheets[0][CellAddress(a1: "C5")!].style.fillColorHex = "FFFF0000"
+        book.sheets[0][CellAddress(a1: "B3")!].style.textColorHex = "FF0000FF"
+        let sheet = book.sheets[0]
+        #expect(sheet.sortColors(ofLine: 2, in: range("A1:C6"), isLeftToRight: false, text: false)
+            == [nil, "FF00FF00", "FFFF0000"])
+        #expect(sheet.sortColors(ofLine: 2, in: range("A1:C6"), isLeftToRight: true, text: true)
+            == [nil, "FF0000FF"])
+
+        let state = EditorState()
+        state.activeSheetID = sheet.id
+        state.sort(range("A1:C2"), by: [SortKey(column: 1)], hasHeader: false, isLeftToRight: true, in: &book)
+        #expect(column("A", rows: 1...2, in: book.sheets[0]) == ["Amount", "30"])
+    }
+
     @Test("Above and below average are measured against the column's numbers")
     func filtersAgainstTheAverage() {
         var book = workbook()

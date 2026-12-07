@@ -13,53 +13,71 @@ private func columnTitle(_ column: Int, headerRow: Int?, in sheet: Worksheet) ->
     return String(format: String(localized: "Sort.ColumnName"), CellAddress.columnName(column))
 }
 
-/// Sorts the data around the selection by one or more of its columns.
+/// Sorts the data around the selection by one or more of its columns, or
+/// its columns by one or more of its rows.
 struct SortPanel: View {
     @Binding var workbook: Workbook
     @Bindable var state: EditorState
 
     @State private var range = CellRange(CellAddress(row: 0, column: 0))
     @State private var hasHeader = false
+    @State private var isLeftToRight = false
     @State private var levels: [SortKey] = []
+    /// What is typed for each level's custom list, kept as typed.
+    @State private var listTexts: [Int: String] = [:]
 
     private var sheet: Worksheet { state.activeSheet(in: workbook) }
+
+    /// The rows or columns a level can go by.
+    private var lines: [Int] { Array(isLeftToRight ? range.rowRange : range.columnRange) }
+
+    private func lineTitle(_ line: Int) -> String {
+        if isLeftToRight { return String(format: String(localized: "Sort.RowName"), String(line + 1)) }
+        return columnTitle(line, headerRow: hasHeader ? range.start.row : nil, in: sheet)
+    }
 
     var body: some View {
         Form {
             Section {
                 LabeledContent("Sort.Range", value: range.a1)
-                Toggle("Sort.HasHeader", isOn: $hasHeader)
+                if !isLeftToRight { Toggle("Sort.HasHeader", isOn: $hasHeader) }
+                Toggle("Sort.LeftToRight", isOn: Binding {
+                    isLeftToRight
+                } set: { value in
+                    isLeftToRight = value
+                    resetLevels()
+                })
+                .accessibilityIdentifier("sort.leftToRight")
             }
             ForEach(levels.indices, id: \.self) { index in
                 Section(index == 0 ? "Sort.SortBy" : "Sort.ThenBy") {
-                    Picker("Sort.Column", selection: $levels[index].column) {
-                        ForEach(Array(range.columnRange), id: \.self) { column in
-                            Text(columnTitle(column, headerRow: hasHeader ? range.start.row : nil, in: sheet)).tag(column)
-                        }
+                    Picker(isLeftToRight ? "Sort.Row" : "Sort.Column", selection: $levels[index].column) {
+                        ForEach(lines, id: \.self) { line in Text(lineTitle(line)).tag(line) }
                     }
-                    Picker("Sort.Order", selection: $levels[index].isAscending) {
-                        Text("Sort.Order.Ascending").tag(true)
-                        Text("Sort.Order.Descending").tag(false)
+                    Picker("Sort.SortOn", selection: sortOn(index)) {
+                        ForEach(SortOnKind.allCases) { kind in Text(kind.title).tag(kind) }
                     }
-                    .pickerStyle(.segmented)
+                    orderControls(index)
                     if levels.count > 1 {
-                        Button("Sort.RemoveLevel", role: .destructive) { levels.remove(at: index) }
+                        Button("Sort.RemoveLevel", role: .destructive) {
+                            levels.remove(at: index)
+                            listTexts = [:]
+                        }
                     }
                 }
             }
             Section {
                 Button("Sort.AddLevel") {
                     let used = Set(levels.map(\.column))
-                    let next = range.columnRange.first { !used.contains($0) } ?? range.start.column
-                    levels.append(SortKey(column: next))
+                    levels.append(SortKey(column: lines.first { !used.contains($0) } ?? lines[0]))
                 }
-                .disabled(levels.count >= range.columnRange.count)
+                .disabled(levels.count >= lines.count)
                 Button("Sort.Apply") {
                     // Closed first, so the Mac's popover goes with the edit that sorts.
                     state.presentedPanel = nil
-                    state.sort(range, by: levels, hasHeader: hasHeader, in: &workbook)
+                    state.sort(range, by: levels, hasHeader: hasHeader, isLeftToRight: isLeftToRight, in: &workbook)
                 }
-                .disabled(levels.isEmpty || range.rowRange.count < (hasHeader ? 3 : 2))
+                .disabled(!canSort)
                 .accessibilityIdentifier("sort.apply")
             }
         }
@@ -67,18 +85,122 @@ struct SortPanel: View {
         .onAppear(perform: load)
     }
 
+    private var canSort: Bool {
+        guard !levels.isEmpty else { return false }
+        if levels.contains(where: { if case .customList(let list) = $0.order { list.isEmpty } else { false } }) {
+            return false
+        }
+        return isLeftToRight ? range.columnRange.count >= 2 : range.rowRange.count >= (hasHeader ? 3 : 2)
+    }
+
+    // MARK: Levels
+
+    private func colors(_ index: Int, text: Bool) -> [String?] {
+        sheet.sortColors(ofLine: levels[index].column, in: range, isLeftToRight: isLeftToRight, text: text)
+    }
+
+    private func sortOn(_ index: Int) -> Binding<SortOnKind> {
+        Binding {
+            SortOnKind(levels[index].order)
+        } set: { kind in
+            levels[index].order = kind.order(colors: colors(index, text: kind == .fontColor))
+            listTexts[index] = nil
+        }
+    }
+
+    @ViewBuilder
+    private func orderControls(_ index: Int) -> some View {
+        switch levels[index].order {
+        case .value:
+            directionPicker(index, first: "Sort.Order.Ascending", second: "Sort.Order.Descending")
+        case .customList(let list):
+            TextField("Sort.List", text: listText(index, list), prompt: Text("Sort.List.Prompt"))
+                .accessibilityIdentifier("sort.list")
+            Menu("Sort.List.Presets") {
+                ForEach(SortKey.presetLists, id: \.self) { preset in
+                    Button(preset.prefix(3).joined(separator: ", ") + "…") {
+                        levels[index].order = .customList(preset)
+                        listTexts[index] = nil
+                    }
+                }
+            }
+            directionPicker(index, first: "Sort.Order.Ascending", second: "Sort.Order.Descending")
+        case .cellColor(let color):
+            colorPicker(index, selected: color, text: false)
+        case .fontColor(let color):
+            colorPicker(index, selected: color, text: true)
+        }
+    }
+
+    private func directionPicker(_ index: Int, first: LocalizedStringKey, second: LocalizedStringKey) -> some View {
+        Picker("Sort.Order", selection: $levels[index].isAscending) {
+            Text(first).tag(true)
+            Text(second).tag(false)
+        }
+        .pickerStyle(.segmented)
+    }
+
+    private func listText(_ index: Int, _ list: [String]) -> Binding<String> {
+        Binding {
+            listTexts[index] ?? list.joined(separator: ", ")
+        } set: { text in
+            listTexts[index] = text
+            levels[index].order = .customList(SortKey.listItems(from: text))
+        }
+    }
+
+    @ViewBuilder
+    private func colorPicker(_ index: Int, selected: String?, text: Bool) -> some View {
+        Picker("Sort.Color", selection: Binding {
+            selected?.uppercased()
+        } set: { color in
+            levels[index].order = text ? .fontColor(color) : .cellColor(color)
+        }) {
+            ForEach(colors(index, text: text), id: \.self) { color in
+                if let color, let swatch = Color(argbHex: color) {
+                    Label {
+                        Text(verbatim: "#" + color.suffix(6))
+                    } icon: {
+                        Image(systemName: "square.fill").foregroundStyle(swatch)
+                    }
+                    .tag(color as String?)
+                } else {
+                    Text("Sort.Color.None").tag(color)
+                }
+            }
+        }
+        if isLeftToRight {
+            directionPicker(index, first: "Sort.Color.OnLeft", second: "Sort.Color.OnRight")
+        } else {
+            directionPicker(index, first: "Sort.Color.OnTop", second: "Sort.Color.OnBottom")
+        }
+    }
+
     /// Starts from the data around the selection, and from the sort the
-    /// sheet remembers when it was of the same rows.
+    /// sheet remembers when it was of the same cells.
     private func load() {
         (range, hasHeader) = state.dataRange(in: workbook)
         let body = hasHeader ? range.rowRange.dropFirst() : range.rowRange[...]
-        if let remembered = sheet.sortState, remembered.range.columnRange == range.columnRange,
-           remembered.range.rowRange.lowerBound == body.first, remembered.range.rowRange.upperBound == body.last {
-            levels = remembered.keys
-        } else {
-            let column = min(max(state.selectedAddress.column, range.start.column), range.end.column)
-            levels = [SortKey(column: column)]
+        if let remembered = sheet.sortState, remembered.range.columnRange == range.columnRange {
+            if remembered.isLeftToRight, remembered.range.rowRange == range.rowRange {
+                isLeftToRight = true
+                levels = remembered.keys
+                return
+            }
+            if !remembered.isLeftToRight, remembered.range.rowRange.lowerBound == body.first,
+               remembered.range.rowRange.upperBound == body.last {
+                levels = remembered.keys
+                return
+            }
         }
+        resetLevels()
+    }
+
+    /// One level, by the selected cell's column, or its row from left to right.
+    private func resetLevels() {
+        let selected = isLeftToRight ? state.selectedAddress.row : state.selectedAddress.column
+        levels = [SortKey(column: min(max(selected, lines.first ?? 0), lines.last ?? 0))]
+        listTexts = [:]
     }
 }
 

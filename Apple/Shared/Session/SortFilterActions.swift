@@ -15,10 +15,17 @@ extension EditorState {
 
     /// Sorts the rows of `range`, the first key counting most. Says why when
     /// it cannot.
-    func sort(_ range: CellRange, by keys: [SortKey], hasHeader: Bool, in workbook: inout Workbook) {
+    func sort(
+        _ range: CellRange, by keys: [SortKey], hasHeader: Bool, isLeftToRight: Bool = false,
+        in workbook: inout Workbook
+    ) {
         let index = activeIndex(in: workbook)
         do {
-            try workbook.sheets[index].sortRows(in: range, by: keys, hasHeader: hasHeader)
+            if isLeftToRight {
+                try workbook.sheets[index].sortColumns(in: range, by: keys)
+            } else {
+                try workbook.sheets[index].sortRows(in: range, by: keys, hasHeader: hasHeader)
+            }
         } catch {
             switch error {
             case .mergedCells: errorMessage = String(localized: "Sort.Failed.MergedCells")
@@ -81,6 +88,78 @@ extension EditorState {
         workbook.recalculate()
         clampSelection(to: activeSheet(in: workbook))
         refreshMetrics(in: workbook)
+    }
+}
+
+/// What a level of the sort panel orders by.
+enum SortOnKind: String, CaseIterable, Identifiable {
+    case values, cellColor, fontColor, customList
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .values: return String(localized: "Sort.SortOn.Values")
+        case .cellColor: return String(localized: "Sort.SortOn.CellColor")
+        case .fontColor: return String(localized: "Sort.SortOn.FontColor")
+        case .customList: return String(localized: "Sort.SortOn.CustomList")
+        }
+    }
+
+    init(_ order: SortKey.Order) {
+        switch order {
+        case .value: self = .values
+        case .cellColor: self = .cellColor
+        case .fontColor: self = .fontColor
+        case .customList: self = .customList
+        }
+    }
+
+    /// The order a level starts with on changing to this kind: the first of
+    /// the line's colours, or an empty list.
+    func order(colors: [String?]) -> SortKey.Order {
+        switch self {
+        case .values: return .value
+        case .cellColor: return .cellColor(colors.first ?? nil)
+        case .fontColor: return .fontColor(colors.first ?? nil)
+        case .customList: return .customList([])
+        }
+    }
+}
+
+extension SortKey {
+    /// A custom list as it is typed: its items between commas.
+    static func listItems(from text: String) -> [String] {
+        text.split(whereSeparator: { ",、，".contains($0) })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// The lists the panel offers ready-made: the days of the week and the
+    /// months of the year, short and in full.
+    static var presetLists: [[String]] {
+        let calendar = Calendar.current
+        return [calendar.shortWeekdaySymbols, calendar.weekdaySymbols, calendar.shortMonthSymbols, calendar.monthSymbols]
+    }
+}
+
+extension Worksheet {
+    /// The fill or text colours of the cells a sort level goes by, each
+    /// once, in the order they first appear; nil is no colour of its own.
+    func sortColors(ofLine line: Int, in range: CellRange, isLeftToRight: Bool, text: Bool) -> [String?] {
+        let box = range.normalized
+        var seen = Set<String?>()
+        var colors: [String?] = []
+        for address in storedAddresses(in: isLeftToRight
+            ? CellRange(start: CellAddress(row: line, column: box.start.column), end: CellAddress(row: line, column: box.end.column))
+            : CellRange(start: CellAddress(row: box.start.row, column: line), end: CellAddress(row: box.end.row, column: line)))
+            .sorted(by: { ($0.row, $0.column) < ($1.row, $1.column) }) {
+            let style = self[address].style
+            let color = (text ? style.textColorHex : style.fillColorHex)?.uppercased()
+            if seen.insert(color).inserted { colors.append(color) }
+        }
+        if seen.insert(nil).inserted { colors.append(nil) }
+        return colors
     }
 }
 
