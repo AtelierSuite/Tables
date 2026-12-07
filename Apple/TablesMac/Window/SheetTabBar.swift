@@ -19,6 +19,7 @@ final class SheetTabBar: NSVisualEffectView, NSTextFieldDelegate {
     private var hiddenGlass = NSView()
     private let tabStack = NSStackView()
     private let scrollView = NSScrollView()
+    private let statusLabel = NSTextField(labelWithString: "")
     private var renameField: NSTextField?
     private var renamingID: Worksheet.ID?
 
@@ -63,7 +64,13 @@ final class SheetTabBar: NSVisualEffectView, NSTextFieldDelegate {
 
         let addGlass = GlassCircle(content: addButton)
         hiddenGlass = GlassCircle(content: hiddenButton)
-        let row = NSStackView(views: [addGlass, hiddenGlass, scrollView])
+        statusLabel.font = .systemFont(ofSize: 11)
+        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.setContentHuggingPriority(.required, for: .horizontal)
+        statusLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        statusLabel.setAccessibilityIdentifier("statusLabel")
+        let row = NSStackView(views: [addGlass, hiddenGlass, scrollView, statusLabel])
         row.orientation = .horizontal
         row.spacing = 8
         row.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
@@ -110,8 +117,20 @@ final class SheetTabBar: NSVisualEffectView, NSTextFieldDelegate {
         return name
     }
 
+    /// What the selection adds up to.
+    private func refreshStatus(in document: WorkbookDocument) {
+        let state = document.state
+        if let summary = state.selectionSummary(in: document.workbook) {
+            statusLabel.stringValue = summary.kinds.map(summary.text).joined(separator: "    ")
+        } else {
+            statusLabel.stringValue = ""
+        }
+        statusLabel.isHidden = statusLabel.stringValue.isEmpty
+    }
+
     func refresh() {
         guard let document, renamingID == nil else { return }
+        refreshStatus(in: document)
         let workbook = document.workbook
         let active = document.activeSheet
         let activeTables = tables(sharingTabWith: active, in: document)

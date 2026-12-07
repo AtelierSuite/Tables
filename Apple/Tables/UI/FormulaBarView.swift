@@ -9,6 +9,7 @@ struct FormulaBarView: View {
 
     @State private var isFocused = false
     @State private var isGoingTo = false
+    @AppStorage("selectionSummaryKind") private var summaryKind = SelectionSummary.Kind.sum
     @State private var goToText = ""
 
     private var activeSheet: Worksheet { state.activeSheet(in: workbook) }
@@ -118,6 +119,23 @@ struct FormulaBarView: View {
                 .accessibilityLabel("FormulaBar.AcceptEdit")
                 // The tap area's slack would otherwise sit inside the bar's margin.
                 .padding(.trailing, -6)
+            } else if let summary = state.selectionSummary(in: workbook) {
+                let kind = summary.kinds.contains(summaryKind) ? summaryKind : summary.kinds[0]
+                Button {
+                    let kinds = summary.kinds
+                    summaryKind = kinds[((kinds.firstIndex(of: kind) ?? 0) + 1) % kinds.count]
+                } label: {
+                    Text(summary.text(kind))
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.fill.tertiary, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Status.Hint")
+                .accessibilityIdentifier("selectionSummary")
             }
         }
         .padding(.horizontal, 16)
