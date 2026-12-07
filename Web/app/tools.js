@@ -855,6 +855,100 @@ export async function showProtection(app, target) {
   return null;
 }
 
+// MARK: - PivotTables
+
+/** The fields of the PivotTable at the selection, made of the cells around it when there is none. */
+export async function showPivotTable(app) {
+  let pivot;
+  try {
+    await app.grid.commitIfEditing();
+    pivot = await app.engine.call("pivotBegin");
+  } catch (error) {
+    return fail(app)(error);
+  }
+  if (!pivot) return null;
+  const areas = [["none", t("Pivot.Area.None")], ["rows", t("Pivot.Area.Rows")], ["columns", t("Pivot.Area.Columns")], ["filters", t("Pivot.Area.Filters")]];
+  const kinds = ["sum", "count", "average", "max", "min"];
+  const kindLabel = (kind) => (kinds.includes(kind) ? t(`Pivot.Aggregation.${kind[0].toUpperCase()}${kind.slice(1)}`) : kind);
+  const shares = [["", t("Pivot.ShowAs.Value")], ...pivot.shares.map((share) => [share.id, share.label])];
+  const values = pivot.values.map((value, index) => ({ ...value, from: index }));
+  const { form, close, field } = openSheet(app, {
+    title: t("Pivot.Title"),
+    wide: true,
+    body: `
+      <div class="app__tool-stack">
+        <fieldset class="ds-group-box"><legend class="ds-group-box__title">${escapeHTML(t("Pivot.Fields"))}</legend>
+          <div class="ds-form">${pivot.fields.map((entry, index) => html.row(entry.name,
+            `${html.popup(`area${index}`, entry.name, areas, entry.area)} ${html.button("Σ", `data-add="${index}" title="${escapeHTML(t("Pivot.AddValue"))}" aria-label="${escapeHTML(t("Pivot.AddValue"))}"`)}`)).join("")}</div>
+        </fieldset>
+        <fieldset class="ds-group-box"><legend class="ds-group-box__title">${escapeHTML(t("Pivot.Area.Values"))}</legend>
+          <div class="ds-form" data-values></div>
+        </fieldset>
+        ${pivot.fields.map((entry, index) => (entry.items.length ? `
+          <fieldset class="ds-group-box"><legend class="ds-group-box__title">${escapeHTML(`${entry.name}: ${t("Pivot.Items")}`)}</legend>
+            <div class="app__tool-checks">${entry.items.map((item) => html.check(`item${index}`, item.label, !item.hidden, `value="${item.position}"`)).join("")}</div>
+          </fieldset>` : "")).join("")}
+        ${pivot.slicers.map((slicer, index) => `
+          <fieldset class="ds-group-box"><legend class="ds-group-box__title">${escapeHTML(t("Pivot.Slicer", slicer.caption))}</legend>
+            <div class="app__tool-checks">${slicer.items.map((item) => html.check(`slicer${index}`, item.label, item.selected, `value="${item.index}"`)).join("")}</div>
+          </fieldset>`).join("")}
+        <fieldset class="ds-group-box"><legend class="ds-group-box__title">${escapeHTML(t("Pivot.Totals"))}</legend>
+          <div class="app__tool-checks">
+            ${html.check("rowTotals", t("Pivot.Totals.Rows"), pivot.rowTotals)}
+            ${html.check("columnTotals", t("Pivot.Totals.Columns"), pivot.columnTotals)}
+          </div>
+        </fieldset>
+      </div>`,
+    buttons: `${html.button(t("Pivot.Refresh"), "data-refresh")}${html.button(t("Common.Cancel"), "data-close")}${html.primary(t("Common.OK"))}`,
+  });
+  const list = form.querySelector("[data-values]");
+  const drawValues = () => {
+    list.innerHTML = values.length ? values.map((value, index) => html.row(pivot.fields[value.field].name,
+      `${html.popup(`kind${index}`, t("Pivot.Summarize"), [...new Set([...(value.aggregation ? [] : [""]), ...kinds, value.aggregation])].map((kind) => [kind, kind ? kindLabel(kind) : t("NumberFormat.Preset.Automatic")]), value.aggregation)}
+       ${html.popup(`share${index}`, t("Pivot.ShowAs"), shares, value.share)}
+       ${html.button("−", `data-remove="${index}" title="${escapeHTML(t("Pivot.RemoveValue"))}" aria-label="${escapeHTML(t("Pivot.RemoveValue"))}"`)}`)).join("")
+      : `<p class="ds-sheet__message">${escapeHTML(t("Pivot.Values.Empty"))}</p>`;
+  };
+  const keepValues = () => values.forEach((value, index) => {
+    value.aggregation = field(`kind${index}`)?.value ?? value.aggregation;
+    value.share = field(`share${index}`)?.value ?? value.share;
+  });
+  drawValues();
+  form.addEventListener("click", (event) => {
+    const add = event.target.closest("[data-add]"), remove = event.target.closest("[data-remove]");
+    if (!add && !remove && !event.target.closest("[data-refresh]")) return;
+    keepValues();
+    if (add) values.push({ field: Number(add.dataset.add), aggregation: "", share: "" });
+    if (remove) values.splice(Number(remove.dataset.remove), 1);
+    if (add || remove) return drawValues();
+    return app.engine.call("pivotRefresh", { id: pivot.id }).then(close, fail(app));
+  });
+  form.addEventListener("submit", () => {
+    keepValues();
+    const placed = (area) => pivot.fields.map((_, index) => index).filter((index) => field(`area${index}`).value === area);
+    const unchecked = (name) => [...form.querySelectorAll(`[name="${name}"]:not(:checked)`)].map((box) => Number(box.value));
+    const checked = (name) => [...form.querySelectorAll(`[name="${name}"]:checked`)].map((box) => Number(box.value));
+    // Fields keep the order they had in their area, with new ones after them.
+    const ordered = (area) => {
+      const now = placed(area);
+      const before = pivot.fields.map((entry, index) => [entry, index]).filter(([entry]) => entry.area === area).map(([, index]) => index);
+      return [...before.filter((index) => now.includes(index)), ...now.filter((index) => !before.includes(index))];
+    };
+    const hidden = {};
+    pivot.fields.forEach((entry, index) => {
+      if (entry.items.length && field(`area${index}`).value === entry.area) hidden[index] = unchecked(`item${index}`);
+    });
+    const slicers = {};
+    pivot.slicers.forEach((slicer, index) => { slicers[slicer.id] = checked(`slicer${index}`); });
+    app.engine.call("pivotApply", {
+      id: pivot.id, rows: ordered("rows"), columns: ordered("columns"), filters: ordered("filters"),
+      values: values.map((value) => ({ field: value.field, from: value.from ?? null, aggregation: value.aggregation || null, share: value.share || null })),
+      rowTotals: field("rowTotals").checked, columnTotals: field("columnTotals").checked, hidden, slicers,
+    }).then(close, fail(app));
+  });
+  return null;
+}
+
 // MARK: - Passwords
 
 /** Asks for the password a locked workbook opens with; null when given up on. */

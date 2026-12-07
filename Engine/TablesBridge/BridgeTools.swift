@@ -108,6 +108,8 @@ extension Bridge {
             session.setProperties(r)
         case "refreshPivots":
             try session.refreshPivotTables()
+        case "pivotBegin", "pivotApply", "pivotRefresh":
+            return try performPivot(command, r)
 
         default:
             return try performData(command, r)

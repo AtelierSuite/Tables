@@ -360,6 +360,10 @@ export class WorkbookWindow {
         label: t(state?.flags?.sheetProtected ? "Protection.UnprotectSheet" : "Protection.ProtectSheet"), enabled: hasDocument,
         run: () => tools.showProtection(this, "sheet"),
       },
+      pivotTable: {
+        label: t("Pivot.Menu"), enabled: hasDocument && Boolean(this.engine.info?.allowsPassword),
+        run: () => tools.showPivotTable(this),
+      },
       protectWorkbook: {
         label: t(state?.flags?.workbookLocked ? "Protection.UnprotectWorkbook" : "Protection.ProtectWorkbook"), enabled: hasDocument,
         run: () => tools.showProtection(this, "workbook"),
@@ -493,7 +497,7 @@ export class WorkbookWindow {
           "deleteRow", "deleteColumn", "-", "hideRow", "hideColumn", "unhideRow", "unhideColumn", "unhideAll", "-",
           "groupRows", "groupColumns", "ungroupRows", "ungroupColumns", "toggleGroup", "-", "fitColumn", "fitRow");
       } },
-      { label: t("Mac.Menu.Tools"), get items() { return self.items("names", "-", "protectSheet", "protectWorkbook"); } },
+      { label: t("Mac.Menu.Tools"), get items() { return self.items("names", "pivotTable", "-", "protectSheet", "protectWorkbook"); } },
       { label: t("Mac.Menu.View"), get items() {
         const current = readSetting("appearance", "");
         return [
