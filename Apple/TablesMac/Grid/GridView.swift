@@ -18,6 +18,8 @@ final class GridView: NSView, NSTextFieldDelegate {
     var formulaBarField: (() -> NSTextField?)?
 
     private var editor: CellEditorField?
+    /// What VoiceOver was last told about the selection.
+    var lastAnnouncement: String?
     /// Whether the edit began by typing over the cell, when the arrow keys
     /// finish it and move on rather than moving the caret — as in Excel.
     private var isEnteringByTyping = false
