@@ -8,7 +8,7 @@ public enum ClipboardHTML {
 
     public static func html(for range: CellRange, in sheet: Worksheet) -> String? {
         let box = range.normalized
-        guard box.rowRange.count * box.columnRange.count <= cellLimit else { return nil }
+        guard Int64(box.rowRange.count) * Int64(box.columnRange.count) <= Int64(cellLimit) else { return nil }
         var html = "<table>"
         for row in box.rowRange {
             html += "<tr>"

@@ -97,9 +97,9 @@ extension Workbook {
             for table in sheets[index].whatIfTables {
                 let results = table.results
                 let passes = table.rowInput != nil && table.columnInput != nil
-                    ? results.rowRange.count * results.columnRange.count
-                    : table.columnInput != nil ? results.rowRange.count : results.columnRange.count
-                guard passes * max(formulas, 1) <= 2_000_000 else { continue }
+                    ? Int64(results.rowRange.count) * Int64(results.columnRange.count)
+                    : Int64(table.columnInput != nil ? results.rowRange.count : results.columnRange.count)
+                guard passes <= 2_000_000, passes * Int64(max(formulas, 1)) <= 2_000_000 else { continue }
                 var trial = self
                 for sheet in trial.sheets.indices { trial.sheets[sheet].dataTables = [:] }
                 let sheet = sheets[index]
