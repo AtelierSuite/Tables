@@ -4,6 +4,7 @@
 
 import { strict as assert } from "node:assert";
 import { drawChart } from "../app/charts.js";
+import { callAround } from "../app/formula-assist.js";
 import { paneAt, shownIn } from "../app/metrics.js";
 import { selectAllState, wellColor } from "../app/tools.js";
 
@@ -96,6 +97,14 @@ test("stands a filter's Select All box by how many values are ticked", () => {
   assert.deepEqual(selectAllState(4, 4), { checked: true, indeterminate: false });
   assert.deepEqual(selectAllState(4, 1), { checked: false, indeterminate: true });
   assert.deepEqual(selectAllState(4, 0), { checked: false, indeterminate: false });
+});
+
+test("counts a call's arguments past the commas and brackets of a table reference", () => {
+  const at = (text) => callAround(text, text.length);
+  assert.deepEqual(at("=SUM(Sales[[#Headers],[Amount]],"), { name: "SUM", argument: 1 });
+  assert.deepEqual(at("=SUM(Sales[[#Data],[Net, '] total]],1,"), { name: "SUM", argument: 2 });
+  assert.deepEqual(at('=IF(A1="a,b",'), { name: "IF", argument: 1 });
+  assert.equal(at("Sales"), null);
 });
 
 if (failures) {
