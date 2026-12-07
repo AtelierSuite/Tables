@@ -106,6 +106,7 @@ export class WorkbookWindow {
     this.grid = new GridView(this.root.querySelector(".app__grid"), engine, {
       t,
       contextMenu: (kind, event, hit) => this.contextMenu(kind, hit),
+      editChart: (id) => tools.showChart(this, id).catch((error) => this.showMessage(error.message, "error")),
     });
     this.grid.autoComplete = readSetting("autoComplete", "1") === "1";
     this.bindEngine();
@@ -478,6 +479,7 @@ export class WorkbookWindow {
         return [
           ...self.items("insertRowAbove", "insertRowBelow", "insertColumnBefore", "insertColumnAfter", "-", "addRow", "addColumn", "-", "newSheet", "newTable", "-", "comment", "note", "-", "link", "openLink"),
           { separator: true },
+          { label: t("Toolbar.InsertChart"), submenu: tools.chartKindItems(self) },
           { label: t("Toolbar.InsertFunction"), submenu: self.aggregateItems() },
         ];
       } },
@@ -617,6 +619,13 @@ export class WorkbookWindow {
   }
 
   contextMenu(kind, hit) {
+    if (kind === "chart") {
+      const allowed = Boolean(this.engine.info?.allowsCharts);
+      return [
+        { label: t("Chart.Menu.Edit"), disabled: !allowed, action: () => tools.showChart(this, hit.id).catch((error) => this.showMessage(error.message, "error")) },
+        { label: t("Chart.Menu.Delete"), disabled: !allowed, action: () => this.engine.call("deleteChart", { chart: hit.id }).catch((error) => this.showMessage(error.message, "error")) },
+      ];
+    }
     if (!this.document) return null;
     if (kind === "table") return this.tableMenu(hit.id);
     const clipboard = this.items("cut", "copy", "paste");

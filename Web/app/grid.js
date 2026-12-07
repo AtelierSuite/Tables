@@ -12,6 +12,7 @@
 // Events: "edit" (editing started or text changed), "editend", "message".
 
 import { SheetMetrics, columnName } from "./metrics.js";
+import { drawChart } from "./charts.js";
 import { paint, readPalette, fontFor, familyFor, cssColor } from "./paint.js";
 import { attachContextMenu } from "../design/menus.js";
 import { FormulaAssist } from "./formula-assist.js";
@@ -64,6 +65,12 @@ export class GridView extends EventTarget {
     this.editing = null;
     this.autoComplete = true;
     this.drag = null;
+    /** The active sheet's charts as the engine reads them, each with the image last drawn of it. */
+    this.charts = [];
+    this.chartImages = new Map();
+    this.selectedChart = null;
+    this.chartDrag = null;
+    this.chartTicket = 0;
     this.drawQueued = false;
     this.dark = false;
     this.palette = readPalette();
@@ -122,11 +129,13 @@ export class GridView extends EventTarget {
     new ResizeObserver(() => this.resize()).observe(root);
     engine.addEventListener("layout", (event) => this.setLayout(event.detail));
     engine.addEventListener("document", () => {
+      this.refreshCharts();
       this.refreshCanvas();
       this.updateSpacer();
       this.requestDraw();
     });
     engine.addEventListener("content", () => {
+      this.refreshCharts();
       this.requestDraw();
       this.scheduleAria();
     });
@@ -182,6 +191,11 @@ export class GridView extends EventTarget {
     this.refreshCanvas();
     this.tiles.clear();
     this.updateSpacer();
+    if (sheetChanged) {
+      this.charts = [];
+      this.selectedChart = null;
+    }
+    this.refreshCharts();
     if (sheetChanged) {
       this.unfocused = null;
       this.cancelEdit();
@@ -564,6 +578,86 @@ export class GridView extends EventTarget {
   }
 
   /** What a sheet's cells show through to: its background colour, or the theme's paper. */
+  // MARK: - Charts
+
+  async refreshCharts() {
+    const ticket = ++this.chartTicket;
+    const { response } = await this.engine.send({ cmd: "charts" });
+    if (ticket !== this.chartTicket) return;
+    const charts = response.result?.charts ?? [];
+    for (const chart of charts) chart.signature = JSON.stringify(chart);
+    this.charts = charts;
+    if (this.drag?.kind !== "chart") this.chartDrag = null;
+    if (this.selectedChart && !charts.some((chart) => chart.id === this.selectedChart)) this.selectChart(null);
+    for (const id of this.chartImages.keys()) {
+      if (!charts.some((chart) => chart.id === id)) this.chartImages.delete(id);
+    }
+    this.requestDraw();
+  }
+
+  selectChart(id) {
+    if (this.selectedChart === id) return;
+    this.selectedChart = id;
+    this.requestDraw();
+  }
+
+  /** Where a chart stands on the sheet, in points: where it is being dragged to, while it is. */
+  chartFrame(chart) {
+    return this.chartDrag?.id === chart.id ? this.chartDrag.frame : chart.frame;
+  }
+
+  chartImage(chart, width, height) {
+    const scale = this.zoom * (window.devicePixelRatio || 1);
+    const key = `${Math.round(width)}|${Math.round(height)}|${scale}|${this.dark}|${chart.signature}`;
+    const cached = this.chartImages.get(chart.id);
+    if (cached?.key === key) return cached.canvas;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.scale(scale, scale);
+    drawChart(ctx, chart, width, height, {
+      paper: this.palette.paper, text: this.palette.text, grid: this.palette.grid,
+      secondary: getComputedStyle(this.root).getPropertyValue("--ds-text-secondary").trim() || this.palette.text,
+      emptyText: this.t("Chart.Empty"),
+    });
+    this.chartImages.set(chart.id, { key, canvas });
+    return canvas;
+  }
+
+  drawCharts(ctx, pane) {
+    const z = this.zoom;
+    for (const chart of this.charts) {
+      const frame = this.chartFrame(chart);
+      if (!frame) continue;
+      const x = pane.screen.x + (frame[0] - pane.sheetX) * z, y = pane.screen.y + (frame[1] - pane.sheetY) * z;
+      const width = frame[2] * z, height = frame[3] * z;
+      if (x > pane.screen.x + pane.screen.width || y > pane.screen.y + pane.screen.height || x + width < pane.screen.x || y + height < pane.screen.y) continue;
+      ctx.drawImage(this.chartImage(chart, frame[2], frame[3]), x, y, width, height);
+      if (chart.id !== this.selectedChart) continue;
+      ctx.strokeStyle = ctx.fillStyle = this.palette.accent;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, width, height);
+      ctx.fillRect(x + width - 5, y + height - 5, 9, 9);
+    }
+  }
+
+  /** The chart under a point, topmost first, and whether the point is on the selected chart's sizing corner. */
+  chartAt(point) {
+    const z = this.zoom;
+    for (const chart of [...this.charts].reverse()) {
+      const frame = this.chartFrame(chart);
+      if (!frame) continue;
+      const x = this.screenX(frame[0]), y = this.screenY(frame[1]);
+      const right = x + frame[2] * z, bottom = y + frame[3] * z;
+      const slop = chart.id === this.selectedChart ? 6 : 0;
+      if (point.x < x || point.y < y || point.x > right + slop || point.y > bottom + slop) continue;
+      const corner = chart.id === this.selectedChart && point.x >= right - 10 && point.y >= bottom - 10;
+      return { kind: "chart", id: chart.id, corner };
+    }
+    return null;
+  }
+
   paperFor(sheet = null) {
     const id = sheet ?? this.metrics?.layout.sheet;
     return cssColor(this.papers.get(id)) ?? this.palette.paper;
@@ -717,6 +811,16 @@ export class GridView extends EventTarget {
     ctx.fillRect(0, 0, width, height);
     if (!this.metrics) return;
     const m = this.metrics, z = this.zoom;
+    if (m.layout.chart) {
+      // A chart sheet is its chart, filling the window.
+      const chart = this.charts[0];
+      ctx.fillStyle = this.palette.paper;
+      ctx.fillRect(0, 0, width, height);
+      if (chart && width > 32 && height > 32) {
+        ctx.drawImage(this.chartImage(chart, (width - 32) / z, (height - 32) / z), 16, 16, width - 32, height - 32);
+      }
+      return;
+    }
     const frames = this.onCanvas ? this.screenFrames() : [];
 
     if (this.onCanvas) {
@@ -742,6 +846,7 @@ export class GridView extends EventTarget {
       else ctx.rect(screen.x, screen.y, screen.width, screen.height);
       ctx.clip();
       if (!this.unfocused) this.drawSelection(ctx, pane);
+      if (!this.onCanvas) this.drawCharts(ctx, pane);
       ctx.restore();
     }
 
@@ -1442,6 +1547,9 @@ export class GridView extends EventTarget {
     if (point.x < header && point.y < this.headerHeight) return { kind: "corner" };
     if (point.y < this.headerHeight) return this.columnHit(point);
     if (point.x < header) return this.rowHit(point);
+    if (this.metrics.layout.chart) return { kind: "none" };
+    const chart = this.chartAt(point);
+    if (chart) return chart;
     if (!this.unfocused && this.fillHandleHit(point)) return { kind: "fillHandle" };
     const carried = this.unfocused ? null : this.selectionEdgeHit(point);
     if (carried) return carried;
@@ -1465,6 +1573,7 @@ export class GridView extends EventTarget {
       case "rowEdge": return "row-resize";
       case "fillHandle": return "crosshair";
       case "selectionEdge": return "move";
+      case "chart": return hit.corner ? "nwse-resize" : hit.id === this.selectedChart ? "move" : "default";
       case "cell": return "cell";
       case "otherTable": return "cell";
       case "tableName": return this.canLayOutTables ? "text" : "default";
@@ -1489,6 +1598,7 @@ export class GridView extends EventTarget {
     const extend = event.shiftKey;
     const add = event.metaKey || event.ctrlKey;
     if (hit.kind !== "page") this.unfocused = null;
+    if (hit.kind !== "chart") this.selectChart(null);
 
     switch (hit.kind) {
       case "corner":
@@ -1551,6 +1661,14 @@ export class GridView extends EventTarget {
         event.preventDefault();
         this.drag = { kind: "fill", target: null };
         break;
+      case "chart": {
+        event.preventDefault();
+        await this.commitIfEditing();
+        this.selectChart(hit.id);
+        const chart = this.charts.find((entry) => entry.id === hit.id);
+        if (chart?.frame && this.engine.info?.allowsCharts) this.drag = { kind: "chart", id: hit.id, corner: hit.corner, origin: point, frame: [...chart.frame] };
+        break;
+      }
       case "selectionEdge":
         event.preventDefault();
         this.drag = { kind: "carry", held: [hit.row, hit.column], source: state.ranges[0], target: null };
@@ -1638,6 +1756,17 @@ export class GridView extends EventTarget {
         const target = await this.engine.call("fillTarget", { row: cell.row, column: cell.column });
         drag.target = target;
         this.fillPreview = target;
+        this.requestDraw();
+        break;
+      }
+      case "chart": {
+        const dx = (point.x - drag.origin.x) / this.zoom, dy = (point.y - drag.origin.y) / this.zoom;
+        if (!this.chartDrag && Math.hypot(dx, dy) * this.zoom < 3) return;
+        const [x, y, width, height] = drag.frame;
+        this.chartDrag = {
+          id: drag.id,
+          frame: drag.corner ? [x, y, Math.max(48, width + dx), Math.max(36, height + dy)] : [Math.max(0, x + dx), Math.max(0, y + dy), width, height],
+        };
         this.requestDraw();
         break;
       }
@@ -1729,6 +1858,13 @@ export class GridView extends EventTarget {
         }
         this.requestDraw();
         break;
+      case "chart":
+        if (this.chartDrag) {
+          const [x, y, w, h] = this.chartDrag.frame;
+          await this.engine.call("placeChart", { chart: drag.id, x, y, w, h }).catch(() => {});
+          await this.refreshCharts();
+        }
+        break;
       case "carry":
         this.fillPreview = null;
         this.scroller.style.cursor = "";
@@ -1773,6 +1909,10 @@ export class GridView extends EventTarget {
       this.updateSpacer();
       this.requestDraw();
     }
+    if (this.drag?.kind === "chart") {
+      this.chartDrag = null;
+      this.requestDraw();
+    }
     if (this.drag?.kind === "carry") {
       this.fillPreview = null;
       this.scroller.style.cursor = "";
@@ -1807,6 +1947,8 @@ export class GridView extends EventTarget {
     const hit = this.hit(this.localPoint(event));
     if (hit.kind === "columnEdge") {
       await this.fitColumn(hit.index);
+    } else if (hit.kind === "chart") {
+      this.options.editChart?.(hit.id);
     } else if (hit.kind === "cell") {
       if (this.editing) return;
       this.beginEdit({ mode: "edit" });
@@ -1906,6 +2048,18 @@ export class GridView extends EventTarget {
         this.requestDraw();
       }
       return;
+    }
+
+    // A selected chart takes Delete and Escape; any other key the grid acts on goes back to the cells.
+    if (this.selectedChart) {
+      const id = this.selectedChart;
+      if (event.key === "Escape" || GRID_KEYS.has(event.key)) this.selectChart(null);
+      if (event.key === "Backspace" || event.key === "Delete") {
+        event.preventDefault();
+        await this.engine.call("deleteChart", { chart: id });
+        return;
+      }
+      if (event.key === "Escape") return;
     }
 
     const directions = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
@@ -2035,6 +2189,10 @@ export class GridView extends EventTarget {
     if (["tableName", "tableCorner", "tableEdge", "otherTable"].includes(hit.kind)) {
       if (hit.id !== this.metrics.layout.sheet) this.engine.call("selectSheet", { id: hit.id });
       return this.options.contextMenu("table", event, hit);
+    }
+    if (hit.kind === "chart") {
+      this.selectChart(hit.id);
+      return this.options.contextMenu("chart", event, hit);
     }
     if (hit.kind === "cell") {
       const inSelection = state?.ranges.some((r) => hit.row >= r[0] && hit.row <= r[2] && hit.column >= r[1] && hit.column <= r[3]);

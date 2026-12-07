@@ -854,3 +854,60 @@ export async function showProtection(app, target) {
   });
   return null;
 }
+
+// MARK: - Charts
+
+export const CHART_KINDS = ["column", "bar", "line", "area", "pie", "doughnut", "scatter", "bubble", "radar", "stock"];
+const kindLabel = (kind) => t(`Chart.Kind.${kind[0].toUpperCase()}${kind.slice(1)}`);
+
+export function chartKindItems(app) {
+  const allowed = Boolean(app.document && app.engine.info?.allowsCharts && !app.engine.layout?.chart);
+  return CHART_KINDS.map((kind) => ({
+    label: kindLabel(kind), disabled: !allowed,
+    action: async () => {
+      try {
+        const result = await app.engine.call("addChart", { kind });
+        await app.grid.refreshCharts();
+        app.grid.selectChart(result.chart);
+      } catch (error) {
+        fail(app)(error);
+      }
+    },
+  }));
+}
+
+export async function showChart(app, id) {
+  const { response } = await app.engine.send({ cmd: "charts" });
+  const chart = response.result?.charts.find((entry) => entry.id === id);
+  if (!chart) return;
+  const groups = ["column", "bar", "line", "area"];
+  const { backdrop, form, close, field } = openSheet(app, {
+    title: t("Panel.Chart.Title"),
+    body: `
+      <div class="ds-form">
+        ${html.row(t("Chart.Section.Type"), html.popup("kind", t("Chart.Section.Type"), CHART_KINDS.map((kind) => [kind, kindLabel(kind)]), chart.kind))}
+        <span class="ds-form__label" data-part="grouping">${escapeHTML(t("Chart.Grouping"))}</span>
+        <span class="ds-form__control" data-part="grouping">${html.popup("grouping", t("Chart.Grouping"),
+          [["standard", t("Chart.Grouping.Standard")], ["stacked", t("Chart.Grouping.Stacked")], ["percentStacked", t("Chart.Grouping.PercentStacked")]], chart.grouping)}</span>
+        ${html.row(t("Chart.Section.Title"), html.input("title", t("Chart.Section.Title"), chart.title, `placeholder="${escapeHTML(t("Chart.Title.Placeholder"))}"`))}
+        ${html.row(t("Chart.Legend"), html.popup("legend", t("Chart.Legend"),
+          [["", t("Chart.Legend.None")], ["b", t("Chart.Legend.Bottom")], ["t", t("Chart.Legend.Top")], ["r", t("Chart.Legend.Right")], ["l", t("Chart.Legend.Left")]],
+          ["b", "t", "r", "l"].includes(chart.legend) ? chart.legend : chart.legend ? "r" : ""))}
+      </div>`,
+    buttons: `
+      ${chart.frame ? html.button(t("Chart.Menu.Delete"), "data-delete", "ds-button--danger") : ""}
+      ${html.button(t("Common.Cancel"), "data-close")}
+      ${html.primary(t("DataValidation.Done"))}`,
+  });
+  const arrange = () => {
+    for (const part of backdrop.querySelectorAll('[data-part="grouping"]')) part.hidden = !groups.includes(field("kind").value);
+  };
+  arrange();
+  field("kind").addEventListener("change", arrange);
+  backdrop.querySelector("[data-delete]")?.addEventListener("click", () => app.engine.call("deleteChart", { chart: id }).then(close, fail(app)));
+  form.addEventListener("submit", () => {
+    const args = { chart: id, kind: field("kind").value, grouping: field("grouping").value, legend: field("legend").value };
+    if (field("title").value !== chart.title) args.title = field("title").value;
+    app.engine.call("updateChart", args).then(close, fail(app));
+  });
+}
