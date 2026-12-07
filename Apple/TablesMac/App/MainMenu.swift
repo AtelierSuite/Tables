@@ -240,6 +240,8 @@ enum MainMenu {
         menu.addItem(item(String(localized: "Sort.Ascending"), #selector(WorkbookViewController.sortAscending(_:))))
         menu.addItem(item(String(localized: "Sort.Descending"), #selector(WorkbookViewController.sortDescending(_:))))
         menu.addItem(item(String(localized: "Sort.Custom"), #selector(WorkbookViewController.showSortPanel(_:))))
+        menu.addItem(item(String(localized: "Toolbar.RemoveDuplicates"),
+                          #selector(WorkbookViewController.showRemoveDuplicatesPanel(_:))))
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "Mac.Menu.Filter"), #selector(WorkbookViewController.toggleFilter(_:)),
                           "l", [.command, .shift]))

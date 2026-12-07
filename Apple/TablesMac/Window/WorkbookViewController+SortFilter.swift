@@ -2,14 +2,14 @@ import AppKit
 import SwiftUI
 import TablesEngine
 
-/// The sort, filter and Goal Seek panels, shown in a popover on the cell they
+/// The sort, filter, Goal Seek and Remove Duplicates panels, shown in a popover on the cell they
 /// are about: the selection, or the column's header cell for a filter.
 extension WorkbookViewController {
     /// Shows the popover while the session asks for one of the panels, and
     /// keeps the workbook it shows up to date.
     func syncSortFilterPopover(in document: WorkbookDocument) {
         let state = document.state
-        guard let panel = state.presentedPanel, [.sort, .filter, .goalSeek].contains(panel),
+        guard let panel = state.presentedPanel, [.sort, .filter, .goalSeek, .removeDuplicates].contains(panel),
               !document.activeSheet.isChartSheet else {
             if let popover = sortFilterPopover, popover.isShown { popover.close() }
             return
@@ -33,6 +33,7 @@ extension WorkbookViewController {
         switch panel {
         case .sort: content = AnyView(SortPanel(workbook: model.binding, state: state))
         case .goalSeek: content = AnyView(GoalSeekPanel(workbook: model.binding, state: state))
+        case .removeDuplicates: content = AnyView(RemoveDuplicatesPanel(workbook: model.binding, state: state))
         default: content = AnyView(FilterPanel(workbook: model.binding, state: state))
         }
         let height: CGFloat = panel == .goalSeek ? 300 : panel == .sort ? 440 : 480

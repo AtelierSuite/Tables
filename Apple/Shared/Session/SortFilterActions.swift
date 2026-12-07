@@ -36,6 +36,27 @@ extension EditorState {
         finishFilterEdit(in: &workbook)
     }
 
+    /// Removes the rows of `range` that repeat an earlier one in `columns`,
+    /// and says how many went, or why none could.
+    func removeDuplicates(
+        in range: CellRange, comparing columns: [Int], hasHeader: Bool, in workbook: inout Workbook
+    ) -> String {
+        let index = activeIndex(in: workbook)
+        let removed: Int
+        do {
+            removed = try workbook.sheets[index].removeDuplicates(in: range, comparing: columns, hasHeader: hasHeader)
+        } catch {
+            switch error {
+            case .mergedCells: return String(localized: "Sort.Failed.MergedCells")
+            case .arrayFormula: return String(localized: "Sort.Failed.ArrayFormula")
+            }
+        }
+        guard removed > 0 else { return String(localized: "RemoveDuplicates.None") }
+        finishFilterEdit(in: &workbook)
+        let remaining = range.normalized.rowRange.count - (hasHeader ? 1 : 0) - removed
+        return String(format: String(localized: "RemoveDuplicates.Result"), removed, remaining)
+    }
+
     /// Sorts the data around the selection by the selected cell's column.
     func sortSelection(ascending: Bool, in workbook: inout Workbook) {
         let (range, hasHeader) = dataRange(in: workbook)

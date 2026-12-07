@@ -204,6 +204,56 @@ struct SortPanel: View {
     }
 }
 
+/// Removes the rows of the data around the selection that repeat an earlier
+/// row in the columns chosen.
+struct RemoveDuplicatesPanel: View {
+    @Binding var workbook: Workbook
+    @Bindable var state: EditorState
+
+    @State private var range = CellRange(CellAddress(row: 0, column: 0))
+    @State private var hasHeader = false
+    @State private var columns: Set<Int> = []
+    @State private var outcome: String?
+
+    private var sheet: Worksheet { state.activeSheet(in: workbook) }
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Sort.Range", value: range.a1)
+                Toggle("Sort.HasHeader", isOn: $hasHeader)
+            }
+            Section("RemoveDuplicates.Columns") {
+                ForEach(Array(range.columnRange), id: \.self) { column in
+                    Toggle(columnTitle(column, headerRow: hasHeader ? range.start.row : nil, in: sheet), isOn: Binding {
+                        columns.contains(column)
+                    } set: { isOn in
+                        if isOn { columns.insert(column) } else { columns.remove(column) }
+                    })
+                }
+            }
+            Section {
+                Button("Panel.RemoveDuplicates.Title") {
+                    outcome = state.removeDuplicates(
+                        in: range, comparing: columns.sorted(), hasHeader: hasHeader, in: &workbook)
+                    load()
+                }
+                .disabled(columns.isEmpty || range.rowRange.count < (hasHeader ? 3 : 2))
+                .accessibilityIdentifier("removeDuplicates.apply")
+            } footer: {
+                if let outcome { Text(outcome).accessibilityIdentifier("removeDuplicates.outcome") }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear(perform: load)
+    }
+
+    private func load() {
+        (range, hasHeader) = state.dataRange(in: workbook)
+        columns = Set(range.columnRange)
+    }
+}
+
 /// The sheet's filter, a column at a time: the values it shows, or a
 /// condition they must meet.
 struct FilterPanel: View {

@@ -261,6 +261,7 @@ struct WorkbookView: View {
         case .filter: FilterPanel(workbook: workbook, state: state)
         case .names: NamesPanel(workbook: workbook, state: state)
         case .goalSeek: GoalSeekPanel(workbook: workbook, state: state)
+        case .removeDuplicates: RemoveDuplicatesPanel(workbook: workbook, state: state)
         }
     }
 
@@ -269,7 +270,7 @@ struct WorkbookView: View {
     private func panelDetents(_ panel: EditorPanel) -> Set<PresentationDetent> {
         switch panel {
         case .format, .numberFormat, .rowsAndColumns, .goalSeek: return [.medium]
-        case .functions, .chart, .comment, .find, .sort, .filter, .names: return [.medium, .large]
+        case .functions, .chart, .comment, .find, .sort, .filter, .names, .removeDuplicates: return [.medium, .large]
         }
     }
     #endif
@@ -503,6 +504,12 @@ struct WorkbookView: View {
                         state.presentedPanel = .goalSeek
                     }
                     .accessibilityIdentifier("goalSeek")
+                    if state.allowsInsertingAndDeleting {
+                        Button("Toolbar.RemoveDuplicates", systemImage: "rectangle.on.rectangle.slash") {
+                            state.presentedPanel = .removeDuplicates
+                        }
+                        .accessibilityIdentifier("removeDuplicates")
+                    }
                 }
             }
             Section {

@@ -79,4 +79,17 @@ struct RemoveDuplicatesTests {
             try book.sheets[0].removeDuplicates(in: range("A1:B3"), comparing: [0], hasHeader: false)
         }
     }
+
+    @MainActor
+    @Test("The panel's action reports what went")
+    func panelAction() {
+        var book = workbook(Self.people)
+        let state = EditorState()
+        state.activeSheetID = book.sheets[0].id
+        let message = state.removeDuplicates(in: range("A1:C6"), comparing: [0], hasHeader: true, in: &book)
+        #expect(message.contains("3") && message.contains("2"))
+        #expect(!message.hasPrefix("RemoveDuplicates."))
+        let again = state.removeDuplicates(in: range("A1:C3"), comparing: [0], hasHeader: true, in: &book)
+        #expect(again == String(localized: "RemoveDuplicates.None", bundle: Bundle(for: EditorState.self)))
+    }
 }

@@ -15,6 +15,7 @@ enum EditorPanel: String, Identifiable, Hashable {
     case filter
     case names
     case goalSeek
+    case removeDuplicates
 
     var id: String { rawValue }
 
@@ -31,6 +32,7 @@ enum EditorPanel: String, Identifiable, Hashable {
         case .filter: return String(localized: "Panel.Filter.Title")
         case .names: return String(localized: "Panel.Names.Title")
         case .goalSeek: return String(localized: "Panel.GoalSeek.Title")
+        case .removeDuplicates: return String(localized: "Panel.RemoveDuplicates.Title")
         }
     }
 }

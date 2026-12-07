@@ -265,6 +265,13 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         document.notify()
     }
 
+    @objc func showRemoveDuplicatesPanel(_ sender: Any?) {
+        guard let document else { return }
+        if document.state.editingAddress != nil { grid.commitEditing(then: nil) }
+        document.state.presentedPanel = .removeDuplicates
+        document.notify()
+    }
+
     @objc func showFilterPanel(_ sender: Any?) {
         guard let document else { return }
         if document.state.editingAddress != nil { grid.commitEditing(then: nil) }
@@ -671,7 +678,8 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         case #selector(clearFormatting(_:)):
             return isCells && !formatting.isEmpty
         case #selector(insertRowsAbove(_:)), #selector(insertRowsBelow(_:)), #selector(insertColumnsBefore(_:)),
-             #selector(insertColumnsAfter(_:)), #selector(deleteRows(_:)), #selector(deleteColumns(_:)):
+             #selector(insertColumnsAfter(_:)), #selector(deleteRows(_:)), #selector(deleteColumns(_:)),
+             #selector(showRemoveDuplicatesPanel(_:)):
             return isCells && state.allowsInsertingAndDeleting
         case #selector(sortAscending(_:)), #selector(sortDescending(_:)), #selector(showSortPanel(_:)),
              #selector(showGoalSeekPanel(_:)):
