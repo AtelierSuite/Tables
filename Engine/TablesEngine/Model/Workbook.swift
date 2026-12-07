@@ -415,6 +415,7 @@ public struct Workbook: Hashable, Sendable {
     /// Calculation, protection and window settings carried through from the
     /// file's workbook part.
     public var settings = WorkbookSettings()
+    var calculationMemo = CalculationMemoBox()
 
     /// Whether the file came with macros that a save can carry through.
     public var hasMacros: Bool { preservedPackage.macroProjectPath != nil }

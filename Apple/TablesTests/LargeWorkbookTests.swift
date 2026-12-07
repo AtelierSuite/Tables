@@ -176,6 +176,66 @@ struct LargeWorkbookTests {
         #expect(workbook.sheets[0][CellAddress(row: 99, column: 1)].value == .number(5_950))
     }
 
+    /// A hundred thousand rows of figures, each with two formulas beside it
+    /// and running totals at the end.
+    private func ledger(rows: Int) -> Workbook {
+        var sheet = Worksheet(name: "Sheet 1")
+        sheet.rowCount = rows + 2
+        sheet.columnCount = 6
+        for row in 0..<rows {
+            sheet.cells[CellAddress(row: row, column: 0)] = Cell(value: .number(Double(row % 97)))
+            sheet.cells[CellAddress(row: row, column: 1)] = Cell(value: .empty, formula: "A\(row + 1)*2", style: .default)
+            sheet.cells[CellAddress(row: row, column: 2)] = Cell(
+                value: .empty, formula: "IF(B\(row + 1)>100,B\(row + 1)-A\(row + 1),B\(row + 1)+1)", style: .default)
+        }
+        sheet.cells[CellAddress(row: 0, column: 4)] = Cell(value: .empty, formula: "SUM(C1:C\(rows))", style: .default)
+        sheet.cells[CellAddress(row: 1, column: 4)] = Cell(value: .empty, formula: "E1/COUNT(A:A)", style: .default)
+        return Workbook(sheets: [sheet])
+    }
+
+    private func seconds(_ body: () -> Void) -> Double {
+        let started = Date()
+        body()
+        return Date().timeIntervalSince(started)
+    }
+
+    @Test("Editing one cell among a hundred thousand rows recalculates what reads it, not the sheet")
+    func editingOneCellIsCheap() {
+        var workbook = ledger(rows: 100_000)
+        let whole = seconds { workbook.recalculate() }
+        #expect(workbook.sheets[0][CellAddress(row: 99_999, column: 2)].value == .number(89))
+
+        var edits: [Double] = []
+        for step in 0..<5 {
+            workbook.sheets[0][CellAddress(row: 50_000 + step, column: 0)] = Cell(value: .number(1_000))
+            edits.append(seconds { workbook.recalculate() })
+            #expect(workbook.sheets[0][CellAddress(row: 50_000 + step, column: 2)].value == .number(1_000))
+        }
+        let edit = edits.min() ?? 0
+        print("Large workbooks: whole recalculation \(whole)s, one edit \(edit)s")
+        #expect(edit * 4 < whole)
+
+        var afresh = workbook
+        afresh.calculationMemo = CalculationMemoBox()
+        afresh.recalculate()
+        #expect(afresh == workbook)
+    }
+
+    @Test("A volatile formula among a hundred thousand rows costs only what reads it")
+    func volatileFormulasStayLocal() {
+        var workbook = ledger(rows: 100_000)
+        workbook.sheets[0].cells[CellAddress(row: 0, column: 5)] = Cell(value: .empty, formula: "RAND()", style: .default)
+        workbook.sheets[0].cells[CellAddress(row: 1, column: 5)] = Cell(value: .empty, formula: "F1+E1", style: .default)
+        let whole = seconds { workbook.recalculate() }
+        let first = workbook.sheets[0][CellAddress(row: 0, column: 5)].value
+
+        workbook.sheets[0][CellAddress(row: 10, column: 3)] = Cell(value: .text("note"))
+        let edit = seconds { workbook.recalculate() }
+        #expect(workbook.sheets[0][CellAddress(row: 0, column: 5)].value != first)
+        print("Large workbooks: whole recalculation \(whole)s, volatile edit \(edit)s")
+        #expect(edit * 4 < whole)
+    }
+
     // MARK: - Saving
 
     @Test("Saving a tall sheet does not rescan its cells once per row")
