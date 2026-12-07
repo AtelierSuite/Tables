@@ -273,6 +273,11 @@ function shownCondition(condition) {
   return { kind: comparison, value };
 }
 
+/** How a Select All box stands over `total` boxes with `on` of them ticked. */
+export function selectAllState(total, on) {
+  return { checked: on === total, indeterminate: on > 0 && on < total };
+}
+
 export async function showFilter(app) {
   if (!app.engine.layout?.filter) await app.engine.call("toggleFilter");
   const box = app.engine.layout?.filter?.range;
@@ -307,15 +312,16 @@ export async function showFilter(app) {
   let checked = new Set();
   let blanks = true;
 
+  const drawAll = () => {
+    Object.assign(field("all"), selectAllState(info.values.length + (info.hasBlanks ? 1 : 0), checked.size + (info.hasBlanks && blanks ? 1 : 0)));
+  };
   const drawValues = () => {
     const query = field("search").value.trim().toLowerCase();
     const shown = info.values.filter((value) => !query || value.toLowerCase().includes(query));
     checks.innerHTML = shown.map((value) => `<label class="ds-check"><input type="checkbox" data-value="${escapeHTML(value)}" ${checked.has(value) ? "checked" : ""}>${escapeHTML(value)}</label>`).join("")
       + (info.hasBlanks && !query ? `<label class="ds-check"><input type="checkbox" data-blanks ${blanks ? "checked" : ""}>${escapeHTML(t("Filter.Blanks"))}</label>` : "");
-    const total = info.values.length + (info.hasBlanks ? 1 : 0), on = checked.size + (info.hasBlanks && blanks ? 1 : 0);
-    field("all").checked = on === total;
-    field("all").indeterminate = on > 0 && on < total;
     backdrop.querySelector("[data-values] .app__tool-status").textContent = info.more ? t("Filter.MoreValues", info.more) : "";
+    drawAll();
   };
   const drawKind = () => {
     const kind = field("kind").value;
@@ -352,7 +358,8 @@ export async function showFilter(app) {
     if (box.dataset.blanks !== undefined) blanks = box.checked;
     else if (box.checked) checked.add(box.dataset.value);
     else checked.delete(box.dataset.value);
-    drawValues();
+    // Only the Select All box changes: redrawing the list would lose its place and the box's focus.
+    drawAll();
   });
   const apply = async (args) => {
     try {

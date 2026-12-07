@@ -5,7 +5,7 @@
 import { strict as assert } from "node:assert";
 import { drawChart } from "../app/charts.js";
 import { paneAt, shownIn } from "../app/metrics.js";
-import { wellColor } from "../app/tools.js";
+import { selectAllState, wellColor } from "../app/tools.js";
 
 let failures = 0;
 function test(name, body) {
@@ -90,6 +90,12 @@ test("draws a series too long to spread into one call", () => {
     drawChart(context, chartOf(kind, values), 400, 300, theme);
     assert.ok(numbers.every(Number.isFinite), kind);
   }
+});
+
+test("stands a filter's Select All box by how many values are ticked", () => {
+  assert.deepEqual(selectAllState(4, 4), { checked: true, indeterminate: false });
+  assert.deepEqual(selectAllState(4, 1), { checked: false, indeterminate: true });
+  assert.deepEqual(selectAllState(4, 0), { checked: false, indeterminate: false });
 });
 
 if (failures) {
