@@ -231,6 +231,14 @@ public sealed partial class MainWindow
         void ShowConditionValue() => conditionValue.Visibility =
             kind.SelectedIndex >= 0 && FilterConditions[kind.SelectedIndex].Shape == "none" ? Visibility.Collapsed : Visibility.Visible;
         kind.SelectionChanged += (_, _) => ShowConditionValue();
+        // Choosing values by hand takes the place of a condition that has no value to clear.
+        void LeaveCondition(object sender, RoutedEventArgs e)
+        {
+            if (kind.SelectedIndex >= 0 && FilterConditions[kind.SelectedIndex].Shape == "none") kind.SelectedIndex = -1;
+        }
+        foreach (var box in boxes) box.Click += LeaveCondition;
+        if (blanks != null) blanks.Click += LeaveCondition;
+        all.Click += LeaveCondition;
         ShowConditionValue();
         rows.Add(kind);
         rows.Add(conditionValue);
