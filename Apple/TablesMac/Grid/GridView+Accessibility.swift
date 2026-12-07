@@ -32,28 +32,42 @@ extension GridView {
     override func accessibilityOrientation() -> NSAccessibilityOrientation { .vertical }
 
     override func accessibilityChildren() -> [Any]? {
-        guard let document, let lines = accessibleLines else { return [] }
+        guard let document, let lines = accessibleLines else {
+            accessibilityCells = []
+            accessibilityCellsKey = []
+            return []
+        }
         let sheet = document.activeSheet
         let metrics = document.state.metrics
-        var elements: [NSAccessibilityElement] = []
+        let selection = document.state.selection.normalized
+        var cells: [(row: Int, column: Int, address: CellAddress, frame: CGRect, label: String, isSelected: Bool)] = []
         for (rowIndex, row) in lines.rows.enumerated() where !sheet.hiddenRows.contains(row) {
             for (columnIndex, column) in lines.columns.enumerated() where !sheet.hiddenColumns.contains(column) {
                 let address = CellAddress(row: row, column: column)
                 // A merged region is read once, from its first cell.
                 if let merge = sheet.mergedRange(containing: address)?.normalized, merge.start != address { continue }
-                let frame = metrics.frame(for: sheet.mergedRange(containing: address) ?? CellRange(address))
-                let element = NSAccessibilityElement.element(
-                    withRole: .cell, frame: NSAccessibility.screenRect(fromView: self, rect: frame),
-                    label: CellSpeech.description(of: sheet.displayedCell(at: address), at: address), parent: self)
-                guard let element = element as? NSAccessibilityElement else { continue }
-                element.setAccessibilityRowIndexRange(NSRange(location: rowIndex, length: 1))
-                element.setAccessibilityColumnIndexRange(NSRange(location: columnIndex, length: 1))
-                element.setAccessibilityHelp(CellSpeech.formulaHint(for: sheet[address]))
-                element.setAccessibilitySelected(document.state.selection.normalized.contains(address))
-                element.setAccessibilityIdentifier("cell.\(address.a1)")
-                elements.append(element)
+                let frame = NSAccessibility.screenRect(
+                    fromView: self, rect: metrics.frame(for: sheet.mergedRange(containing: address) ?? CellRange(address)))
+                let label = CellSpeech.description(of: sheet.displayedCell(at: address), at: address)
+                cells.append((rowIndex, columnIndex, address, frame, label, selection.contains(address)))
             }
         }
+        // VoiceOver keeps hold of a cell between questions, so the same cells are handed back until one changes.
+        let key = cells.map { "\($0.address.a1)|\($0.label)|\($0.isSelected)|\($0.frame)" }
+        guard key != accessibilityCellsKey else { return accessibilityCells }
+        var elements: [NSAccessibilityElement] = []
+        for cell in cells {
+            let element = NSAccessibilityElement.element(withRole: .cell, frame: cell.frame, label: cell.label, parent: self)
+            guard let element = element as? NSAccessibilityElement else { continue }
+            element.setAccessibilityRowIndexRange(NSRange(location: cell.row, length: 1))
+            element.setAccessibilityColumnIndexRange(NSRange(location: cell.column, length: 1))
+            element.setAccessibilityHelp(CellSpeech.formulaHint(for: sheet[cell.address]))
+            element.setAccessibilitySelected(cell.isSelected)
+            element.setAccessibilityIdentifier("cell.\(cell.address.a1)")
+            elements.append(element)
+        }
+        accessibilityCells = elements
+        accessibilityCellsKey = key
         return elements
     }
 

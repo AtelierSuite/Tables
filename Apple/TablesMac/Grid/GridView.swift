@@ -20,6 +20,9 @@ final class GridView: NSView, NSTextFieldDelegate {
     private var editor: CellEditorField?
     /// What VoiceOver was last told about the selection.
     var lastAnnouncement: String?
+    /// Kept alive here: nothing else holds the cells handed to VoiceOver.
+    var accessibilityCells: [NSAccessibilityElement] = []
+    var accessibilityCellsKey: [String] = []
     /// Whether the edit began by typing over the cell, when the arrow keys
     /// finish it and move on rather than moving the caret — as in Excel.
     private var isEnteringByTyping = false
