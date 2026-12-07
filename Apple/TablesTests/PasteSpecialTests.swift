@@ -173,4 +173,24 @@ struct PasteSpecialTests {
         #expect(cells[0][0].style.horizontalAlignment == .center)
         #expect(cells[1][0].value == .text("two\nlines"))
     }
+
+    @Test("Values and formulas pasted onto spilled cells stay after a recalculation")
+    func pastesOntoSpill() {
+        for part in [PasteOptions.Part.values, .formulas] {
+            var sheet = Worksheet(name: "Sheet1")
+            sheet[at("A1")] = CellInputParser.cell(from: "=SEQUENCE(3)", inheriting: .default)
+            var book = Workbook(sheets: [sheet])
+            book.recalculate()
+            #expect(book.sheets[0][at("A3")].isSpilled)
+            var stale = book.sheets[0][at("A3")]
+            stale.savedResultInputs = 7
+            book.sheets[0].cells[at("A3")] = stale
+            book.sheets[0].paste([[Cell(value: .number(9))]], at: at("A3"), options: PasteOptions(part: part))
+            #expect(!book.sheets[0][at("A3")].isSpilled)
+            #expect(book.sheets[0][at("A3")].savedResultInputs == nil)
+            book.recalculate()
+            #expect(book.sheets[0][at("A3")].value == .number(9))
+            #expect(book.sheets[0][at("A1")].value == .error(.spill))
+        }
+    }
 }

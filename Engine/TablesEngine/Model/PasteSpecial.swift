@@ -52,11 +52,15 @@ extension Worksheet {
                     var cell = self[address]
                     cell.formula = nil
                     cell.arrayExtent = nil
+                    cell.savedResultInputs = nil
+                    cell.isSpilled = false
                     cell.value = copied.value
                     self[address] = cell
                 case .formulas:
                     var cell = self[address]
                     cell.arrayExtent = copied.arrayExtent
+                    cell.savedResultInputs = nil
+                    cell.isSpilled = false
                     cell.value = copied.value
                     cell.formula = copied.formula
                     self[address] = cell
