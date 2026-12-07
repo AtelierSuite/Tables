@@ -291,6 +291,7 @@ struct FilterPanel: View {
                 columnSection(column, in: filter)
                 valuesSection(column)
                 conditionSection(column)
+                colorSection(column, in: filter)
                 Section {
                     Button("Filter.ClearColumn") { state.setFilter(nil, forColumn: column, in: &workbook) }
                         .disabled(sheet.filterCriterion(forColumn: column) == nil)
@@ -405,6 +406,56 @@ struct FilterPanel: View {
             state.setFilter(.values(Set(kept), includesBlanks: blanks), forColumn: column, in: &workbook)
         }
     }
+
+    // MARK: Colour
+
+    @ViewBuilder
+    private func colorSection(_ column: Int, in filter: AutoFilter) -> some View {
+        let fills = colors(column, in: filter, text: false)
+        let texts = colors(column, in: filter, text: true)
+        if fills.count > 1 || texts.count > 1 {
+            Section("Filter.Color") {
+                if fills.count > 1 { colorMenu("Sort.SortOn.CellColor", fills, column: column, text: false) }
+                if texts.count > 1 { colorMenu("Sort.SortOn.FontColor", texts, column: column, text: true) }
+            }
+        }
+    }
+
+    private func colors(_ column: Int, in filter: AutoFilter, text: Bool) -> [String?] {
+        var body = filter.range.normalized
+        guard body.start.row < body.end.row else { return [] }
+        body.start.row += 1
+        return sheet.sortColors(ofLine: column, in: body, isLeftToRight: false, text: text)
+    }
+
+    private func colorMenu(_ title: LocalizedStringKey, _ colors: [String?], column: Int, text: Bool) -> some View {
+        Picker(title, selection: Binding<String?> {
+            if case .color(let color, text, _) = sheet.filterCriterion(forColumn: column) {
+                return color?.uppercased() ?? Self.noColor
+            }
+            return nil
+        } set: { choice in
+            guard let choice else { return state.setFilter(nil, forColumn: column, in: &workbook) }
+            state.setColorFilter(choice == Self.noColor ? nil : choice, isText: text, forColumn: column, in: &workbook)
+        }) {
+            Text("Filter.Color.Any").tag(String?.none)
+            ForEach(colors, id: \.self) { color in
+                if let color, let swatch = Color(argbHex: color) {
+                    Label {
+                        Text(verbatim: "#" + color.suffix(6))
+                    } icon: {
+                        Image(systemName: "square.fill").foregroundStyle(swatch)
+                    }
+                    .tag(color as String?)
+                } else {
+                    Text("Sort.Color.None").tag(Self.noColor as String?)
+                }
+            }
+        }
+        .accessibilityIdentifier(text ? "filter.color.text" : "filter.color.fill")
+    }
+
+    private static let noColor = "none"
 
     // MARK: Condition
 

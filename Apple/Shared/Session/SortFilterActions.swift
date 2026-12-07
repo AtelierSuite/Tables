@@ -86,6 +86,11 @@ extension EditorState {
         finishFilterEdit(in: &workbook)
     }
 
+    func setColorFilter(_ color: String?, isText: Bool, forColumn column: Int, in workbook: inout Workbook) {
+        workbook.setColorFilter(color, isText: isText, forColumn: column, onSheetAt: activeIndex(in: workbook))
+        finishFilterEdit(in: &workbook)
+    }
+
     /// Shows every row again, keeping the filter's buttons.
     func clearFilters(in workbook: inout Workbook) {
         workbook.sheets[activeIndex(in: workbook)].clearFilterCriteria()
