@@ -314,6 +314,24 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         EditorState.isAutoCompleteEnabled.toggle()
     }
 
+    @objc func tracePrecedents(_ sender: Any?) {
+        guard let document else { return }
+        document.state.tracePrecedents(in: document.workbook)
+        document.notify()
+    }
+
+    @objc func traceDependents(_ sender: Any?) {
+        guard let document else { return }
+        document.state.traceDependents(in: document.workbook)
+        document.notify()
+    }
+
+    @objc func removeTraceArrows(_ sender: Any?) {
+        guard let document else { return }
+        document.state.clearTraceArrows()
+        document.notify()
+    }
+
     @objc func showRemoveDuplicatesPanel(_ sender: Any?) {
         guard let document else { return }
         if document.state.editingAddress != nil { grid.commitEditing(then: nil) }
@@ -798,6 +816,8 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
             return isCells && !document.isPlainText && !document.isNumbers
         case #selector(toggleWorkbookProtection(_:)):
             return !document.isPlainText && !document.isNumbers
+        case #selector(removeTraceArrows(_:)):
+            return !state.traceArrows.isEmpty
         case #selector(copyFormatting(_:)):
             return isCells && !state.formatting.isEmpty
         case #selector(pasteFormatting(_:)):

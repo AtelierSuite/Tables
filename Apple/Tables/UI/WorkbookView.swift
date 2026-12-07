@@ -276,6 +276,8 @@ struct WorkbookView: View {
         case .consolidate: ConsolidatePanel(workbook: workbook, state: state)
         case .dataTable: DataTablePanel(workbook: workbook, state: state)
         case .scenarios: ScenariosPanel(workbook: workbook, state: state)
+        case .errorChecking: ErrorCheckingPanel(workbook: workbook, state: state)
+        case .evaluateFormula: EvaluateFormulaPanel(workbook: workbook, state: state)
         }
     }
 
@@ -285,7 +287,7 @@ struct WorkbookView: View {
         switch panel {
         case .format, .numberFormat, .rowsAndColumns, .goalSeek, .dataTable: return [.medium]
         case .functions, .chart, .comment, .find, .sort, .filter, .names, .removeDuplicates, .textToColumns, .subtotals,
-             .consolidate, .scenarios:
+             .consolidate, .scenarios, .errorChecking, .evaluateFormula:
             return [.medium, .large]
         }
     }
@@ -591,6 +593,28 @@ struct WorkbookView: View {
                         state.presentedPanel = .scenarios
                     }
                     .accessibilityIdentifier("scenarios")
+                    Menu("Audit.Menu", systemImage: "arrow.triangle.branch") {
+                        Button("Audit.TracePrecedents", systemImage: "arrow.down.right") {
+                            state.tracePrecedents(in: document.workbook)
+                        }
+                        .accessibilityIdentifier("tracePrecedents")
+                        Button("Audit.TraceDependents", systemImage: "arrow.up.left") {
+                            state.traceDependents(in: document.workbook)
+                        }
+                        .accessibilityIdentifier("traceDependents")
+                        Button("Audit.RemoveArrows", systemImage: "xmark") { state.clearTraceArrows() }
+                            .disabled(state.traceArrows.isEmpty)
+                        Divider()
+                        Button("Toolbar.ErrorChecking", systemImage: "exclamationmark.triangle") {
+                            state.presentedPanel = .errorChecking
+                        }
+                        .accessibilityIdentifier("errorChecking")
+                        Button("Toolbar.EvaluateFormula", systemImage: "function") {
+                            state.presentedPanel = .evaluateFormula
+                        }
+                        .accessibilityIdentifier("evaluateFormula")
+                    }
+                    .accessibilityIdentifier("audit")
                     Button("Toolbar.FlashFill", systemImage: "bolt") {
                         state.flashFill(in: &document.workbook)
                     }

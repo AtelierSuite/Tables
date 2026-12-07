@@ -366,6 +366,16 @@ enum MainMenu {
                           "m", [.command, .shift]))
         menu.addItem(item(String(localized: "CellRules.Menu"),
                           #selector(WorkbookViewController.editCellRules(_:))))
+        menu.addItem(.separator())
+        menu.addItem(item(String(localized: "Audit.TracePrecedents"), #selector(WorkbookViewController.tracePrecedents(_:))))
+        menu.addItem(item(String(localized: "Audit.TraceDependents"), #selector(WorkbookViewController.traceDependents(_:))))
+        menu.addItem(item(String(localized: "Audit.RemoveArrows"), #selector(WorkbookViewController.removeTraceArrows(_:))))
+        for (title, panel) in [("Toolbar.ErrorChecking", EditorPanel.errorChecking), ("Toolbar.EvaluateFormula", .evaluateFormula)] {
+            let entry = item(String(localized: String.LocalizationValue(title)), #selector(WorkbookViewController.showDataPanel(_:)))
+            entry.representedObject = panel.rawValue
+            menu.addItem(entry)
+        }
+        menu.addItem(.separator())
         menu.addItem(item(String(localized: "Toolbar.UnsupportedFeatures.Label"),
                           #selector(WorkbookViewController.showUnsupportedFeatures(_:))))
         return menu

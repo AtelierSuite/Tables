@@ -200,7 +200,37 @@ final class GridView: NSView, NSTextFieldDelegate {
         // With no table worked on, as after a click on the canvas's page, none shows a selection.
         if !document.state.isTableUnfocused { drawSelection(in: document, context: context) }
         drawValidation(in: document, context: context)
+        drawAudit(in: document, context: context)
         drawDragPreview(in: document, context: context)
+    }
+
+    /// The trace arrows, and the marks on cells Error Checking has found.
+    private func drawAudit(in document: WorkbookDocument, context: CGContext) {
+        let state = document.state
+        let sheet = document.activeSheet
+        let metrics = state.metrics
+        context.saveGState()
+        context.setFillColor(NSColor.systemGreen.cgColor)
+        for problem in state.problems(on: sheet) {
+            let frame = metrics.frame(for: problem.address)
+            let side = min(7 * metrics.zoom, frame.width, frame.height)
+            context.move(to: frame.origin)
+            context.addLine(to: CGPoint(x: frame.minX + side, y: frame.minY))
+            context.addLine(to: CGPoint(x: frame.minX, y: frame.minY + side))
+            context.closePath()
+            context.fillPath()
+        }
+        context.setStrokeColor(NSColor.systemBlue.cgColor)
+        context.setLineWidth(1.5)
+        context.setLineCap(.round)
+        for arrow in state.arrows(on: sheet) {
+            let shape = AuditArrow(arrow: arrow, metrics: metrics)
+            context.translateBy(x: shape.bounds.minX, y: shape.bounds.minY)
+            context.addPath(shape.path.cgPath)
+            context.strokePath()
+            context.translateBy(x: -shape.bounds.minX, y: -shape.bounds.minY)
+        }
+        context.restoreGState()
     }
 
     private func filterCellFrame(_ address: CellAddress, in document: WorkbookDocument) -> CGRect {

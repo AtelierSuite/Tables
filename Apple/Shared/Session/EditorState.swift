@@ -21,6 +21,8 @@ enum EditorPanel: String, Identifiable, Hashable {
     case consolidate
     case dataTable
     case scenarios
+    case errorChecking
+    case evaluateFormula
 
     var id: String { rawValue }
 
@@ -43,6 +45,8 @@ enum EditorPanel: String, Identifiable, Hashable {
         case .consolidate: return String(localized: "Panel.Consolidate.Title")
         case .dataTable: return String(localized: "Panel.DataTable.Title")
         case .scenarios: return String(localized: "Panel.Scenarios.Title")
+        case .errorChecking: return String(localized: "Panel.ErrorChecking.Title")
+        case .evaluateFormula: return String(localized: "Panel.EvaluateFormula.Title")
         }
     }
 }
@@ -161,6 +165,11 @@ final class EditorState {
     /// moves on, something else was copied and the cells are stale.
     var clipboardChangeCount: Int?
     var copiedFormats: [[CellStyle]]?
+    var traceArrows: [TraceArrow] = []
+    /// The likely mistakes found on `auditedSheetID` while Error Checking is open.
+    var auditProblems: [FormulaProblem] = []
+    var auditedSheetID: Worksheet.ID?
+    var ignoredProblems: [Worksheet.ID: Set<FormulaProblem>] = [:]
     /// Whether the toolbar's popover about parts of the file we cannot edit is up.
     var isShowingUnsupportedFeatureNotice = false
     /// The protection question waiting on a password, where the editor asks

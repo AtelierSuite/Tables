@@ -317,6 +317,7 @@ struct SheetGridView: View {
 
             tiles
             if !state.isTableUnfocused { selectionOverlay() }
+            auditOverlay
             validationOverlay
             floatingObjects(in: scrollingWindow, pane: nil)
             editorOverlay
@@ -1160,6 +1161,17 @@ struct SheetGridView: View {
         }
     }
 
+    /// The trace arrows and error marks on the sheet in view.
+    @ViewBuilder
+    private var auditOverlay: some View {
+        let sheet = activeSheet
+        let arrows = state.arrows(on: sheet)
+        let problems = state.problems(on: sheet)
+        if !arrows.isEmpty || !problems.isEmpty {
+            AuditOverlay(metrics: metrics, arrows: arrows, problems: problems)
+        }
+    }
+
     // MARK: - Selection
 
     /// Everything selected: the active range with its fill and drag handle, and
@@ -1912,6 +1924,7 @@ struct SheetGridView: View {
                     .equatable()
                 }
                 if !state.isTableUnfocused { selectionOverlay(interactive: false) }
+                auditOverlay
             }
             // The cells and the selection take no touches of their own: the
             // pane hands taps on them to the cell beneath.
