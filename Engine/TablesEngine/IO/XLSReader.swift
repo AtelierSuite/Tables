@@ -68,7 +68,7 @@ public enum XLSReader {
             var records: [Record] = []
             var offset = start
             var depth = 0
-            while offset + 4 <= bytes.count {
+            while offset >= 0, offset + 4 <= bytes.count {
                 let type = Int(bytes[offset]) | Int(bytes[offset + 1]) << 8
                 let length = Int(bytes[offset + 2]) | Int(bytes[offset + 3]) << 8
                 let end = min(bytes.count, offset + 4 + length)
@@ -200,7 +200,7 @@ public enum XLSReader {
             var upcoming = 0
             var out: [String] = []
             let total = record.long(4)
-            out.reserveCapacity(min(total, record.count / 3))
+            out.reserveCapacity(max(0, min(total, record.count / 3)))
             var at = 8
             while out.count < total, at + 3 <= record.count {
                 var remaining = record.word(at)
@@ -212,7 +212,7 @@ public enum XLSReader {
                     at += 2
                 }
                 if flags & 0x04 != 0 {
-                    extra = record.long(at)
+                    extra = max(0, record.long(at))
                     at += 4
                 }
                 var units: [UInt16] = []
@@ -576,7 +576,7 @@ public enum XLSReader {
                 case 0x1F:
                     let value = record.double(at)
                     guard value.isFinite else { return nil }
-                    stack.append(value == value.rounded() && abs(value) < 1e15 ? String(Int(value)) : String(value))
+                    stack.append(value == value.rounded() && abs(value) < 1e15 ? String(Int64(value)) : String(value))
                     at += 8
                 case 0x21:
                     let index = record.word(at)
