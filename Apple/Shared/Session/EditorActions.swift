@@ -440,6 +440,12 @@ extension EditorState {
         finishStructuralEdit(in: workbook)
     }
 
+    /// Sizes the selection's rows to their contents.
+    func fitSelectedRows(in workbook: inout Workbook) {
+        workbook.sheets[activeIndex(in: workbook)].fitRows(selection.normalized.rowRange)
+        finishStructuralEdit(in: workbook)
+    }
+
     private func finishStructuralEdit(in workbook: Workbook) {
         clampSelection(to: activeSheet(in: workbook))
         refreshMetrics(in: workbook)

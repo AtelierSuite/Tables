@@ -262,6 +262,8 @@ enum MainMenu {
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "HeaderMenu.Column.FitToContents"),
                           #selector(WorkbookViewController.fitColumnWidth(_:))))
+        menu.addItem(item(String(localized: "HeaderMenu.Row.FitToContents"),
+                          #selector(WorkbookViewController.fitRowHeight(_:))))
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "Mac.Menu.RefreshPivotTables"),
                           #selector(WorkbookViewController.refreshPivotTables(_:))))

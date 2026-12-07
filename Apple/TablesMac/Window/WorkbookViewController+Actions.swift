@@ -303,6 +303,10 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         }
     }
 
+    @objc func fitRowHeight(_ sender: Any?) {
+        edit { $0.fitSelectedRows(in: &$1) }
+    }
+
     // MARK: - Sheets
 
     @objc func newSheet(_ sender: Any?) { edit { $0.addSheet(in: &$1) } }
@@ -626,6 +630,8 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
             menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Row.Hide"), #selector(hideRows(_:))))
             menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Row.Unhide"), #selector(unhideRows(_:))))
             menu.addItem(MainMenu.item(String(localized: "Mac.Menu.UnhideAll"), #selector(unhideAll(_:))))
+            menu.addItem(.separator())
+            menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Row.FitToContents"), #selector(fitRowHeight(_:))))
             menu.addItem(.separator())
             menu.addItem(MainMenu.item(String(localized: "Outline.GroupRows"), #selector(groupRows(_:))))
             menu.addItem(MainMenu.item(String(localized: "Outline.UngroupRows"), #selector(ungroupRows(_:))))

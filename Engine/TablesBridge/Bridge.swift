@@ -156,6 +156,7 @@ final class Bridge {
             if let column = r["column"] as? Int, let width = number(r["width"]) { session.resizeColumn(column, to: width) }
         case "resizeRow":
             if let row = r["row"] as? Int, let height = number(r["height"]) { session.resizeRow(row, to: height) }
+        case "fitRows": session.fitSelectedRows()
         case "fitColumn":
             if let column = r["column"] as? Int { session.fitColumn(column, measuredWidth: number(r["width"])) }
         case "columnTexts":

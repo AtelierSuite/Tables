@@ -2031,6 +2031,41 @@
         }
       }
     },
+    "HeaderMenu.Row.FitToContents" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fit Row Height to Contents"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行の高さを内容に合わせる"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내용에 맞게 행 높이 조절"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行高适应内容"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "列高符合內容"
+          }
+        }
+      }
+    },
     "HeaderMenu.Row.Hide" : {
       "extractionState" : "manual",
       "localizations" : {

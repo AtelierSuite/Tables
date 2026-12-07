@@ -528,6 +528,12 @@ final class WebSession {
         }
     }
 
+    func fitSelectedRows() {
+        let index = activeIndex
+        let rows = selection.normalized.rowRange
+        change(layout: true) { workbook.sheets[index].fitRows(rows) }
+    }
+
     /// Sizes a column to its widest visible entry, from measured widths the page supplies when it can.
     func fitColumn(_ column: Int, measuredWidth: Double?) {
         let index = activeIndex

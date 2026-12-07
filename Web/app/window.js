@@ -341,6 +341,7 @@ export class WorkbookWindow {
           for (let c = s.selection[1]; c <= s.selection[3]; c++) await this.grid.fitColumn(c);
         },
       },
+      fitRow: { label: t("HeaderMenu.Row.FitToContents"), enabled: hasDocument, run: () => this.engine.call("fitRows") },
       newSheet: { label: t("Mac.Menu.NewSheet"), shortcut: shortcut("N", { shift: true }), enabled: hasDocument, run: () => this.engine.call("addSheet") },
       newTable: { label: t("Canvas.NewTable"), enabled: hasDocument && info?.allowsArrangingCanvases && !this.engine.layout?.chart, run: () => this.engine.call("addTable") },
       previousSheet: { label: t("Mac.Menu.PreviousSheet"), enabled: hasDocument, run: () => this.stepSheet(-1) },
@@ -421,7 +422,7 @@ export class WorkbookWindow {
       } },
       { label: t("Mac.Menu.Format"), get items() { return self.formatMenu(); } },
       { label: t("Mac.Menu.Table"), get items() {
-        return self.items("deleteRow", "deleteColumn", "-", "hideRow", "hideColumn", "unhideRow", "unhideColumn", "unhideAll", "-", "fitColumn");
+        return self.items("deleteRow", "deleteColumn", "-", "hideRow", "hideColumn", "unhideRow", "unhideColumn", "unhideAll", "-", "fitColumn", "fitRow");
       } },
       { label: t("Mac.Menu.View"), get items() {
         const current = readSetting("appearance", "");
@@ -562,7 +563,7 @@ export class WorkbookWindow {
       return [...clipboard, { separator: true },
         ...this.items("insertColumnBefore", "insertColumnAfter", "deleteColumn", "-", "hideColumn", "unhideColumn", "unhideAll", "-", "fitColumn")];
     }
-    return [...clipboard, { separator: true }, ...this.items("insertRowAbove", "insertRowBelow", "deleteRow", "-", "hideRow", "unhideRow", "unhideAll")];
+    return [...clipboard, { separator: true }, ...this.items("insertRowAbove", "insertRowBelow", "deleteRow", "-", "hideRow", "unhideRow", "unhideAll", "-", "fitRow")];
   }
 
   /** The menu for a table on a canvas: its name, which canvas it is on, and deleting it. */

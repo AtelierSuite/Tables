@@ -184,7 +184,7 @@ public sealed partial class MainWindow : Window
                 Command("Outline.GroupRows", "group:row"), Command("Outline.UngroupRows", "ungroup:row"), Line(),
                 Command("Outline.GroupColumns", "group:column"), Command("Outline.UngroupColumns", "ungroup:column"), Line(),
                 Command("Outline.Collapse", "fold:true"), Command("Outline.Expand", "fold:false")),
-            Command("HeaderMenu.Column.FitToContents", "fitColumns"), Line(),
+            Command("HeaderMenu.Column.FitToContents", "fitColumns"), Command("HeaderMenu.Row.FitToContents", "fitRows"), Line(),
             Sub("Windows.Menu.Sheet",
                 Command("SheetTabBar.Menu.Rename", "renameSheet"), Command("SheetTabBar.Menu.Duplicate", "duplicateSheet"),
                 Command("SheetTabBar.Menu.Hide", "hideSheet"), Command("SheetTabBar.Menu.Delete", "deleteSheet"), hiddenSheetsItem),
@@ -675,6 +675,8 @@ public sealed partial class MainWindow : Window
                 Call("HeaderMenu.Row.Hide", "hideRows", new JsonObject { ["hidden"] = true });
                 Call("HeaderMenu.Row.Unhide", "hideRows", new JsonObject { ["hidden"] = false });
                 Call("Mac.Menu.UnhideAll", "unhideAll");
+                Separator();
+                Call("HeaderMenu.Row.FitToContents", "fitRows");
                 break;
         }
         menu.ShowAt(grid, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = point });
@@ -801,6 +803,7 @@ public sealed partial class MainWindow : Window
             case "hideRows": _ = engine.Call("hideRows", new JsonObject { ["hidden"] = true }); break;
             case "hideColumns": _ = engine.Call("hideColumns", new JsonObject { ["hidden"] = true }); break;
             case "fitColumns": FitColumns(); break;
+            case "fitRows": _ = engine.Call("fitRows"); break;
             case "wrap": _ = engine.Call("style", new JsonObject { ["toggle"] = "wrap" }); break;
             case "indent": _ = engine.Call("style", new JsonObject { ["indentDelta"] = 1 }); break;
             case "outdent": _ = engine.Call("style", new JsonObject { ["indentDelta"] = -1 }); break;
