@@ -31,7 +31,7 @@ extension Bridge {
             return ["data": image.base64EncodedString(), "type": types[kind] ?? "application/octet-stream"]
         case "placeObject":
             guard let id = objectID(), let frame = frame() else { break }
-            session.updateObject(id, layout: true) { anchor, sheet in anchor.place(at: frame, in: sheet) }
+            session.updateObject(id, growingTo: frame) { anchor, sheet in anchor.place(at: frame, in: sheet) }
         case "updateObject":
             guard let id = objectID() else { break }
             session.updateObject(id) { anchor, sheet in
@@ -53,7 +53,7 @@ extension Bridge {
                         if let end = look["arrowEnd"] as? Bool { shape.hasArrowAtEnd = end }
                         shape.kind = shape.hasArrowAtStart || shape.hasArrowAtEnd ? .arrow : .line
                     }
-                    if let turn = self.number(r["rotation"]) { shape.rotation = turn.truncatingRemainder(dividingBy: 360) }
+                    if let turn = self.number(r["rotation"]) { shape.rotation = PreservedDrawingAnchor.turn(turn) }
                     anchor.setShape(shape)
                 }
                 if anchor.picture != nil, let crop = r["crop"] as? [Any], crop.count == 4 {
@@ -123,15 +123,14 @@ extension WebSession {
         return made
     }
 
-    func updateObject(_ id: UUID, layout: Bool = false, _ body: (inout PreservedDrawingAnchor, Worksheet) -> Void) {
+    func updateObject(
+        _ id: UUID, growingTo frame: CGRect? = nil, _ body: (inout PreservedDrawingAnchor, Worksheet) -> Void
+    ) {
         let index = activeIndex
         guard allowsCharts,
               let at = workbook.sheets[index].preservedDrawingAnchors.firstIndex(where: { $0.id == id }) else { return }
-        change(layout: layout) {
-            if layout, let frame = workbook.sheets[index].preservedDrawingAnchors[at].placement?
-                .frame(in: SheetMetrics(sheet: workbook.sheets[index])) {
-                workbook.sheets[index].grow(toContain: frame)
-            }
+        change(layout: frame != nil) {
+            if let frame { workbook.sheets[index].grow(toContain: frame) }
             var anchor = workbook.sheets[index].preservedDrawingAnchors[at]
             body(&anchor, workbook.sheets[index])
             workbook.sheets[index].preservedDrawingAnchors[at] = anchor
