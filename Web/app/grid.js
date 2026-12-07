@@ -1381,6 +1381,23 @@ export class GridView extends EventTarget {
       && point.y >= handle.y - 3 && point.y <= handle.y + handle.height + 3);
   }
 
+  /** The cell under a point on the edge of the one selected range, which is held to carry the cells elsewhere. */
+  selectionEdgeHit(point) {
+    const state = this.engine.state;
+    if (!state || this.editing || state.ranges.length !== 1 || !this.engine.info?.allowsInsertDelete) return null;
+    const [top, left, bottom, right] = state.ranges[0];
+    if (bottom - top + 1 >= this.metrics.layout.rows || right - left + 1 >= this.metrics.layout.columns) return null;
+    const frame = this.metrics.frame(top, left, bottom, right);
+    const x0 = this.screenX(frame.x), y0 = this.screenY(frame.y);
+    const x1 = this.screenX(frame.x + frame.width), y1 = this.screenY(frame.y + frame.height);
+    const slop = 3;
+    if (point.x < x0 - slop || point.x > x1 + slop || point.y < y0 - slop || point.y > y1 + slop) return null;
+    if (point.x > x0 + slop && point.x < x1 - slop && point.y > y0 + slop && point.y < y1 - slop) return null;
+    const cell = this.cellAt(Math.min(Math.max(point.x, x0 + 1), x1 - 1), Math.min(Math.max(point.y, y0 + 1), y1 - 1));
+    if (!cell) return null;
+    return { kind: "selectionEdge", row: Math.min(Math.max(cell.row, top), bottom), column: Math.min(Math.max(cell.column, left), right) };
+  }
+
   /**
    * What is under a point on a canvas's page: a table's name, the corner
    * where the active table's headers meet, its headers, its cells, the edge
@@ -1401,6 +1418,8 @@ export class GridView extends EventTarget {
     if (focused && point.y >= oy - this.headerHeight && point.y < oy && point.x >= ox && point.x <= right + RESIZE_SLOP) return this.columnHit(point);
     if (focused && point.x >= ox - header && point.x < ox && point.y >= oy && point.y <= bottom + RESIZE_SLOP) return this.rowHit(point);
     if (focused && this.fillHandleHit(point)) return { kind: "fillHandle" };
+    const carried = focused ? this.selectionEdgeHit(point) : null;
+    if (carried) return carried;
     if (focused && point.x >= ox && point.x < right && point.y >= oy && point.y < bottom) {
       return { kind: "cell", row: m.rowAt(this.sheetY(point.y)), column: m.columnAt(this.sheetX(point.x)) };
     }
@@ -1424,6 +1443,8 @@ export class GridView extends EventTarget {
     if (point.y < this.headerHeight) return this.columnHit(point);
     if (point.x < header) return this.rowHit(point);
     if (!this.unfocused && this.fillHandleHit(point)) return { kind: "fillHandle" };
+    const carried = this.unfocused ? null : this.selectionEdgeHit(point);
+    if (carried) return carried;
     const sheet = this.toSheet(point.x, point.y);
     if (sheet.x > this.metrics.totalWidth || sheet.y > this.metrics.totalHeight) {
       // Beside a Numbers sheet's one table is its page, as round a canvas's tables.
@@ -1443,6 +1464,7 @@ export class GridView extends EventTarget {
       case "columnEdge": return "col-resize";
       case "rowEdge": return "row-resize";
       case "fillHandle": return "crosshair";
+      case "selectionEdge": return "move";
       case "cell": return "cell";
       case "otherTable": return "cell";
       case "tableName": return this.canLayOutTables ? "text" : "default";
@@ -1455,7 +1477,9 @@ export class GridView extends EventTarget {
   async pointerDown(event) {
     if (event.button !== 0 || this.gesture) return;
     const point = this.localPoint(event);
-    const hit = this.hit(point);
+    let hit = this.hit(point);
+    // A finger near the selection's edge means the cell under it.
+    if (hit.kind === "selectionEdge" && event.pointerType === "touch") hit = { kind: "cell", row: hit.row, column: hit.column };
     const state = this.engine.state;
     try {
       this.scroller.setPointerCapture(event.pointerId);
@@ -1526,6 +1550,10 @@ export class GridView extends EventTarget {
       case "fillHandle":
         event.preventDefault();
         this.drag = { kind: "fill", target: null };
+        break;
+      case "selectionEdge":
+        event.preventDefault();
+        this.drag = { kind: "carry", held: [hit.row, hit.column], source: state.ranges[0], target: null };
         break;
       case "cell": {
         event.preventDefault();
@@ -1613,6 +1641,20 @@ export class GridView extends EventTarget {
         this.requestDraw();
         break;
       }
+      case "carry": {
+        const cell = this.cellAt(point.x, point.y);
+        if (!cell) return;
+        const [top, left, bottom, right] = drag.source;
+        const layout = this.metrics.layout;
+        const row = Math.min(Math.max(top + cell.row - drag.held[0], 0), layout.rows - (bottom - top) - 1);
+        const column = Math.min(Math.max(left + cell.column - drag.held[1], 0), layout.columns - (right - left) - 1);
+        drag.target = row === top && column === left ? null : [row, column, row + bottom - top, column + right - left];
+        drag.copy = event.altKey || (event.ctrlKey && !event.metaKey);
+        this.scroller.style.cursor = drag.copy ? "copy" : "move";
+        this.fillPreview = drag.target;
+        this.requestDraw();
+        break;
+      }
     }
   }
 
@@ -1687,6 +1729,12 @@ export class GridView extends EventTarget {
         }
         this.requestDraw();
         break;
+      case "carry":
+        this.fillPreview = null;
+        this.scroller.style.cursor = "";
+        if (drag.target) await this.engine.call("moveCells", { row: drag.target[0], column: drag.target[1], copy: Boolean(drag.copy) });
+        this.requestDraw();
+        break;
       case "cells":
         if (drag.toggles) {
           const [row, column] = drag.last;
@@ -1723,6 +1771,11 @@ export class GridView extends EventTarget {
       this.guides = [];
       this.scroller.style.cursor = "";
       this.updateSpacer();
+      this.requestDraw();
+    }
+    if (this.drag?.kind === "carry") {
+      this.fillPreview = null;
+      this.scroller.style.cursor = "";
       this.requestDraw();
     }
     this.endDrag();
