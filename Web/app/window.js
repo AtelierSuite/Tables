@@ -115,7 +115,7 @@ export class WorkbookWindow {
       this.root.classList.toggle("is-dropping", hovering);
     });
     window.addEventListener("beforeunload", (event) => {
-      if (this.hasUnkeptChanges) {
+      if (this.hasUnkeptChanges && !this.hasCrashed) {
         event.preventDefault();
         event.returnValue = "";
       }
