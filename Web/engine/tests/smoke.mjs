@@ -69,6 +69,14 @@ test("formats the selection", () => {
   assert.ok(call("render", { x: 0, y: 0, w: 500, h: 500 }).result.ops.some((op) => op.k === "line"));
 });
 
+test("pastes plain text into the formatting already there", () => {
+  call("selectRange", { row: 1, column: 0, endRow: 1, endColumn: 0 });
+  call("paste", { text: "32" });
+  const { state } = call("state");
+  assert.equal(state.style.bold, true);
+  assert.equal(state.editText, "32");
+});
+
 test("snaps gridlines and borders to device pixels at a fractional zoom", () => {
   // 80% on a 2× screen: a sheet point is 1.6 pixels, and a 72-point column 115.2.
   const scale = 1.6;
