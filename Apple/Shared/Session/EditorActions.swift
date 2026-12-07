@@ -356,8 +356,8 @@ extension EditorState {
     /// Whether any row the selection runs through is hidden, or any column.
     func selectionHasHiddenLines(columns: Bool, in workbook: Workbook) -> Bool {
         let sheet = activeSheet(in: workbook)
-        return columns ? !sheet.hiddenColumns.isDisjoint(with: selectedColumnRange(in: sheet))
-            : !sheet.hiddenRows.isDisjoint(with: selectedRowRange(in: sheet))
+        return columns ? sheet.hiddenColumns.contains(where: selectedColumnRange(in: sheet).contains)
+            : sheet.hiddenRows.contains(where: selectedRowRange(in: sheet).contains)
     }
 
     func unhideEverything(in workbook: inout Workbook) {
@@ -387,7 +387,7 @@ extension EditorState {
     func canUngroupSelection(_ axis: OutlineAxis, in workbook: Workbook) -> Bool {
         let sheet = activeSheet(in: workbook)
         let lines = axis == .row ? selectedRowRange(in: sheet) : selectedColumnRange(in: sheet)
-        return lines.contains { sheet.outline(axis).level(of: $0) > 0 }
+        return sheet.outline(axis).levels.keys.contains(where: lines.contains)
     }
 
     /// Collapses an outline group when it is open and expands it when not:
