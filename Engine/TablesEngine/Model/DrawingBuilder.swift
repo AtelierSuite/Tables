@@ -240,7 +240,7 @@ extension PreservedDrawingAnchor {
 
 extension Workbook {
     private func nextShapeID(on sheet: Worksheet) -> Int {
-        (sheet.preservedDrawingAnchors.map(\.largestShapeID).max() ?? 1) + sheet.charts.count + sheet.preservedDrawingAnchors.count + 1
+        (sheet.preservedDrawingAnchors.map(\.largestShapeID).max() ?? 1) + 1
     }
 
     /// Puts a new shape on a sheet. The frame is in sheet points at 100%.
