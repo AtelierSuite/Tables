@@ -80,7 +80,7 @@ export class EngineClient extends EventTarget {
     this.state = state;
     this.versions = state.versions;
     const documentCommand = ["new", "open", "rename", "addSheet", "duplicateSheet", "deleteSheet", "renameSheet",
-      "hideSheet", "sheetColor", "moveSheet", "undo", "redo", "selectSheet", "save", "goTo",
+      "hideSheet", "sheetColor", "moveSheet", "undo", "redo", "selectSheet", "save", "goTo", "protect", "unprotect",
       "addTable", "placeSheet", "removeFromCanvas", "moveTable", "showTableName", "renameTable", "renameCanvas"].includes(cmd);
     if (documentCommand || !this.info) {
       const { response } = await this.send({ cmd: "info" });

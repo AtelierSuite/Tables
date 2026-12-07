@@ -819,3 +819,38 @@ export function toggleGroup(app) {
   if (!target) return null;
   return app.engine.call("toggleOutline", { summary: target.group.summary, level: target.group.level, axis: target.axis });
 }
+
+// MARK: - Protection
+
+export async function showProtection(app, target) {
+  const info = await app.engine.call("protectionInfo");
+  const workbook = target === "workbook";
+  const isOn = workbook ? info.workbook : info.sheet;
+  const hasPassword = workbook ? info.workbookPassword : info.sheetPassword;
+  if (isOn && !hasPassword) return app.engine.call("unprotect", { target, password: "" });
+  const password = html.input("password", t(isOn ? "Protection.Password" : "Protection.Password.Optional"), "",
+    `type="password" autocomplete="off" placeholder="${escapeHTML(t(isOn ? "Protection.Password" : "Protection.Password.Optional"))}" data-first`);
+  const { form, close, field } = openSheet(app, {
+    title: t(workbook ? (isOn ? "Protection.UnprotectWorkbook" : "Protection.ProtectWorkbook") : (isOn ? "Protection.UnprotectSheet" : "Protection.ProtectSheet")).replace(/…$/, ""),
+    body: `
+      <div class="app__tool-stack">
+        <p class="ds-sheet__message">${escapeHTML(t(isOn ? "Protection.Unprotect.Message" : workbook ? "Protection.Protect.Workbook.Message" : "Protection.Protect.Sheet.Message"))}</p>
+        ${password}
+        ${isOn || workbook ? "" : `
+          <fieldset class="ds-group-box"><legend class="ds-group-box__title">${escapeHTML(t("Protection.Allow.Title"))}</legend>
+            <div class="app__tool-checks">${info.actions.map((action) => html.check("allow", t(action.key), false, `value="${escapeHTML(action.id)}"`)).join("")}</div>
+          </fieldset>`}
+      </div>`,
+    buttons: `${html.button(t("Common.Cancel"), "data-close")}${html.primary(t(isOn ? "Protection.Unprotect" : "Protection.Protect"))}`,
+  });
+  form.addEventListener("submit", () => {
+    const allow = [...form.querySelectorAll('[name="allow"]:checked')].map((box) => box.value);
+    const call = isOn ? app.engine.call("unprotect", { target, password: field("password").value })
+      : app.engine.call("protect", { target, password: field("password").value, allow });
+    call.then(close, (error) => {
+      fail(app)(error);
+      field("password").select();
+    });
+  });
+  return null;
+}

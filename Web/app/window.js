@@ -350,6 +350,14 @@ export class WorkbookWindow {
         label: t(tools.foldTarget(this)?.group.collapsed ? "Outline.Expand" : "Outline.Collapse"),
         enabled: hasDocument && Boolean(tools.foldTarget(this)), run: () => tools.toggleGroup(this),
       },
+      protectSheet: {
+        label: t(state?.flags?.sheetProtected ? "Protection.UnprotectSheet" : "Protection.ProtectSheet"), enabled: hasDocument,
+        run: () => tools.showProtection(this, "sheet"),
+      },
+      protectWorkbook: {
+        label: t(state?.flags?.workbookLocked ? "Protection.UnprotectWorkbook" : "Protection.ProtectWorkbook"), enabled: hasDocument,
+        run: () => tools.showProtection(this, "workbook"),
+      },
       find: { label: t("Mac.Menu.Find"), shortcut: shortcut("F"), enabled: hasDocument, run: () => tools.showFind(this) },
       edit: { label: t("CellMenu.Edit"), enabled: hasDocument, run: () => this.grid.beginEdit() },
       bold: { label: t("Toolbar.Bold"), shortcut: shortcut("B"), enabled: formatting.styles, checked: state?.style.bold, run: () => this.style({ toggle: "bold" }) },
@@ -476,7 +484,7 @@ export class WorkbookWindow {
           "deleteRow", "deleteColumn", "-", "hideRow", "hideColumn", "unhideRow", "unhideColumn", "unhideAll", "-",
           "groupRows", "groupColumns", "ungroupRows", "ungroupColumns", "toggleGroup", "-", "fitColumn", "fitRow");
       } },
-      { label: t("Mac.Menu.Tools"), get items() { return self.items("names"); } },
+      { label: t("Mac.Menu.Tools"), get items() { return self.items("names", "-", "protectSheet", "protectWorkbook"); } },
       { label: t("Mac.Menu.View"), get items() {
         const current = readSetting("appearance", "");
         return [
