@@ -1365,8 +1365,8 @@ export class GridView extends EventTarget {
       });
       lines.push(line);
     }
-    this.aria.setAttribute("aria-rowcount", this.metrics.layout.rows ?? -1);
-    this.aria.setAttribute("aria-colcount", this.metrics.layout.columns ?? -1);
+    this.aria.setAttribute("aria-rowcount", this.metrics?.layout.rows ?? -1);
+    this.aria.setAttribute("aria-colcount", this.metrics?.layout.columns ?? -1);
     this.aria.replaceChildren(...lines);
     if (spoken && !this.editing) {
       this.editor.ariaLabel = spoken;
