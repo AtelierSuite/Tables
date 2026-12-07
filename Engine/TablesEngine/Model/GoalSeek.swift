@@ -30,6 +30,7 @@ extension Workbook {
         guard sheets.indices.contains(index), sheets[index][formula].formula != nil,
               case .number = sheets[index][formula].value else { throw .notAFormula }
         let start: Double
+        guard !sheets[index][input].isSpilled else { throw .notAnInput }
         switch sheets[index][input].value {
         case .number(let number) where sheets[index][input].formula == nil: start = number
         case .empty where sheets[index][input].formula == nil: start = 0
@@ -107,14 +108,19 @@ extension Workbook {
                 continue
             }
             guard let candidate = next else { continue }
-            guard let landed = miss(candidate) else {
-                // Not a number there: come back halfway.
-                if bracket == nil { x = (x + candidate) / 2 } else { break }
-                continue
+            var reached = candidate
+            var found = miss(reached)
+            if found == nil, bracket == nil {
+                // Not a number there: come back towards where it is one, halving the way each time.
+                for _ in 0..<8 where found == nil {
+                    reached = (x + reached) / 2
+                    found = reached == x ? nil : miss(reached)
+                }
             }
+            guard let landed = found else { break }
             moved = moved || landed != missed
-            note(candidate, landed, after: (x, missed))
-            (x, missed) = (candidate, landed)
+            note(reached, landed, after: (x, missed))
+            (x, missed) = (reached, landed)
             step = max(abs(x), 1) * 0.01
         }
         guard moved || abs(best.miss) <= tolerance else { throw .noEffect }
