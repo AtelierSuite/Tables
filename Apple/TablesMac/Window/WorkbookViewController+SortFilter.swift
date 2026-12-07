@@ -35,7 +35,7 @@ extension WorkbookViewController {
         case .goalSeek: content = AnyView(GoalSeekPanel(workbook: model.binding, state: state))
         default: content = AnyView(FilterPanel(workbook: model.binding, state: state))
         }
-        let height: CGFloat = panel == .goalSeek ? 300 : panel == .sort ? 380 : 480
+        let height: CGFloat = panel == .goalSeek ? 300 : panel == .sort ? 440 : 480
         let host = NSHostingController(rootView: content.frame(width: 320, height: height))
         let popover = NSPopover()
         popover.contentViewController = host
