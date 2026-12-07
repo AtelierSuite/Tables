@@ -15,6 +15,7 @@ enum FormulaAutocomplete {
     static func textDidChange(in textView: NSTextView, document: WorkbookDocument) {
         guard !isCompleting, !textView.hasMarkedText(), document.state.isEnteringFormula,
               let event = NSApp.currentEvent, event.type == .keyDown,
+              event.modifierFlags.isDisjoint(with: [.command, .control]),
               let typed = event.characters?.unicodeScalars.last,
               CharacterSet.alphanumerics.contains(typed) || typed == "_" || typed == "." else { return }
         guard !document.state.formulaSuggestions(in: document.workbook, caret: caret(in: textView)).isEmpty else {
@@ -30,6 +31,7 @@ enum FormulaAutocomplete {
     static func completeFromColumn(in textView: NSTextView, document: WorkbookDocument) {
         guard !isCompleting, !textView.hasMarkedText(), !document.state.isEnteringFormula,
               let event = NSApp.currentEvent, event.type == .keyDown,
+              event.modifierFlags.isDisjoint(with: [.command, .control]),
               let typed = event.characters?.unicodeScalars.last, !CharacterSet.controlCharacters.contains(typed),
               !(0xF700...0xF8FF).contains(typed.value), typed.value != 0x7F else { return }
         let length = (textView.string as NSString).length
