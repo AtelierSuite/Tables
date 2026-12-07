@@ -1787,6 +1787,14 @@ export class GridView extends EventTarget {
       this.revealSelectionEnd();
       return;
     }
+    // Shift-Space takes the selection's rows whole and Control-Space its columns, as in Excel.
+    if (event.key === " " && !event.metaKey && !event.altKey && event.shiftKey !== event.ctrlKey) {
+      event.preventDefault();
+      const [row, column, endRow, endColumn] = this.engine.state.selection;
+      await this.engine.call(event.shiftKey ? "selectRows" : "selectColumns",
+        event.shiftKey ? { from: row, to: endRow } : { from: column, to: endColumn });
+      return;
+    }
     if (command || event.altKey) return;
     switch (event.key) {
       case "Tab":

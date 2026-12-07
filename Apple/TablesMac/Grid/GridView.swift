@@ -607,6 +607,16 @@ final class GridView: NSView, NSTextFieldDelegate {
             beginEditing(at: document.state.selectedAddress, seed: nil)
             return
         }
+        // Shift-Space takes the selection's rows whole and Control-Space its columns, as in Excel.
+        if event.keyCode == 49, modifiers == .shift || modifiers == .control {
+            if modifiers == .shift {
+                document.state.selectRowsOfSelection(in: document.activeSheet)
+            } else {
+                document.state.selectColumnsOfSelection(in: document.activeSheet)
+            }
+            document.notify()
+            return
+        }
         if modifiers.isDisjoint(with: [.command, .control]), let characters = event.characters,
            let scalar = characters.unicodeScalars.first, Self.startsEntry(scalar),
            document.state.selectedChartID == nil, document.state.selectedDrawingID == nil {
