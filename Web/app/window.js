@@ -1601,11 +1601,11 @@ export class WorkbookWindow {
         opened = await this.engine.call("open", { name: file.name, password }, isCompound ? file.bytes.slice() : file.bytes);
         if (!opened?.locked) break;
         password = await tools.askPassword(this, file.name, opened.wrong);
-        if (password === null) return;
+        if (password === null) return false;
       }
     } catch (error) {
       this.showMessage(t("Web.Error.Open", file.name, error.message), "error");
-      return;
+      return false;
     }
     // A template, or a file of a kind that is only read, opens as a new workbook.
     if (opened?.imported) file = { name: opened.fileName, bytes: file.bytes };
@@ -1619,13 +1619,15 @@ export class WorkbookWindow {
     const record = draftOf ?? existing ?? { id: id ?? crypto.randomUUID() };
     this.showDocument({ ...record, name: file.name, handle: file.handle ?? record.handle, openedAt: Date.now() });
     this.showUnsupported();
+    return true;
   }
 
   async openRecord(record) {
     if (record.draftAt) {
       const bytes = await storage.readDraft(record.id);
       if (bytes) {
-        await this.openFile({ name: record.draftName ?? record.name, bytes, handle: record.handle }, { draftOf: record });
+        const opened = await this.openFile({ name: record.draftName ?? record.name, bytes, handle: record.handle }, { draftOf: record });
+        if (!opened) return;
         // The draft has unsaved changes: show it as edited.
         this.engine.state.dirty = true;
         this.updateTitle();
