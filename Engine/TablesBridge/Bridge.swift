@@ -536,8 +536,6 @@ final class Bridge {
     }
 
     private func render(_ r: [String: Any]) -> [String: Any] {
-        let rect = CGRect(x: number(r["x"]) ?? 0, y: number(r["y"]) ?? 0,
-                          width: number(r["w"]) ?? 0, height: number(r["h"]) ?? 0)
         // The device pixels a sheet point comes to at the page's zoom, which
         // the tile's edges and lines are snapped to.
         var shown = sheet(r)
@@ -546,7 +544,11 @@ final class Bridge {
         if prints { shown.showsGridLines = session.workbook.printSetup(of: shown.id).page.printsGridlines }
         var renderer = Renderer(sheet: shown, viewer: r["dark"] as? Bool == true && !prints ? .dark : .light,
                                 pixelScale: number(r["scale"]))
-        var body: [String: Any] = ["ops": renderer.render(rect)]
+        // Far down a tall sheet a canvas can't place absolute positions exactly, so a tile takes them from its own corner.
+        let operations = renderer.render(
+            x: number(r["x"]) ?? 0, y: number(r["y"]) ?? 0, width: number(r["w"]) ?? 0, height: number(r["h"]) ?? 0,
+            local: r["local"] as? Bool == true)
+        var body: [String: Any] = ["ops": operations]
         if let paper = renderer.paper { body["paper"] = paper }
         return body
     }

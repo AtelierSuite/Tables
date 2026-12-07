@@ -24,6 +24,7 @@ const EXTRA_ROOM = 64;
 const TILE_LIMIT = 240;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
+const MAX_SCROLL_HEIGHT = 12_000_000;
 /** How long zooming must pause before tiles are drawn again at the new scale. */
 const ZOOM_SETTLE = 160;
 /** The room Tables leaves round what it places on a canvas, and a table name's height, in points at 100% (SheetCanvas). */
@@ -201,7 +202,7 @@ export class GridView extends EventTarget {
       this.cancelEdit();
       this.endRenamingTable(false);
       if (this.onCanvas) this.revealTableHead(!wasOnCanvas);
-      else this.scroller.scrollTo(0, 0);
+      else this.scrollTo(0, 0);
     }
     if (savedZoom !== null) this.dispatchEvent(new CustomEvent("zoom", { detail: savedZoom }));
     this.requestDraw();
@@ -216,10 +217,51 @@ export class GridView extends EventTarget {
       const margin = CANVAS_MARGIN * z;
       this.spacer.style.width = `${Math.max(0, ...frames.map((f) => f.x + f.width)) + margin}px`;
       this.spacer.style.height = `${Math.max(0, ...frames.map((f) => f.y + f.height)) + margin * 2}px`;
+      this.fullHeight = 0;
       return;
     }
     this.spacer.style.width = `${this.rowHeaderWidth + this.metrics.totalWidth * z + EXTRA_ROOM}px`;
-    this.spacer.style.height = `${this.headerHeight + this.metrics.totalHeight * z + EXTRA_ROOM}px`;
+    // A sheet taller than a browser lets an element be scrolls in proportion instead.
+    const top = this.scrollY;
+    const wasScaled = this.scrollScale() !== 1;
+    this.fullHeight = this.headerHeight + this.metrics.totalHeight * z + EXTRA_ROOM;
+    this.spacer.style.height = `${Math.min(this.fullHeight, MAX_SCROLL_HEIGHT)}px`;
+    if (wasScaled || this.scrollScale() !== 1) this.scrollY = top;
+  }
+
+  /** How many sheet pixels one pixel of the scroller's travel stands for: 1 unless the sheet is too tall for it. */
+  scrollScale() {
+    if (this.onCanvas || !(this.fullHeight > MAX_SCROLL_HEIGHT)) return 1;
+    const visible = this.scroller.clientHeight;
+    return (this.fullHeight - visible) / Math.max(1, this.scroller.scrollHeight - visible);
+  }
+
+  get scrollX() { return this.scroller.scrollLeft; }
+  set scrollX(value) { this.scroller.scrollLeft = value; }
+
+  get scrollY() {
+    const real = this.scroller.scrollTop, scale = this.scrollScale();
+    if (scale === 1) return real;
+    // The place last asked for, to the pixel, while the scroller still rests where that put it.
+    if (this.heldScroll && Math.abs(real - this.heldScroll.real) < 0.75) return this.heldScroll.top;
+    return real * scale;
+  }
+
+  set scrollY(value) {
+    const scale = this.scrollScale();
+    if (scale === 1) {
+      this.heldScroll = null;
+      this.scroller.scrollTop = value;
+      return;
+    }
+    const top = Math.min(Math.max(0, value), this.fullHeight - this.scroller.clientHeight);
+    this.scroller.scrollTop = top / scale;
+    this.heldScroll = { real: this.scroller.scrollTop, top };
+  }
+
+  scrollTo(x, y) {
+    this.scrollX = x;
+    this.scrollY = y;
   }
 
   /**
@@ -240,8 +282,8 @@ export class GridView extends EventTarget {
       const before = pinned?.page ?? this.pagePoint(point);
       this.zoom = clamped;
       this.updateSpacer();
-      this.scroller.scrollLeft = Math.max(0, PAGE_INSET_X + before.x * clamped - point.x);
-      this.scroller.scrollTop = Math.max(0, this.pageInsetY() + before.y * clamped - point.y);
+      this.scrollX = Math.max(0, PAGE_INSET_X + before.x * clamped - point.x);
+      this.scrollY = Math.max(0, this.pageInsetY() + before.y * clamped - point.y);
       this.zoomSettling();
       this.requestDraw();
       this.dispatchEvent(new CustomEvent("zoom", { detail: clamped }));
@@ -259,12 +301,12 @@ export class GridView extends EventTarget {
     // frozen pane nothing scrolls, so the rest keeps its proportion.
     const left = before.x >= m.frozenWidth
       ? (before.x - m.frozenWidth) * clamped - (point.x - header - m.frozenWidth * clamped)
-      : this.scroller.scrollLeft * clamped / previous;
+      : this.scrollX * clamped / previous;
     const top = before.y >= m.frozenHeight
       ? (before.y - m.frozenHeight) * clamped - (point.y - this.headerHeight - m.frozenHeight * clamped)
-      : this.scroller.scrollTop * clamped / previous;
-    this.scroller.scrollLeft = Math.max(0, left);
-    this.scroller.scrollTop = Math.max(0, top);
+      : this.scrollY * clamped / previous;
+    this.scrollX = Math.max(0, left);
+    this.scrollY = Math.max(0, top);
     this.zoomSettling();
     this.requestDraw();
     this.dispatchEvent(new CustomEvent("zoom", { detail: clamped }));
@@ -292,11 +334,11 @@ export class GridView extends EventTarget {
    * on a canvas's page.
    */
   get originX() {
-    return (this.onCanvas ? this.activePage().x : this.rowHeaderWidth) - this.scroller.scrollLeft;
+    return (this.onCanvas ? this.activePage().x : this.rowHeaderWidth) - this.scrollX;
   }
 
   get originY() {
-    return (this.onCanvas ? this.activePage().y : this.headerHeight) - this.scroller.scrollTop;
+    return (this.onCanvas ? this.activePage().y : this.headerHeight) - this.scrollY;
   }
 
   /** Sheet x for a screen x inside the grid, or null over the row header. */
@@ -364,15 +406,15 @@ export class GridView extends EventTarget {
       const left = (frame.x - this.metrics.frozenWidth) * z;
       const right = left + frame.width * z;
       const visible = width - this.rowHeaderWidth - this.metrics.frozenWidth * z;
-      if (left < this.scroller.scrollLeft) this.scroller.scrollLeft = left;
-      else if (right > this.scroller.scrollLeft + visible) this.scroller.scrollLeft = right - visible;
+      if (left < this.scrollX) this.scrollX = left;
+      else if (right > this.scrollX + visible) this.scrollX = right - visible;
     }
     if (row >= this.metrics.frozenRows) {
       const top = (frame.y - this.metrics.frozenHeight) * z;
       const bottom = top + frame.height * z;
       const visible = height - this.headerHeight - this.metrics.frozenHeight * z;
-      if (top < this.scroller.scrollTop) this.scroller.scrollTop = top;
-      else if (bottom > this.scroller.scrollTop + visible) this.scroller.scrollTop = bottom - visible;
+      if (top < this.scrollY) this.scrollY = top;
+      else if (bottom > this.scrollY + visible) this.scrollY = bottom - visible;
     }
   }
 
@@ -418,8 +460,8 @@ export class GridView extends EventTarget {
   /** A point on screen as a place on the page, in points at 100%, as tables are placed. */
   pagePoint(point) {
     return {
-      x: (point.x + this.scroller.scrollLeft - PAGE_INSET_X) / this.zoom,
-      y: (point.y + this.scroller.scrollTop - this.pageInsetY()) / this.zoom,
+      x: (point.x + this.scrollX - PAGE_INSET_X) / this.zoom,
+      y: (point.y + this.scrollY - this.pageInsetY()) / this.zoom,
     };
   }
 
@@ -457,7 +499,7 @@ export class GridView extends EventTarget {
 
   /** The tables on screen, each with the rectangle its name is drawn in when it shows one. */
   screenFrames() {
-    const z = this.zoom, left = this.scroller.scrollLeft, top = this.scroller.scrollTop;
+    const z = this.zoom, left = this.scrollX, top = this.scrollY;
     return this.tableFrames().map((frame) => {
       const x = frame.x - left, y = frame.y - top;
       // The table worked on shows its headers and selection; none does once the page is clicked.
@@ -476,10 +518,10 @@ export class GridView extends EventTarget {
     const { width, height } = this.viewport;
     const left = rect.x - margin, right = rect.x + rect.width + margin;
     const top = rect.y - margin, bottom = rect.y + rect.height + margin;
-    if (left < 0) this.scroller.scrollLeft += left;
-    else if (right > width) this.scroller.scrollLeft += Math.min(left, right - width);
-    if (top < 0) this.scroller.scrollTop += top;
-    else if (bottom > height) this.scroller.scrollTop += Math.min(top, bottom - height);
+    if (left < 0) this.scrollX += left;
+    else if (right > width) this.scrollX += Math.min(left, right - width);
+    if (top < 0) this.scrollY += top;
+    else if (bottom > height) this.scrollY += Math.min(top, bottom - height);
   }
 
   /**
@@ -492,11 +534,11 @@ export class GridView extends EventTarget {
     const reach = this.headerHeight + NAME_HEIGHT * this.zoom;
     const header = this.rowHeaderWidth;
     if (entering) {
-      this.scroller.scrollTo(Math.max(0, page.x - header - 24), Math.max(0, page.y - reach - 20));
+      this.scrollTo(Math.max(0, page.x - header - 24), Math.max(0, page.y - reach - 20));
       return;
     }
     const head = {
-      x: page.x - header - this.scroller.scrollLeft, y: page.y - reach - this.scroller.scrollTop,
+      x: page.x - header - this.scrollX, y: page.y - reach - this.scrollY,
       width: header + Math.min(this.metrics.totalWidth * this.zoom, 240), height: reach + Math.min(this.metrics.totalHeight * this.zoom, 120),
     };
     this.scrollIntoView(head, 12);
@@ -704,7 +746,7 @@ export class GridView extends EventTarget {
       const dark = this.dark, zoom = this.zoom;
       const id = sheet ?? this.metrics.layout.sheet;
       // The engine snaps the tile's edges and lines to the pixels a sheet point comes to.
-      this.engine.render({ x: tx * TILE, y: ty * TILE, w: TILE, h: TILE, scale: zoom * dpr }, dark, sheet).then((list) => {
+      this.engine.render({ x: tx * TILE, y: ty * TILE, w: TILE, h: TILE, scale: zoom * dpr, local: true }, dark, sheet).then((list) => {
         this.pendingTiles.delete(key);
         if (dark !== this.dark) return;
         this.papers.set(id, list.paper ?? null);
@@ -732,7 +774,7 @@ export class GridView extends EventTarget {
     const ctx = canvas.getContext("2d");
     ctx.fillStyle = cssColor(list.paper) ?? this.palette.paper;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.setTransform(scale, 0, 0, scale, -left, -top);
+    ctx.setTransform(scale, 0, 0, scale, tx * TILE * scale - left, ty * TILE * scale - top);
     paint(ctx, list, this.palette);
     return { canvas, left, top };
   }
@@ -749,8 +791,8 @@ export class GridView extends EventTarget {
       return [{ screen: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }, sheetX: (x0 - ox) / z, sheetY: (y0 - oy) / z }];
     }
     const fw = m.frozenWidth * z, fh = m.frozenHeight * z;
-    const sx = m.frozenWidth + this.scroller.scrollLeft / z;
-    const sy = m.frozenHeight + this.scroller.scrollTop / z;
+    const sx = m.frozenWidth + this.scrollX / z;
+    const sy = m.frozenHeight + this.scrollY / z;
     const panes = [];
     const add = (screen, sheetX, sheetY) => {
       if (screen.width > 0 && screen.height > 0) panes.push({ screen, sheetX, sheetY });
@@ -896,7 +938,7 @@ export class GridView extends EventTarget {
   /** The lines showing what a dragged table has lined up with, over everything. */
   drawGuides(ctx, style) {
     if (!this.guides.length) return;
-    const left = this.scroller.scrollLeft, top = this.scroller.scrollTop;
+    const left = this.scrollX, top = this.scrollY;
     ctx.fillStyle = style.getPropertyValue("--ds-support-warning");
     for (const guide of this.guides) {
       if (guide.vertical) ctx.fillRect(guide.at - left - 0.5, guide.start - top, 1, guide.end - guide.start);
@@ -1037,7 +1079,7 @@ export class GridView extends EventTarget {
     } else {
       const frozenX = header + m.frozenWidth * z;
       if (m.frozenColumns > 0) drawColumns(header, frozenX, 0);
-      drawColumns(frozenX, width, m.frozenWidth + this.scroller.scrollLeft / z);
+      drawColumns(frozenX, width, m.frozenWidth + this.scrollX / z);
     }
 
     // Row headers.
@@ -1081,7 +1123,7 @@ export class GridView extends EventTarget {
     } else {
       const frozenY = this.headerHeight + m.frozenHeight * z;
       if (m.frozenRows > 0) drawRows(this.headerHeight, frozenY, 0);
-      drawRows(frozenY, height, m.frozenHeight + this.scroller.scrollTop / z);
+      drawRows(frozenY, height, m.frozenHeight + this.scrollY / z);
 
       ctx.fillStyle = token("--ds-border-subtle-01");
       ctx.fillRect(0, this.headerHeight - 1, width, 1);
@@ -1390,7 +1432,17 @@ export class GridView extends EventTarget {
   bindZoomGestures() {
     const el = this.scroller;
     el.addEventListener("wheel", (event) => {
-      if (!event.ctrlKey && !event.metaKey) return;
+      if (!event.ctrlKey && !event.metaKey) {
+        // Scrolled in proportion, a wheel would cover several times the distance: move by what it says.
+        if (this.scrollScale() === 1) return;
+        event.preventDefault();
+        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.viewport.height : 1;
+        const sideways = event.shiftKey && !event.deltaX;
+        this.scrollTo(
+          this.scrollX + (sideways ? event.deltaY : event.deltaX) * unit,
+          this.scrollY + (sideways ? 0 : event.deltaY) * unit);
+        return;
+      }
       event.preventDefault();
       if (this.gesture) return;
       const pixels = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * 400 : event.deltaY;
@@ -1623,7 +1675,7 @@ export class GridView extends EventTarget {
         if (this.canLayOutTables) {
           // Measured on the page, so scrolling while dragging carries the table along.
           this.drag = { kind: "table", id: hit.id, corner: hit.kind === "tableCorner",
-            origin: { x: point.x + this.scroller.scrollLeft, y: point.y + this.scroller.scrollTop } };
+            origin: { x: point.x + this.scrollX, y: point.y + this.scrollY } };
           this.scroller.style.cursor = "grabbing";
         } else if (hit.kind === "tableCorner") {
           await this.engine.call("selectAll");
@@ -1800,8 +1852,8 @@ export class GridView extends EventTarget {
     const z = this.zoom;
     const rest = { x: PAGE_INSET_X + table.x * z, y: this.pageInsetY() + table.y * z };
     const proposed = {
-      x: rest.x + point.x + this.scroller.scrollLeft - drag.origin.x,
-      y: rest.y + point.y + this.scroller.scrollTop - drag.origin.y,
+      x: rest.x + point.x + this.scrollX - drag.origin.x,
+      y: rest.y + point.y + this.scrollY - drag.origin.y,
       width: moving.width, height: moving.height,
     };
     const others = frames.filter((frame) => frame.table.id !== drag.id);
@@ -1937,7 +1989,7 @@ export class GridView extends EventTarget {
     this.scrollTimer = null;
     if (!dx && !dy) return;
     this.scrollTimer = setInterval(() => {
-      this.scroller.scrollBy(dx, dy);
+      this.scrollTo(this.scrollX + dx, this.scrollY + dy);
       // A table held at the edge keeps coming along as the page scrolls under it.
       if (this.drag?.kind === "table") this.dragTable(this.drag, point);
     }, 30);
