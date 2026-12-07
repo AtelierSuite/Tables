@@ -36,19 +36,23 @@ public enum CSVCodec {
     /// choose which one to export. Hidden and filtered rows are written too:
     /// saving a CSV that was opened here must not delete them.
     public static func data(from sheet: Worksheet, delimiter: Character = ",") -> Data {
-        var lines: [String] = []
-        lines.reserveCapacity(sheet.rowCount)
-        for row in 0..<sheet.rowCount {
-            var fields: [String] = []
-            for column in 0..<sheet.columnCount {
-                let cell = sheet[CellAddress(row: row, column: column)]
-                fields.append(escape(CellFormatter.displayText(for: cell), delimiter: delimiter))
-            }
-            lines.append(fields.joined(separator: String(delimiter)))
+        // Rows are built from the cells the sheet holds, and stop at the last
+        // with anything to show: trailing blank lines carry no information.
+        var shown: [Int: [(column: Int, text: String)]] = [:]
+        for (address, cell) in sheet.cells where address.row < sheet.rowCount && address.column < sheet.columnCount {
+            let text = CellFormatter.displayText(for: cell)
+            if !text.isEmpty { shown[address.row, default: []].append((address.column, text)) }
         }
-        // Trailing blank lines carry no information; drop them.
-        while let last = lines.last, last.allSatisfy({ $0 == delimiter }) || last.isEmpty {
-            lines.removeLast()
+        let blank = String(repeating: delimiter, count: max(0, sheet.columnCount - 1))
+        var lines: [String] = []
+        for row in 0..<((shown.keys.max() ?? -1) + 1) {
+            guard let entries = shown[row] else {
+                lines.append(blank)
+                continue
+            }
+            var fields = [String](repeating: "", count: sheet.columnCount)
+            for entry in entries { fields[entry.column] = escape(entry.text, delimiter: delimiter) }
+            lines.append(fields.joined(separator: String(delimiter)))
         }
         let text = lines.joined(separator: "\r\n") + "\r\n"
         // Without the mark, Excel reads UTF-8 as the system's legacy encoding.
