@@ -178,4 +178,12 @@ struct LegacyWorkbookTests {
         ])
         #expect(workbook.sheets[0][at("A2")].formula == "Second!$A$1*2")
     }
+
+    @Test("Merged cells past the last column a sheet can have don't widen it")
+    func mergePastTheEdge() throws {
+        let merges = record(0xE5, u16(1) + u16(0) + u16(1) + u16(10) + u16(60_000))
+        let sheet = try XLSReader.workbook(from: try book(extra: merges)).sheets[0]
+        #expect(sheet.columnCount <= Worksheet.maximumColumnCount)
+        #expect(sheet.mergedRanges == [CellRange(start: at("A6"), end: at("B7"))])
+    }
 }

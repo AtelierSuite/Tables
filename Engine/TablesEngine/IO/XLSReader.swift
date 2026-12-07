@@ -464,13 +464,14 @@ public enum XLSReader {
                 }
             }
 
-            for merge in sheet.mergedRanges where merge.end.row < Worksheet.maximumRowCount {
+            for merge in sheet.mergedRanges
+            where merge.end.row < Worksheet.maximumRowCount && merge.end.column < Worksheet.maximumColumnCount {
                 lastRow = max(lastRow, merge.end.row)
                 lastColumn = max(lastColumn, merge.end.column)
             }
             // Columns sized far past the last cell are a file's default, not the sheet's extent.
-            sheet.rowCount = max(Worksheet.defaultRowCount, lastRow + 1)
-            sheet.columnCount = max(Worksheet.defaultColumnCount, lastColumn + 1)
+            sheet.rowCount = min(Worksheet.maximumRowCount, max(Worksheet.defaultRowCount, lastRow + 1))
+            sheet.columnCount = min(Worksheet.maximumColumnCount, max(Worksheet.defaultColumnCount, lastColumn + 1))
             sheet.columnWidths = sheet.columnWidths.filter { $0.key < sheet.columnCount }
             sheet.hiddenColumns = sheet.hiddenColumns.filter { $0 < sheet.columnCount }
             sheet.rowHeights = sheet.rowHeights.filter { $0.key < sheet.rowCount }
