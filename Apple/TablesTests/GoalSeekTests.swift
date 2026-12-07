@@ -44,6 +44,29 @@ struct GoalSeekTests {
         #expect(abs(payment - 900) < 1e-4)
     }
 
+    @Test("A formula already at the target is found where it stands")
+    func alreadyThere() throws {
+        var book = workbook(["A1": "5", "B1": "=A1*2"])
+        let result = try book.goalSeek(formula: address("B1"), target: 10, changing: address("A1"), onSheetAt: 0)
+        #expect(result.isFound)
+        #expect(result.input == 5)
+    }
+
+    @Test("An answer behind the input is found when the formula has no value ahead")
+    func behind() throws {
+        var book = workbook(["A1": "1", "B1": "=SQRT(1-A1)"])
+        let result = try book.goalSeek(formula: address("B1"), target: 3, changing: address("A1"), onSheetAt: 0)
+        #expect(result.isFound)
+        #expect(abs(result.input + 8) < 1e-5)
+    }
+
+    @Test("A very shallow slope still gets there")
+    func shallow() throws {
+        var book = workbook(["A1": "1", "B1": "=A1*0.00000001"])
+        let result = try book.goalSeek(formula: address("B1"), target: 100_000, changing: address("A1"), onSheetAt: 0)
+        #expect(result.isFound)
+    }
+
     @Test("A curve is followed to the nearer root")
     func quadratic() throws {
         var book = workbook(["A1": "1", "B1": "=A1^2"])

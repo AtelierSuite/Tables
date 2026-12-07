@@ -67,6 +67,14 @@ extension Workbook {
             }
         }
 
+        /// The miss a step ahead of `x`, or else a step behind, where it differs from the miss at `x`.
+        func probe(_ x: Double, _ step: Double, _ missed: Double) -> (offset: Double, miss: Double)? {
+            for offset in [step, -step] {
+                if let found = miss(x + offset), found != missed { return (offset, found) }
+            }
+            return nil
+        }
+
         var moved = false
         var step = max(abs(x), 1) * 0.01
         for _ in 0..<200 where abs(best.miss) > tolerance {
@@ -80,15 +88,17 @@ extension Workbook {
                 next = guess.isFinite && inside.contains(guess) && abs(guess - bracket.low) > margin
                     && abs(guess - bracket.high) > margin ? guess : bracket.low + span / 2
                 if abs(span) <= 1e-12 * max(1, abs(bracket.low)) { break }
-            } else if let ahead = miss(x + step), ahead != missed {
+            } else if let probe = probe(x, step, missed) {
                 moved = true
                 let previous = (x: x, miss: missed)
-                note(x + step, ahead, after: previous)
+                note(x + probe.offset, probe.miss, after: previous)
                 if bracket == nil {
-                    let slope = (ahead - missed) / step
+                    let slope = (probe.miss - missed) / probe.offset
                     next = x - missed / slope
                     // A step too far to trust: the slope is only local.
-                    if let guess = next, abs(guess - x) > 1e6 * max(abs(x), 1) { next = x - missed.sign(as: slope) * step * 10 }
+                    if let guess = next, abs(guess - x) > 1e6 * max(abs(x), 1) {
+                        next = x - (missed / slope < 0 ? -1 : 1) * step * 10
+                    }
                 }
             } else {
                 // Flat or undefined here: look further out.
@@ -107,16 +117,11 @@ extension Workbook {
             (x, missed) = (candidate, landed)
             step = max(abs(x), 1) * 0.01
         }
-        guard moved else { throw .noEffect }
+        guard moved || abs(best.miss) <= tolerance else { throw .noEffect }
 
         sheets[index][input].value = .number(best.x)
         recalculate()
         let isFound = abs(best.miss) <= 1e-6 * max(1, abs(target))
         return GoalSeekResult(isFound: isFound, input: best.x, value: best.miss + target)
     }
-}
-
-private extension Double {
-    /// This number's size with the sign `other` has.
-    func sign(as other: Double) -> Double { other < 0 ? -self : self }
 }
