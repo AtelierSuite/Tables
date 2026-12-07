@@ -7,6 +7,7 @@ import TablesEngine
 /// same everywhere. Text being typed lives in the page until it is committed.
 final class WebSession {
     enum MoveDirection: String { case up, down, left, right }
+    var metricsCache = MetricsCache()
 
     struct Snapshot {
         var workbook: Workbook
@@ -892,5 +893,44 @@ final class WebSession {
         }
         select(target)
         return nil
+    }
+}
+
+/// A sheet's geometry, kept while its rows and columns stay the size they were:
+/// working it out walks every row, which a tall sheet can't afford for each tile.
+struct MetricsCache {
+    private struct Key: Equatable {
+        var rowCount: Int
+        var columnCount: Int
+        var rowHeights: [Int: Double]
+        var hiddenRows: Set<Int>
+        var columnWidths: [Int: Double]
+        var hiddenColumns: Set<Int>
+        var standardRowHeight: Double
+        var showsGridLines: Bool
+        var pixelScale: Double?
+    }
+
+    private var entries: [(key: Key, metrics: SheetMetrics)] = []
+
+    mutating func metrics(of sheet: Worksheet, pixelScale: Double?) -> SheetMetrics {
+        guard !sheet.hasUniformRowHeights || !sheet.hasUniformColumnWidths else {
+            return SheetMetrics(sheet: sheet, pixelScale: pixelScale)
+        }
+        let key = Key(
+            rowCount: sheet.rowCount, columnCount: sheet.columnCount, rowHeights: sheet.rowHeights,
+            hiddenRows: sheet.hiddenRows, columnWidths: sheet.columnWidths, hiddenColumns: sheet.hiddenColumns,
+            standardRowHeight: sheet.standardRowHeight, showsGridLines: sheet.showsGridLines, pixelScale: pixelScale)
+        if let found = entries.first(where: { $0.key == key }) { return found.metrics }
+        let made = SheetMetrics(sheet: sheet, pixelScale: pixelScale)
+        entries.append((key, made))
+        if entries.count > 4 { entries.removeFirst() }
+        return made
+    }
+}
+
+extension WebSession {
+    func metrics(of sheet: Worksheet, pixelScale: Double? = nil) -> SheetMetrics {
+        metricsCache.metrics(of: sheet, pixelScale: pixelScale)
     }
 }

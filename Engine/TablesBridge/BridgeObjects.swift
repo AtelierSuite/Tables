@@ -78,8 +78,8 @@ extension Bridge {
 
     /// The pictures and shapes on a sheet, as the grid draws them among its charts.
     func objects(of sheet: Worksheet) -> [[String: Any]] {
-        guard !sheet.isChartSheet else { return [] }
-        let metrics = SheetMetrics(sheet: sheet)
+        guard !sheet.isChartSheet, !sheet.preservedDrawingAnchors.isEmpty else { return [] }
+        let metrics = session.metrics(of: sheet)
         let controls = Set(sheet.formControls.map(\.id))
         return sheet.preservedDrawingAnchors.compactMap { anchor -> [String: Any]? in
             guard let placement = anchor.placement, !(anchor.vmlShapeID.map(controls.contains) ?? false),

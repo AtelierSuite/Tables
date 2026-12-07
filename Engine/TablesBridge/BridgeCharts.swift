@@ -50,7 +50,8 @@ extension Bridge {
     }
 
     private func charts(of sheet: Worksheet) -> [[String: Any]] {
-        let metrics = SheetMetrics(sheet: sheet)
+        guard !sheet.charts.isEmpty else { return [] }
+        let metrics = session.metrics(of: sheet)
         func numbers(_ values: [Double?]) -> [Any] { values.map { $0.map { $0.isFinite ? $0 as Any : NSNull() } ?? NSNull() } }
         func axis(_ axis: ChartAxis) -> [String: Any] {
             [

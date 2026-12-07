@@ -559,7 +559,7 @@ final class Bridge {
         // On paper the gridlines are the page setup's say, not the screen's.
         if prints { shown.showsGridLines = session.workbook.printSetup(of: shown.id).page.printsGridlines }
         var renderer = Renderer(sheet: shown, viewer: r["dark"] as? Bool == true && !prints ? .dark : .light,
-                                pixelScale: number(r["scale"]))
+                                metrics: session.metrics(of: shown, pixelScale: number(r["scale"])))
         // Far down a tall sheet a canvas can't place absolute positions exactly, so a tile takes them from its own corner.
         let operations = renderer.render(
             x: number(r["x"]) ?? 0, y: number(r["y"]) ?? 0, width: number(r["w"]) ?? 0, height: number(r["h"]) ?? 0,

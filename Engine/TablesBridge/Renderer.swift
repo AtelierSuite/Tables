@@ -15,9 +15,9 @@ struct Renderer {
     /// The appearance colours are adapted for, corrected for a sheet whose author made it dark.
     let scheme: ColorScheme
 
-    init(sheet: Worksheet, viewer: ColorScheme, pixelScale: Double? = nil) {
+    init(sheet: Worksheet, viewer: ColorScheme, pixelScale: Double? = nil, metrics: SheetMetrics? = nil) {
         self.sheet = sheet
-        metrics = SheetMetrics(sheet: sheet, pixelScale: pixelScale)
+        self.metrics = metrics ?? SheetMetrics(sheet: sheet, pixelScale: pixelScale)
         scheme = sheet.colorScheme(for: viewer)
     }
 
