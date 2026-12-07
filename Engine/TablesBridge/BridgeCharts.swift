@@ -53,10 +53,11 @@ extension Bridge {
         guard !sheet.charts.isEmpty else { return [] }
         let metrics = session.metrics(of: sheet)
         func numbers(_ values: [Double?]) -> [Any] { values.map { $0.map { $0.isFinite ? $0 as Any : NSNull() } ?? NSNull() } }
+        func bound(_ value: Double?) -> Any { value.flatMap { $0.isFinite ? $0 as Any : nil } ?? NSNull() }
         func axis(_ axis: ChartAxis) -> [String: Any] {
             [
                 "visible": axis.isVisible, "title": axis.title?.text ?? "", "gridlines": axis.showsMajorGridlines,
-                "minimum": axis.minimum ?? NSNull(), "maximum": axis.maximum ?? NSNull(), "reversed": axis.isReversed,
+                "minimum": bound(axis.minimum), "maximum": bound(axis.maximum), "reversed": axis.isReversed,
             ]
         }
         return sheet.charts.map { chart in
