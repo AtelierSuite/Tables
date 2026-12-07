@@ -39879,6 +39879,41 @@
         }
       }
     },
+    "TitleMenu.SaveAsXLSM" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save as Excel Macro-Enabled Workbook (.xlsm)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Excelマクロ有効ブック（.xlsm）として保存"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Excel 매크로 사용 통합 문서(.xlsm)로 저장"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "存储为启用宏的 Excel 工作簿 (.xlsm)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲存為啟用巨集的 Excel 活頁簿 (.xlsm)"
+          }
+        }
+      }
+    },
     "TitleMenu.SaveAsXLSX" : {
       "extractionState" : "manual",
       "localizations" : {

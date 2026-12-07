@@ -389,17 +389,20 @@ struct WorkbookView: View {
         }
         .accessibilityIdentifier("exportPDF")
         #endif
-        if let fileURL, document.isNumbers || document.isImported && Self.isTemplate(fileURL) {
+        // A file Tables only reads is left as it is: what it becomes is saved beside it.
+        if let fileURL, document.isNumbers || document.isImported {
             Section {
-                Button("TitleMenu.SaveAsXLSX", systemImage: "square.and.arrow.down.on.square") {
+                Button(
+                    DocumentConversion.copyTarget(for: document.workbook) == .macroEnabledWorkbook
+                        ? "TitleMenu.SaveAsXLSM" : "TitleMenu.SaveAsXLSX",
+                    systemImage: "square.and.arrow.down.on.square"
+                ) {
                     saveCopy(besideFileAt: fileURL)
                 }
             }
         } else if let fileURL {
             Section {
-                ForEach(DocumentConversion.targets(for: fileURL).filter {
-                    !document.isImported || $0 == .workbook
-                }) { target in
+                ForEach(DocumentConversion.targets(for: fileURL)) { target in
                     Button(conversionTitle(for: target), systemImage: "arrow.triangle.2.circlepath") {
                         // An `.xlsx` has nowhere to keep macros; say so first.
                         if target == .workbook, document.workbook.hasMacros {
@@ -411,10 +414,6 @@ struct WorkbookView: View {
                 }
             }
         }
-    }
-
-    private static func isTemplate(_ url: URL) -> Bool {
-        ["xltx", "xltm"].contains(url.pathExtension.lowercased())
     }
 
     /// Opens a locked workbook, or says why it stays shut.
@@ -466,7 +465,7 @@ struct WorkbookView: View {
         }
     }
 
-    /// Saves a Numbers document's workbook as an `.xlsx` beside it, leaving
+    /// Saves the workbook of a document Tables only reads beside it, leaving
     /// the document itself as it is.
     private func saveCopy(besideFileAt fileURL: URL) {
         state.commitEditing(in: &document.workbook, then: nil)
