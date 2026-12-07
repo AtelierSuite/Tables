@@ -43,6 +43,8 @@ final class Bridge {
             if let locale = r["locale"] as? String {
                 PortableStrings.localeIdentifier = locale.replacingOccurrences(of: "-", with: "_")
             }
+            // The first workbook was named before there were strings to name it with.
+            session = WebSession(document: WebDocument(fileName: "Untitled"))
             return nil
         case "new":
             let name = r["name"] as? String ?? "Untitled"
