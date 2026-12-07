@@ -5,8 +5,12 @@ extension Worksheet {
     /// counting the ones wrapping makes, in its font size. Widths are
     /// estimated from the characters, as fitting a column does.
     public func fittedHeight(ofRow row: Int) -> Double {
+        fittedHeight(of: cells.filter { $0.key.row == row }.map { ($0.key, $0.value) })
+    }
+
+    private func fittedHeight(of cells: [(CellAddress, Cell)]) -> Double {
         var tallest = standardRowHeight
-        for (address, cell) in cells where address.row == row && !hiddenColumns.contains(address.column) {
+        for (address, cell) in cells where !hiddenColumns.contains(address.column) {
             let text = CellFormatter.displayText(for: cell)
             guard !text.isEmpty else { continue }
             let style = cell.styleWithoutRuns
@@ -27,8 +31,12 @@ extension Worksheet {
 
     /// Sizes `rows` to their contents, and marks them fitted so Excel goes on fitting them.
     public mutating func fitRows(_ rows: ClosedRange<Int>) {
-        for row in rows where !hiddenRows.contains(row) {
-            let height = fittedHeight(ofRow: row)
+        var held: [Int: [(CellAddress, Cell)]] = [:]
+        for (address, cell) in cells where rows.contains(address.row) { held[address.row, default: []].append((address, cell)) }
+        // Rows holding nothing are already as short as they get, unless one was made taller.
+        let reached = Set(held.keys).union(rowHeights.keys.filter(rows.contains)).union(fittedRows.filter(rows.contains))
+        for row in reached.sorted() where !hiddenRows.contains(row) {
+            let height = fittedHeight(of: held[row] ?? [])
             if height > standardRowHeight {
                 rowHeights[row] = height
                 fittedRows.insert(row)
