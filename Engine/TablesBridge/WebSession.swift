@@ -496,6 +496,11 @@ final class WebSession {
     /// Inserts blank cells at the selection, or deletes the selected cells,
     /// moving their neighbours along. Says why when something is in the way.
     func shiftCells(_ direction: CellShiftDirection, inserting: Bool) {
+        guard allowsInsertingOrDeleting() else { return }
+        guard additionalSelections.isEmpty else {
+            message = String(localized: "CellMenu.ShiftFailed", bundle: nil)
+            return
+        }
         let id = workbook.sheets[activeIndex].id
         let range = selection.normalized
         change(layout: true) {
