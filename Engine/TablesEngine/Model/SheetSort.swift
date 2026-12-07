@@ -126,7 +126,7 @@ extension Worksheet {
         for (offset, source) in order.enumerated() { destination[source] = first + offset }
         moveLines(of: filled, to: destination, isLeftToRight: isLeftToRight)
         spills = [:]
-        dataTables = [:]
+        removeDataTables(touching: filled)
         rememberSort(state)
         // The rows a filter hides are the ones its criteria turn away, wherever
         // the sort put them.

@@ -44,7 +44,22 @@ public struct WhatIfTable: Hashable, Sendable {
     }
 }
 
+extension WhatIfTable {
+    /// The results with the row and column of values and formulas heading them.
+    var block: CellRange {
+        CellRange(start: CellAddress(row: results.start.row - 1, column: results.start.column - 1), end: results.end)
+    }
+}
+
 extension Worksheet {
+    /// Forgets the data tables with any cell in `range`, which an edit there has rearranged.
+    mutating func removeDataTables(touching range: CellRange) {
+        guard !dataTables.isEmpty else { return }
+        for table in whatIfTables where table.block.intersects(range) {
+            dataTables.removeValue(forKey: table.results.start)
+        }
+    }
+
     /// The sheet's data tables, by the first cell of their results.
     public var whatIfTables: [WhatIfTable] {
         dataTables.keys.sorted { ($0.row, $0.column) < ($1.row, $1.column) }

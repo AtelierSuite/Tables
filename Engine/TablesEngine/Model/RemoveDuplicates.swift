@@ -36,7 +36,7 @@ extension Worksheet {
         guard removed > 0 else { return 0 }
         moveLines(of: body, to: destination, isLeftToRight: false)
         spills = [:]
-        dataTables = [:]
+        removeDataTables(touching: body)
         if autoFilter != nil { applyAutoFilter() }
         return removed
     }
