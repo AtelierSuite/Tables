@@ -102,6 +102,18 @@ struct SortFilterTests {
 
     // MARK: - Sorting
 
+    @Test("A sort level asked for after it was removed is a plain one, and changing it changes nothing")
+    func removedLevel() {
+        var levels = [SortKey(column: 2, isAscending: false), SortKey(column: 4)]
+        #expect(levels[level: 1].column == 4)
+        levels.remove(at: 1)
+        #expect(levels[level: 1] == SortKey(column: 0))
+        #expect(levels[level: -1] == SortKey(column: 0))
+        levels[level: 1].column = 9
+        levels[level: 0].column = 3
+        #expect(levels == [SortKey(column: 3, isAscending: false)])
+    }
+
     @Test("Rows sort by one column, text without regard to case, and the header stays")
     func sortsByOneColumn() throws {
         var book = workbook()
