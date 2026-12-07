@@ -245,4 +245,22 @@ struct OpenDocumentTests {
         #expect(sheet[at("B2")].style.isBold)
         #expect(sheet.cells[at("B2")] == nil)
     }
+
+    @Test("A few bytes asking for billions of cells get only as many as the limit allows")
+    func repeatLimit() throws {
+        let data = try package("""
+        <table:table table:name="Bomb">\
+        <table:table-row table:number-rows-repeated="1048576">\
+        <table:table-cell office:value-type="float" office:value="1" table:number-columns-repeated="16384"/>\
+        </table:table-row></table:table>\
+        <table:table table:name="After"><table:table-row>\
+        <table:table-cell office:value-type="float" office:value="2" table:number-columns-repeated="3"/>\
+        </table:table-row></table:table>
+        """)
+        let workbook = try ODSReader.workbook(from: try ZipArchive.entries(in: data), repeatedCellLimit: 1_000)
+        #expect(workbook.sheets[0].cells.count == 1_001)
+        #expect(workbook.sheets[0][at("A1")].value == .number(1))
+        // The limit is the workbook's, so a later sheet keeps only what its file wrote out.
+        #expect(workbook.sheets[1].cells.count == 1)
+    }
 }

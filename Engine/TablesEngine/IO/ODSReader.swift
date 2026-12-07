@@ -18,7 +18,7 @@ public enum ODSReader {
         try workbook(from: try ZipArchive.entries(in: data))
     }
 
-    static func workbook(from entries: [String: Data]) throws -> Workbook {
+    static func workbook(from entries: [String: Data], repeatedCellLimit: Int = repeatedCellLimit) throws -> Workbook {
         guard let content = entries["content.xml"], let root = try? XMLLite.parse(content),
               let spreadsheet = root.firstChild(named: "body")?.firstChild(named: "spreadsheet") else {
             throw Failure()
@@ -32,8 +32,9 @@ public enum ODSReader {
         styles.resolve()
 
         var sheets: [Worksheet] = []
+        var budget = repeatedCellLimit
         for table in spreadsheet.children(named: "table") {
-            sheets.append(sheet(from: table, styles: styles, position: sheets.count + 1))
+            sheets.append(sheet(from: table, styles: styles, position: sheets.count + 1, budget: &budget))
         }
         guard !sheets.isEmpty else { throw Failure() }
         var seen = Set<String>()
@@ -51,6 +52,10 @@ public enum ODSReader {
         workbook.recalculate()
         return workbook
     }
+
+    /// The most cells a workbook is given by repeating the ones a file
+    /// writes out, which a few bytes can ask for by the billion.
+    static let repeatedCellLimit = 2_000_000
 
     // MARK: - Styles
 
@@ -223,7 +228,7 @@ public enum ODSReader {
 
     // MARK: - Sheets
 
-    private static func sheet(from table: XMLElement, styles: Styles, position: Int) -> Worksheet {
+    private static func sheet(from table: XMLElement, styles: Styles, position: Int, budget: inout Int) -> Worksheet {
         var sheet = Worksheet(name: table.attribute("name") ?? Workbook.defaultSheetName(position))
         var columns: [(start: Int, count: Int, style: String?, hidden: Bool, cellStyle: String?)] = []
         var rows: [XMLElement] = []
@@ -262,7 +267,7 @@ public enum ODSReader {
         for row in rows {
             let repeats = count(row.attribute("number-rows-repeated"), atMost: Worksheet.maximumRowCount)
             guard rowIndex < Worksheet.maximumRowCount else { break }
-            let cells = self.cells(in: row, styles: styles, defaults: defaults)
+            let cells = self.cells(in: row, styles: styles, defaults: defaults, budget: &budget)
             let height = row.attribute("style-name").flatMap { styles.rowHeights[$0] }
             let hidden = row.attribute("visibility").map { $0 != "visible" } ?? false
             // A run of identical rows is written once. One with nothing in it
@@ -270,8 +275,12 @@ public enum ODSReader {
             // but formatting, which is how a file paints down to its last row.
             let holdsContent = cells.contains { !$0.cell.value.isEmpty || $0.cell.formula != nil }
             let isFormatted = !cells.isEmpty || height != nil || hidden
-            let filled = holdsContent ? min(repeats, Worksheet.maximumRowCount - rowIndex)
+            var filled = holdsContent ? min(repeats, Worksheet.maximumRowCount - rowIndex)
                 : isFormatted && repeats <= 4_096 ? min(repeats, Worksheet.maximumRowCount - rowIndex) : 0
+            if filled > 1, !cells.isEmpty {
+                filled = 1 + min(filled - 1, budget / cells.count)
+                budget -= (filled - 1) * cells.count
+            }
             for offset in 0..<filled {
                 let at = rowIndex + offset
                 for entry in cells where entry.column < Worksheet.maximumColumnCount {
@@ -315,7 +324,7 @@ public enum ODSReader {
     }
 
     /// A row's cells that hold or show something, with repeats written out.
-    private static func cells(in row: XMLElement, styles: Styles, defaults: [String?]) -> [Entry] {
+    private static func cells(in row: XMLElement, styles: Styles, defaults: [String?], budget: inout Int) -> [Entry] {
         var entries: [Entry] = []
         var column = 0
         for element in row.children {
@@ -338,6 +347,10 @@ public enum ODSReader {
                     made[key] = .some(cell(from: element, styleName: own ?? inherited, inherited: inherited, styles: styles))
                 }
                 guard let cell = made[key] ?? nil else { continue }
+                if offset > 0 {
+                    guard budget > 0 else { break }
+                    budget -= 1
+                }
                 entries.append(Entry(column: column + offset, cell: cell, columnSpan: columnSpan, rowSpan: rowSpan))
             }
         }
