@@ -1,0 +1,107 @@
+import Foundation
+import Testing
+@testable import TablesEngine
+
+@Suite("Making PivotTables")
+struct PivotCreationTests {
+    private func at(_ name: String) -> CellAddress { CellAddress(a1: name)! }
+
+    private func data() -> Workbook {
+        var workbook = Workbook()
+        workbook.sheets[0].name = "Data"
+        let rows: [[CellValue]] = [
+            [.text("Region"), .text("Product"), .text("Amount")],
+            [.text("East"), .text("Apples"), .number(10)], [.text("West"), .text("Apples"), .number(20)],
+            [.text("East"), .text("Pears"), .number(5)], [.text("West"), .text("Pears"), .number(15)],
+        ]
+        for (row, values) in rows.enumerated() {
+            for (column, value) in values.enumerated() {
+                workbook.sheets[0][CellAddress(row: row, column: column)].value = value
+            }
+        }
+        return workbook
+    }
+
+    private func pivoted() throws -> (Workbook, PivotTable.ID) {
+        var workbook = data()
+        let source = try #require(workbook.pivotSourceSuggestion(for: CellRange(at("B2")), on: workbook.sheets[0].id))
+        #expect(source == .worksheet(sheet: "Data", reference: "A1:C5", name: nil))
+        let id = try workbook.addPivotTable(from: source)
+        return (workbook, id)
+    }
+
+    @Test("A new PivotTable sits on a sheet of its own and fills as fields are placed")
+    func create() throws {
+        var (workbook, id) = try pivoted()
+        #expect(workbook.sheets.map(\.name) == ["Data", "PivotTable1"])
+        let pivot = try #require(workbook.pivotTable(id))
+        #expect(pivot.fields.map(\.name) == ["Region", "Product", "Amount"])
+        #expect(pivot.location.start == at("A3"))
+        let cache = try #require(workbook.pivotCache(pivot.cacheID))
+        #expect(cache.records.count == 4)
+
+        try workbook.updatePivotTable(id) { pivot in
+            pivot.place(field: 0, in: .rows)
+            pivot.place(field: 2, in: .values, cache: cache)
+        }
+        let sheet = workbook.sheets[1]
+        #expect(sheet[at("A3")].value == .text("Row Labels"))
+        #expect(sheet[at("B3")].value == .text("Sum of Amount"))
+        #expect(sheet[at("A4")].value == .text("East"))
+        #expect(sheet[at("B4")].value == .number(15))
+        #expect(sheet[at("B5")].value == .number(35))
+        #expect(sheet[at("A6")].value == .text("Grand Total"))
+        #expect(sheet[at("B6")].value == .number(50))
+    }
+
+    @Test("A PivotTable made here is still one after a save, and still refreshes")
+    func roundTrip() throws {
+        var (workbook, id) = try pivoted()
+        let made = try #require(workbook.pivotTable(id))
+        let cache = try #require(workbook.pivotCache(made.cacheID))
+        try workbook.updatePivotTable(id) { pivot in
+            pivot.place(field: 1, in: .rows)
+            pivot.place(field: 0, in: .columns)
+            pivot.place(field: 2, in: .values, cache: cache)
+        }
+        var reopened = try XLSXReader.workbook(from: try XLSXWriter.data(from: workbook))
+        let pivot = try #require(reopened.pivotTables.first)
+        #expect(reopened.pivotTables.count == 1)
+        #expect(pivot.name == "PivotTable1")
+        #expect(pivot.rowFields == [1])
+        #expect(pivot.columnFields == [0])
+        #expect(pivot.dataFields.map(\.name) == ["Sum of Amount"])
+        #expect(reopened.pivotCaches.first?.records.count == 4)
+        #expect(reopened.unsupportedFeatures.lost.isEmpty)
+        #expect(reopened.pivotRefreshBlocker(for: pivot) == nil)
+
+        reopened.sheets[0][at("C2")].value = .number(110)
+        try reopened.refreshAllPivotTables()
+        let sheet = try #require(reopened[pivot.sheetID])
+        #expect(sheet[at("A5")].value == .text("Apples"))
+        #expect(sheet[at("B5")].value == .number(110))
+        #expect(sheet[at("D7")].value == .number(150))
+
+        // A second one shares nothing with the first.
+        let second = try reopened.addPivotTable(from: .worksheet(sheet: "Data", reference: "A1:C5", name: nil))
+        #expect(reopened.pivotTable(second)?.name == "PivotTable2")
+        let again = try XLSXReader.workbook(from: try XLSXWriter.data(from: reopened))
+        #expect(again.pivotTables.map(\.name).sorted() == ["PivotTable1", "PivotTable2"])
+        #expect(Set(again.pivotCaches.map(\.cacheID)).count == 2)
+    }
+
+    @Test("A source with no rows under its headings, or none at all, makes nothing")
+    func refusals() throws {
+        var workbook = data()
+        #expect(workbook.pivotSourceSuggestion(for: CellRange(at("H9")), on: workbook.sheets[0].id) == nil)
+        #expect(throws: PivotRefreshError.sourceNotFound) {
+            try workbook.addPivotTable(from: .worksheet(sheet: "Nowhere", reference: "A1:B2", name: nil))
+        }
+        workbook.sheets[0][at("B1")].value = .empty
+        #expect(throws: PivotRefreshError.headingMissing) {
+            try workbook.addPivotTable(from: .worksheet(sheet: "Data", reference: "A1:C5", name: nil))
+        }
+        #expect(workbook.sheets.count == 1)
+        #expect(workbook.pivotTables.isEmpty)
+    }
+}

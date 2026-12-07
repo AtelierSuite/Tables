@@ -542,7 +542,7 @@ extension Workbook {
 
     /// Reads the source's rows into the cache, matching its columns to the
     /// cache's fields by their headings.
-    private mutating func readPivotSource(cacheAt at: Int) throws {
+    mutating func readPivotSource(cacheAt at: Int) throws {
         let cache = pivotCaches[at]
         guard case .worksheet = cache.source else { throw PivotRefreshError.externalSource }
         guard let source = pivotSourceRange(of: cache), let sheet = self[source.sheetID] else {
@@ -708,7 +708,7 @@ extension Workbook {
     }
 
     /// Works one PivotTable out and puts it on its sheet and into its part.
-    private mutating func layOutPivotTable(at index: Int, rewritesFilters: Bool, previous: PivotTable? = nil) throws {
+    mutating func layOutPivotTable(at index: Int, rewritesFilters: Bool, previous: PivotTable? = nil) throws {
         guard let at = pivotCaches.firstIndex(where: { $0.cacheID == pivotTables[index].cacheID }),
               let sheetIndex = self.index(of: pivotTables[index].sheetID) else { throw PivotRefreshError.missing }
         pivotTables[index].normalizeAreas()
@@ -822,7 +822,7 @@ extension Workbook {
 
     /// Brings the cache's definition and records in the kept package up to
     /// date with the model.
-    private mutating func writePivotCacheParts(at: Int) throws {
+    mutating func writePivotCacheParts(at: Int) throws {
         let cache = pivotCaches[at]
         guard let data = preservedPackage.parts[cache.partPath],
               let definition = PivotParts.cacheDefinition(data, for: cache) else { throw PivotRefreshError.unreadablePart }
