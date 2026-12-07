@@ -408,3 +408,35 @@ body {
     display: none;
   }
 }
+
+.formula-assist {
+  position: fixed;
+  z-index: 50;
+  min-width: 240px;
+  max-width: min(520px, 100vw - 16px);
+  padding: var(--ds-spacing-02) 0;
+  background: var(--ds-layer-02);
+  border: 1px solid var(--ds-border-subtle-01);
+  box-shadow: var(--ds-shadow-float);
+  font: var(--ds-type-body-compact);
+  color: var(--ds-text-primary);
+}
+
+.formula-assist__row,
+.formula-assist__hint {
+  padding: 3px var(--ds-spacing-04);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.formula-assist__hint { color: var(--ds-text-secondary); }
+.formula-assist__hint strong { color: var(--ds-text-primary); }
+.formula-assist__syntax { color: var(--ds-text-secondary); }
+
+.formula-assist__row[data-highlighted] {
+  background: var(--ds-button-primary);
+  color: var(--ds-text-on-color);
+}
+
+.formula-assist__row[data-highlighted] .formula-assist__syntax { color: var(--ds-text-on-color); }

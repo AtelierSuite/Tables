@@ -10,6 +10,7 @@ import * as storage from "./storage.js";
 import { attachMenuBar, attachToolbarOverflow, openMenu } from "../design/menus.js";
 import { dismissSheet } from "../design/sheets.js";
 import * as fonts from "./fonts.js";
+import { FormulaAssist } from "./formula-assist.js";
 
 const isApple = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 /** Tables for iPhone, iPad and Mac: one App Store listing, opened in the visitor's own storefront. */
@@ -242,7 +243,9 @@ export class WorkbookWindow {
       if (!this.grid.isEditing) this.grid.beginEdit({ mode: "edit", focusEditor: false });
     });
     formula.addEventListener("input", () => this.grid.setEditText(formula.value));
+    const assist = new FormulaAssist(formula);
     formula.addEventListener("keydown", async (event) => {
+      if (assist.handleKey(event)) return;
       if (event.key === "Enter" && !event.altKey) {
         event.preventDefault();
         await this.grid.commitEdit(event.shiftKey ? "up" : "down");

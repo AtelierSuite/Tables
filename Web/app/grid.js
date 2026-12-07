@@ -14,6 +14,7 @@
 import { SheetMetrics, columnName } from "./metrics.js";
 import { paint, readPalette, fontFor, familyFor, cssColor } from "./paint.js";
 import { attachContextMenu } from "../design/menus.js";
+import { FormulaAssist } from "./formula-assist.js";
 
 const TILE = 256;
 const HEADER_HEIGHT = 24;
@@ -99,6 +100,7 @@ export class GridView extends EventTarget {
     this.spacer = root.querySelector(".grid__spacer");
     this.canvas = root.querySelector(".grid__canvas");
     this.editor = root.querySelector(".grid__editor");
+    this.assist = new FormulaAssist(this.editor);
     this.addRowButton = root.querySelector(".grid__add--row");
     this.addColumnButton = root.querySelector(".grid__add--column");
     this.ctx = this.canvas.getContext("2d");
@@ -1086,6 +1088,7 @@ export class GridView extends EventTarget {
   }
 
   endEdit() {
+    this.assist.hide();
     this.editing = null;
     this.pointing = null;
     this.editor.classList.remove("is-editing");
@@ -1707,6 +1710,7 @@ export class GridView extends EventTarget {
     if (event.isComposing || event.keyCode === 229) return;
     const command = event.metaKey || event.ctrlKey;
     if (this.editing) {
+      if (this.assist.handleKey(event)) return;
       switch (event.key) {
         case "Enter":
           if (event.altKey || (event.ctrlKey && !event.metaKey && navigator.platform.startsWith("Mac"))) {
