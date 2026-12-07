@@ -151,19 +151,25 @@ public enum ODSReader {
         return "FF" + text.dropFirst().uppercased()
     }
 
+    /// A count a file gives, kept to what a sheet or a cell can hold.
+    private static func count(_ text: String?, atLeast least: Int = 1, atMost most: Int) -> Int {
+        min(most, max(least, text.flatMap(Int.init) ?? least))
+    }
+
     /// A data style as a number format code.
     private static func format(of element: XMLElement) -> String {
         var code = ""
         for part in element.children {
             switch part.name {
             case "number":
-                let places = part.attribute("decimal-places").flatMap(Int.init) ?? 0
-                let whole = max(1, part.attribute("min-integer-digits").flatMap(Int.init) ?? 1)
+                let places = count(part.attribute("decimal-places"), atLeast: 0, atMost: 30)
+                let whole = count(part.attribute("min-integer-digits"), atMost: 30)
                 var digits = String(repeating: "0", count: whole)
                 if part.attribute("grouping") == "true" { digits = "#,##" + (whole > 1 ? digits : "0") }
                 code += digits + (places > 0 ? "." + String(repeating: "0", count: places) : "")
             case "scientific-number":
-                let places = part.attribute("decimal-places").flatMap(Int.init) ?? 2
+                let places = part.attribute("decimal-places") == nil
+                    ? 2 : count(part.attribute("decimal-places"), atLeast: 0, atMost: 30)
                 code += "0" + (places > 0 ? "." + String(repeating: "0", count: places) : "") + "E+00"
             case "fraction":
                 code += "# ?/?"
@@ -200,12 +206,13 @@ public enum ODSReader {
             for child in element.children {
                 switch child.name {
                 case "table-column":
-                    let count = max(1, child.attribute("number-columns-repeated").flatMap(Int.init) ?? 1)
+                    let count = Self.count(
+                        child.attribute("number-columns-repeated"), atMost: Worksheet.maximumColumnCount)
                     columns.append((
                         columnIndex, count, child.attribute("style-name"),
                         child.attribute("visibility").map { $0 != "visible" } ?? false,
                         child.attribute("default-cell-style-name")))
-                    columnIndex += count
+                    columnIndex = min(Worksheet.maximumColumnCount, columnIndex + count)
                 case "table-row":
                     rows.append(child)
                 case "table-header-rows", "table-rows", "table-row-group", "table-header-columns", "table-columns",
@@ -222,7 +229,7 @@ public enum ODSReader {
         var lastColumn = -1
         var rowIndex = 0
         for row in rows {
-            let repeats = max(1, row.attribute("number-rows-repeated").flatMap(Int.init) ?? 1)
+            let repeats = count(row.attribute("number-rows-repeated"), atMost: Worksheet.maximumRowCount)
             guard rowIndex < Worksheet.maximumRowCount else { break }
             let cells = self.cells(in: row, styles: styles)
             let height = row.attribute("style-name").flatMap { styles.rowHeights[$0] }
@@ -233,7 +240,7 @@ public enum ODSReader {
             let holdsContent = cells.contains { !$0.cell.value.isEmpty || $0.cell.formula != nil }
             let isFormatted = !cells.isEmpty || height != nil || hidden
             let filled = holdsContent ? min(repeats, Worksheet.maximumRowCount - rowIndex)
-                : isFormatted && repeats <= 4_096 ? repeats : 0
+                : isFormatted && repeats <= 4_096 ? min(repeats, Worksheet.maximumRowCount - rowIndex) : 0
             for offset in 0..<filled {
                 let at = rowIndex + offset
                 for entry in cells where entry.column < Worksheet.maximumColumnCount {
@@ -280,14 +287,14 @@ public enum ODSReader {
         var column = 0
         for element in row.children {
             guard element.name == "table-cell" || element.name == "covered-table-cell" else { continue }
-            let repeats = max(1, element.attribute("number-columns-repeated").flatMap(Int.init) ?? 1)
-            defer { column += repeats }
+            let repeats = count(element.attribute("number-columns-repeated"), atMost: Worksheet.maximumColumnCount)
+            defer { column = min(Worksheet.maximumColumnCount, column + repeats) }
             guard element.name == "table-cell", column < Worksheet.maximumColumnCount,
                   let cell = cell(from: element, styles: styles) else { continue }
             // A long run of cells alike in nothing but a fill is a painted row, kept to what a sheet shows.
             let count = min(repeats, cell.value.isEmpty && cell.formula == nil ? 1_024 : Worksheet.maximumColumnCount - column)
-            let columnSpan = max(1, element.attribute("number-columns-spanned").flatMap(Int.init) ?? 1)
-            let rowSpan = max(1, element.attribute("number-rows-spanned").flatMap(Int.init) ?? 1)
+            let columnSpan = Self.count(element.attribute("number-columns-spanned"), atMost: Worksheet.maximumColumnCount)
+            let rowSpan = Self.count(element.attribute("number-rows-spanned"), atMost: Worksheet.maximumRowCount)
             for offset in 0..<count {
                 entries.append(Entry(column: column + offset, cell: cell, columnSpan: columnSpan, rowSpan: rowSpan))
             }
@@ -344,7 +351,7 @@ public enum ODSReader {
             var out = node.text
             for child in node.children {
                 switch child.name {
-                case "s": out += String(repeating: " ", count: max(1, child.attribute("c").flatMap(Int.init) ?? 1))
+                case "s": out += String(repeating: " ", count: count(child.attribute("c"), atMost: 32_767))
                 case "tab": out += "\t"
                 case "line-break": out += "\n"
                 default: out += flatten(child)
@@ -362,7 +369,7 @@ public enum ODSReader {
         guard day.count == 3 else { return nil }
         var serial = FormulaDates.serial(year: day[0], month: day[1], day: day[2])
         guard parts.count > 1 else { return (serial, false) }
-        let clock = parts[1].prefix { $0 != "Z" && $0 != "+" }.split(separator: ":").compactMap { Double($0) }
+        let clock = parts[1].prefix { $0 != "Z" && $0 != "+" && $0 != "-" }.split(separator: ":").compactMap { Double($0) }
         guard clock.count >= 2 else { return (serial, false) }
         serial += (clock[0] * 3_600 + clock[1] * 60 + (clock.count > 2 ? clock[2] : 0)) / 86_400
         return (serial, true)
@@ -465,11 +472,18 @@ public enum ODSReader {
             if text[index] == ":", !quoted { colon = index }
         }
         let first = split(colon.map { text[..<$0] } ?? text[...])
+        let second = colon.map { split(text[text.index(after: $0)...]) }
         var out = first.sheet.map { $0 + "!" } ?? ""
-        out += first.cell
-        if let colon {
-            out += ":" + split(text[text.index(after: colon)...]).cell
+        if let from = first.sheet, let to = second?.sheet, to != from {
+            // A range across sheets names both before the cells.
+            func bare(_ name: String) -> String {
+                name.hasPrefix("'") && name.hasSuffix("'") && name.count >= 2 ? String(name.dropFirst().dropLast()) : name
+            }
+            let quoted = from.hasPrefix("'") || to.hasPrefix("'")
+            out = (quoted ? "'" : "") + bare(from) + ":" + bare(to) + (quoted ? "'" : "") + "!"
         }
+        out += first.cell
+        if let second { out += ":" + second.cell }
         return out
     }
 }
