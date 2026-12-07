@@ -68,26 +68,59 @@ struct FormulaBarView: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(isShowingFormula ? Color.accentColor : .secondary)
 
-            FormulaTextField(
-                text: displayedText,
-                isFocused: $isFocused,
-                placeholder: String(localized: "FormulaBar.Field.Placeholder"),
-                font: isShowingFormula
-                    ? .monospacedSystemFont(ofSize: 16, weight: .regular)
-                    : .systemFont(ofSize: 16),
-                accessibilityIdentifier: "formulaField",
-                isPlainInput: true,
-                onTab: { backwards in
-                    state.commitEditing(in: &workbook, then: backwards ? .left : .right, keepingEditor: true)
-                }
-            ) {
-                // A finished formula stays put so its result can be checked.
-                if state.isEnteringFormula {
-                    state.commitEditing(in: &workbook, then: nil)
-                    isFocused = false
-                } else {
+            if displayedText.wrappedValue.contains("\n") {
+                MultilineCellEditor(
+                    text: displayedText,
+                    isFocused: $isFocused,
+                    font: .systemFont(ofSize: 16),
+                    accessibilityIdentifier: "formulaField",
+                    maximumLines: 4,
+                    isBeingReplaced: { state.editingAddress != nil && !state.editingText.contains("\n") },
+                    onTab: { backwards in
+                        state.commitEditing(in: &workbook, then: backwards ? .left : .right, keepingEditor: true)
+                    }
+                ) {
                     state.commitEditing(in: &workbook, keepingEditor: true)
                 }
+            } else {
+                FormulaTextField(
+                    text: displayedText,
+                    isFocused: $isFocused,
+                    placeholder: String(localized: "FormulaBar.Field.Placeholder"),
+                    font: isShowingFormula
+                        ? .monospacedSystemFont(ofSize: 16, weight: .regular)
+                        : .systemFont(ofSize: 16),
+                    accessibilityIdentifier: "formulaField",
+                    isPlainInput: true,
+                    onTab: { backwards in
+                        state.commitEditing(in: &workbook, then: backwards ? .left : .right, keepingEditor: true)
+                    },
+                    isBeingReplaced: { state.editingAddress != nil && state.editingText.contains("\n") }
+                ) {
+                    // A finished formula stays put so its result can be checked.
+                    if state.isEnteringFormula {
+                        state.commitEditing(in: &workbook, then: nil)
+                        isFocused = false
+                    } else {
+                        state.commitEditing(in: &workbook, keepingEditor: true)
+                    }
+                }
+            }
+
+            if state.editingAddress != nil, !state.isEnteringFormula {
+                Button {
+                    state.editingText += "\n"
+                } label: {
+                    Image(systemName: "arrow.turn.down.left").font(.system(size: 17, weight: .semibold))
+                        .frame(width: 36, height: 40)
+                        .contentShape(.rect)
+                        .padding(.vertical, -8)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("FormulaBar.LineBreak")
+                .accessibilityIdentifier("lineBreak")
+                .padding(.trailing, -8)
             }
 
             if state.editingAddress != nil {

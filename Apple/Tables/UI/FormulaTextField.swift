@@ -18,6 +18,8 @@ struct FormulaTextField: UIViewRepresentable {
     /// Formulas are code: corrections and capitals only get in the way.
     var isPlainInput = false
     var onTab: ((_ backwards: Bool) -> Void)?
+    /// True while the multi-line editor is taking over, when losing the caret is not the edit ending.
+    var isBeingReplaced: () -> Bool = { false }
     var onSubmit: () -> Void
 
     func makeUIView(context: Context) -> ReferenceCapsuleTextField {
@@ -133,7 +135,7 @@ struct FormulaTextField: UIViewRepresentable {
         }
 
         func textFieldDidEndEditing(_ field: UITextField) {
-            if parent.isFocused { parent.isFocused = false }
+            if parent.isFocused, !parent.isBeingReplaced() { parent.isFocused = false }
             restyle(field, editing: false)
         }
 
@@ -174,6 +176,7 @@ final class ReferenceCapsuleTextField: UITextField {
         var commands = [
             UIKeyCommand(input: UIKeyCommand.f4, modifierFlags: [], action: #selector(cycleReference)),
             UIKeyCommand(input: "t", modifierFlags: .command, action: #selector(cycleReference)),
+            UIKeyCommand(input: "\r", modifierFlags: .alternate, action: #selector(breakLine)),
         ]
         if onTab != nil {
             commands += [
@@ -187,6 +190,15 @@ final class ReferenceCapsuleTextField: UITextField {
 
     @objc private func tabForward() { onTab?(false) }
     @objc private func tabBackward() { onTab?(true) }
+
+    /// Option-Return, as on the Mac: the text goes on on a new line.
+    @objc private func breakLine() {
+        guard markedTextRange == nil, let text, !text.hasPrefix("="), let selection = selectedTextRange else { return }
+        let start = offset(from: beginningOfDocument, to: selection.start)
+        let end = offset(from: beginningOfDocument, to: selection.end)
+        self.text = (text as NSString).replacingCharacters(in: NSRange(location: start, length: end - start), with: "\n")
+        sendActions(for: .editingChanged)
+    }
 
     /// F4, as in Excel: the reference at the caret turns absolute, then mixed, then relative.
     @objc private func cycleReference() {

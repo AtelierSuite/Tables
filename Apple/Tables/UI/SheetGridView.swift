@@ -1597,27 +1597,49 @@ struct SheetGridView: View {
             let frame = metrics.frame(
                 for: activeSheet.mergedRange(containing: address) ?? CellRange(address)
             )
-            // Single-line on purpose: a vertical-axis field treats Return as a
-            // newline instead of committing the cell.
-            FormulaTextField(
-                text: $state.editingText,
-                isFocused: $isCellEditorFocused,
-                font: editorFont(for: activeSheet[address].style),
-                accessibilityIdentifier: "cellEditor",
-                returnKeyType: .done,
-                onTab: { backwards in
-                    state.commitEditing(in: &workbook, then: backwards ? .left : .right, keepingEditor: true)
+            let font = editorFont(for: activeSheet[address].style)
+            let isMultiline = state.editingText.contains("\n")
+            let height = isMultiline
+                ? max(frame.height, MultilineCellEditor.height(for: state.editingText, font: font) + 6) : frame.height
+            Group {
+                if isMultiline {
+                    MultilineCellEditor(
+                        text: $state.editingText,
+                        isFocused: $isCellEditorFocused,
+                        font: font,
+                        accessibilityIdentifier: "cellEditor",
+                        isBeingReplaced: { state.editingAddress != nil && !state.editingText.contains("\n") },
+                        onTab: { backwards in
+                            state.commitEditing(in: &workbook, then: backwards ? .left : .right, keepingEditor: true)
+                        }
+                    ) {
+                        state.commitEditing(in: &workbook, then: .down, keepingEditor: true)
+                    }
+                } else {
+                    // Single-line until a line is broken: a vertical-axis field
+                    // treats Return as a newline instead of committing the cell.
+                    FormulaTextField(
+                        text: $state.editingText,
+                        isFocused: $isCellEditorFocused,
+                        font: font,
+                        accessibilityIdentifier: "cellEditor",
+                        returnKeyType: .done,
+                        onTab: { backwards in
+                            state.commitEditing(in: &workbook, then: backwards ? .left : .right, keepingEditor: true)
+                        },
+                        isBeingReplaced: { state.editingAddress != nil && state.editingText.contains("\n") }
+                    ) {
+                        // A finished formula stays put so its result can be checked.
+                        state.commitEditing(in: &workbook, then: state.isEnteringFormula ? nil : .down, keepingEditor: true)
+                    }
                 }
-            ) {
-                // A finished formula stays put so its result can be checked.
-                state.commitEditing(in: &workbook, then: state.isEnteringFormula ? nil : .down, keepingEditor: true)
             }
                 // Exactly the cell, padded exactly as the cell paints its text,
                 // so opening the editor neither grows the box nor shifts the
                 // glyphs. A field too narrow to hold what is being typed scrolls
                 // its own contents, which is what a spreadsheet does anyway.
                 .padding(.horizontal, 6 * metrics.zoom)
-                .frame(width: frame.width, height: frame.height, alignment: .leading)
+                .frame(width: frame.width, height: height, alignment: .leading)
                 .background(Color.sheetBackground)
                 .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Color.accentColor, lineWidth: 2.5))
                 .offset(x: frame.minX, y: frame.minY)
