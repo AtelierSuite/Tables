@@ -129,6 +129,12 @@ final class Bridge {
             applyStyle(r)
         case "border":
             applyBorder(r)
+        case "cycleReference":
+            guard let text = r["text"] as? String, let caret = r["caret"] as? Int,
+                  let cycled = FormulaReferenceCycler.cycled(
+                      text, caret: String(decoding: Array(text.utf16.prefix(caret)), as: UTF16.self).count
+                  ) else { break }
+            return ["text": cycled.text, "caret": String(cycled.text.prefix(cycled.caret)).utf16.count]
         case "aggregate":
             guard let function = r["function"] as? String else { break }
             if let text = session.insertAggregate(function) { return ["editText": text] }

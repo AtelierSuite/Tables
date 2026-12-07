@@ -141,6 +141,9 @@ enum MainMenu {
             functions.addItem(entry)
         }
         menu.addItem(submenu(functions))
+        menu.addItem(item(String(localized: "Mac.Menu.ToggleAbsoluteReference"),
+                          #selector(WorkbookViewController.toggleAbsoluteReference(_:)),
+                          String(UnicodeScalar(NSF4FunctionKey)!), []))
         menu.addItem(item(String(localized: "Mac.Menu.Names"), #selector(WorkbookViewController.showNames(_:)),
                           "n", [.command, .control]))
         menu.addItem(.separator())

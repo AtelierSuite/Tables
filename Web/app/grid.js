@@ -1057,6 +1057,15 @@ export class GridView extends EventTarget {
     this.requestDraw();
   }
 
+  // F4, as in Excel: the reference at the caret turns absolute, then mixed, then relative.
+  async cycleReference(input) {
+    const result = await this.engine.call("cycleReference", { text: input.value, caret: input.selectionEnd });
+    if (!result) return;
+    input.value = result.text;
+    input.dispatchEvent(new Event("input"));
+    input.setSelectionRange(result.caret, result.caret);
+  }
+
   async commitEdit(advance = "down") {
     if (!this.editing) return;
     const { row, column } = this.editing;
@@ -1719,6 +1728,10 @@ export class GridView extends EventTarget {
         case "Escape":
           event.preventDefault();
           this.cancelEdit();
+          return;
+        case "F4":
+          event.preventDefault();
+          await this.cycleReference(this.editor);
           return;
         case "ArrowUp": case "ArrowDown": case "ArrowLeft": case "ArrowRight":
           // Typed straight into a cell, arrows move on as Excel's Enter mode does.

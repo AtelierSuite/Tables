@@ -434,6 +434,26 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         edit { $0.insertAggregate(name, in: &$1) }
     }
 
+    @objc func toggleAbsoluteReference(_ sender: Any?) {
+        guard let textView = formulaEditor else { return }
+        let text = textView.string
+        let caret = (text as NSString).substring(to: textView.selectedRange().upperBound).count
+        guard let cycled = FormulaReferenceCycler.cycled(text, caret: caret) else { return NSSound.beep() }
+        let whole = NSRange(location: 0, length: (text as NSString).length)
+        guard textView.shouldChangeText(in: whole, replacementString: cycled.text) else { return }
+        textView.replaceCharacters(in: whole, with: cycled.text)
+        textView.didChangeText()
+        let end = (String(cycled.text.prefix(cycled.caret)) as NSString).length
+        textView.setSelectedRange(NSRange(location: end, length: 0))
+    }
+
+    /// The field editor a formula is being typed in, in the cell or the formula bar.
+    var formulaEditor: NSTextView? {
+        guard document?.state.editingAddress != nil, let textView = view.window?.firstResponder as? NSTextView,
+              textView.isFieldEditor, textView.string.hasPrefix("=") else { return nil }
+        return textView
+    }
+
     /// Starts a function from the function reference: in the formula being
     /// typed, where the caret is, or else as a new formula in the selected cell.
     @objc func startFunction(_ sender: Any?) {
@@ -713,6 +733,8 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
             return isCells
         case #selector(toggleFilter(_:)), #selector(showFilterPanel(_:)):
             return isCells && state.allowsFiltering
+        case #selector(toggleAbsoluteReference(_:)):
+            return formulaEditor != nil
         case #selector(clearFilters(_:)):
             return isCells && sheet.autoFilter?.isFiltering == true
         case #selector(groupRows(_:)), #selector(groupColumns(_:)):

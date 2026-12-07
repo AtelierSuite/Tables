@@ -252,6 +252,9 @@ export class WorkbookWindow {
       } else if (event.key === "Escape") {
         event.preventDefault();
         this.grid.cancelEdit();
+      } else if (event.key === "F4") {
+        event.preventDefault();
+        await this.grid.cycleReference(formula);
       }
     });
     this.nameBox.addEventListener("focus", () => this.nameBox.select());

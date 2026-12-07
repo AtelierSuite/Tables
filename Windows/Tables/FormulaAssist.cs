@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -91,6 +92,7 @@ public sealed class FormulaAssist
     /// True when the key was the list's: the arrows through it, Tab to take a name, Escape to put it away.
     public bool HandleKey(VirtualKey key)
     {
+        if (key == VirtualKey.F4) return CycleReference();
         if (!IsOpen) return false;
         switch (key)
         {
@@ -100,6 +102,35 @@ public sealed class FormulaAssist
             case VirtualKey.Escape: dismissed = true; Hide(); return true;
             default: return false;
         }
+    }
+
+    static readonly Regex reference = new(
+        @"(?<![A-Za-z0-9_.$])\$?[A-Za-z]{1,3}\$?[0-9]+(:\$?[A-Za-z]{1,3}\$?[0-9]+)?(?![A-Za-z0-9_(])", RegexOptions.Compiled);
+    static readonly Regex corner = new(@"(\$?)([A-Za-z]{1,3})(\$?)([0-9]+)", RegexOptions.Compiled);
+
+    /// F4, as in Excel: the reference at the caret turns absolute, then mixed, then relative.
+    bool CycleReference()
+    {
+        var text = box.Text;
+        if (!text.StartsWith('=')) return false;
+        var caret = Math.Min(box.SelectionStart + box.SelectionLength, text.Length);
+        var touching = reference.Matches(text)
+            .Where(match => match.Index <= caret && caret <= match.Index + match.Length && !InsideText(text, match.Index)).ToList();
+        var found = touching.LastOrDefault(match => match.Index + match.Length == caret) ?? touching.FirstOrDefault();
+        if (found == null) return true;
+        var first = corner.Match(found.Value);
+        var (column, row) = (first.Groups[1].Length > 0, first.Groups[3].Length > 0) switch
+        {
+            (false, false) => (true, true),
+            (true, true) => (false, true),
+            (false, true) => (true, false),
+            _ => (false, false),
+        };
+        var rewritten = corner.Replace(found.Value,
+            match => (column ? "$" : "") + match.Groups[2].Value + (row ? "$" : "") + match.Groups[4].Value);
+        box.Text = text[..found.Index] + rewritten + text[(found.Index + found.Length)..];
+        box.SelectionStart = found.Index + rewritten.Length;
+        return true;
     }
 
     void Accept(FunctionEntry entry)

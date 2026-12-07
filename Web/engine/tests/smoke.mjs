@@ -117,6 +117,11 @@ test("inserts and deletes cells, shifting their neighbours", () => {
   assert.equal(texts().map((op) => op.t).join("|"), before);
 });
 
+test("turns the reference at the caret absolute", () => {
+  assert.deepEqual(call("cycleReference", { text: "=A1+B2", caret: 3 }).result, { text: "=$A$1+B2", caret: 5 });
+  assert.equal(call("cycleReference", { text: "total", caret: 2 }).result, undefined);
+});
+
 test("saves as XLSX and reopens", () => {
   const { payload, result } = call("save", { format: "xlsx" });
   assert.equal(result.fileName, "Smoke.xlsx");

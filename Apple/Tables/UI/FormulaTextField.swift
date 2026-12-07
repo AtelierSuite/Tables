@@ -171,17 +171,36 @@ final class ReferenceCapsuleTextField: UITextField {
 
     // Without priority, iPadOS spends Tab on moving focus between controls.
     override var keyCommands: [UIKeyCommand]? {
-        guard onTab != nil else { return super.keyCommands }
-        let commands = [
-            UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(tabForward)),
-            UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(tabBackward)),
+        var commands = [
+            UIKeyCommand(input: UIKeyCommand.f4, modifierFlags: [], action: #selector(cycleReference)),
+            UIKeyCommand(input: "t", modifierFlags: .command, action: #selector(cycleReference)),
         ]
+        if onTab != nil {
+            commands += [
+                UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(tabForward)),
+                UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(tabBackward)),
+            ]
+        }
         commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
         return commands + (super.keyCommands ?? [])
     }
 
     @objc private func tabForward() { onTab?(false) }
     @objc private func tabBackward() { onTab?(true) }
+
+    /// F4, as in Excel: the reference at the caret turns absolute, then mixed, then relative.
+    @objc private func cycleReference() {
+        guard markedTextRange == nil, let text, let selection = selectedTextRange else { return }
+        let offset = self.offset(from: beginningOfDocument, to: selection.end)
+        let caret = (text as NSString).substring(to: offset).count
+        guard let cycled = FormulaReferenceCycler.cycled(text, caret: caret) else { return }
+        self.text = cycled.text
+        sendActions(for: .editingChanged)
+        let end = (String(cycled.text.prefix(cycled.caret)) as NSString).length
+        if let position = position(from: beginningOfDocument, offset: end) {
+            selectedTextRange = textRange(from: position, to: position)
+        }
+    }
 
     private let capsuleLayer = CALayer()
     private weak var observedScroller: UIScrollView?
