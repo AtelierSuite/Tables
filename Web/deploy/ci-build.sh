@@ -38,5 +38,8 @@ fi
 
 "$WEB/build.sh"
 
+echo "Testing the app…"
+node "$WEB/tests/app.mjs"
+
 echo "Testing the engine…"
 node "$WEB/engine/tests/smoke.mjs"

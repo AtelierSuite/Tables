@@ -1091,6 +1091,12 @@ export function objectItems(app) {
   ];
 }
 
+/** A colour as a colour well takes it: six hex digits, or the last six of an ARGB's eight. */
+export function wellColor(hex, fallback = "4472C4") {
+  const digits = /^(?:[0-9a-f]{2})?([0-9a-f]{6})$/i.exec(hex ?? "")?.[1] ?? fallback;
+  return `#${digits.toLowerCase()}`;
+}
+
 /** A picture's crop, or a shape's fill, outline and text, with the turn, description and anchoring both have. */
 export async function showObject(app, id) {
   const { response } = await app.engine.send({ cmd: "charts" });
@@ -1099,7 +1105,7 @@ export async function showObject(app, id) {
   const shape = object.shape;
   const isLine = shape && (shape.kind === "line" || shape.kind === "arrow");
   const check = (name, label, on) => html.check(name, label, on);
-  const color = (name, label, hex) => `<input type="color" class="ds-color-well" name="${name}" value="#${(hex ?? "4472C4").toLowerCase()}" aria-label="${escapeHTML(label)}">`;
+  const color = (name, label, hex) => `<input type="color" class="ds-color-well" name="${name}" value="${wellColor(hex)}" aria-label="${escapeHTML(label)}">`;
   const amount = (name, label, value, attributes) => html.input(name, label, String(value), `type="number" ${attributes}`);
   const percent = (value) => Math.round(value * 100);
   let rows = "";
