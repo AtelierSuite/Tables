@@ -186,7 +186,7 @@ public enum ODSReader {
             case "hours": code += part.attribute("style") == "long" ? "hh" : "h"
             case "minutes": code += part.attribute("style") == "long" ? "mm" : "m"
             case "seconds":
-                let places = part.attribute("decimal-places").flatMap(Int.init) ?? 0
+                let places = count(part.attribute("decimal-places"), atLeast: 0, atMost: 30)
                 code += (part.attribute("style") == "long" ? "ss" : "s") + (places > 0 ? "." + String(repeating: "0", count: places) : "")
             case "am-pm": code += "AM/PM"
             default: break

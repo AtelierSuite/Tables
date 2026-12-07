@@ -158,3 +158,20 @@ struct OpenDocumentTests {
         #expect(sheet[at("B1")].value == .text("xy"))
         #expect(sheet.cells[at("C1")] == nil)
     }
+
+    @Test("A time's decimal places are kept to what a format holds")
+    func secondPlaces() throws {
+        let styles = """
+        <number:time-style style:name="T1"><number:minutes/><number:text>:</number:text>\
+        <number:seconds number:style="long" number:decimal-places="2000000000"/></number:time-style>\
+        <style:style style:name="ce1" style:family="table-cell" style:data-style-name="T1"/>
+        """
+        let data = try package("""
+        <table:table table:name="T"><table:table-row>\
+        <table:table-cell table:style-name="ce1" office:value-type="time" office:time-value="PT1M2.5S"/>\
+        </table:table-row></table:table>
+        """, styles: styles)
+        let sheet = try ODSReader.workbook(from: data).sheets[0]
+        #expect(sheet[at("A1")].style.numberFormat == "m:ss." + String(repeating: "0", count: 30))
+    }
+}
