@@ -18,6 +18,12 @@ public struct RichText: Hashable, Sendable {
         runs.count == 1 ? runs[0].text : runs.map(\.text).joined()
     }
 
+    /// The font every run is set in, when they all share one of their own.
+    public var uniformFont: RunFont? {
+        guard let font = runs.first?.font, runs.allSatisfy({ $0.font == font }) else { return nil }
+        return font
+    }
+
     /// `displayed` cut into pieces by the run each part of it belongs to.
     ///
     /// `displayed` is the text a renderer is about to measure or draw: the

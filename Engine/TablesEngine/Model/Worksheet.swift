@@ -5,13 +5,13 @@ public struct Cell: Hashable, Sendable {
     public var value: CellValue = .empty {
         // Runs describe the text they were read with, and go when it does.
         didSet {
-            if richText != nil { dropStaleRuns() }
+            if richText != nil { dropStaleRuns(keepingFont: true) }
             if valueMetadata != nil, value != oldValue { valueMetadata = nil }
         }
     }
     public var formula: String? {
         didSet {
-            if richText != nil { dropStaleRuns() }
+            if richText != nil { dropStaleRuns(keepingFont: true) }
             if formula != nil { valueMetadata = nil }
         }
     }
@@ -63,9 +63,19 @@ public struct Cell: Hashable, Sendable {
         dropStaleRuns()
     }
 
-    private mutating func dropStaleRuns() {
+    /// With `keepingFont`, a font every run shared becomes the cell's, so
+    /// text read as one bold run leaves a bold cell behind.
+    private mutating func dropStaleRuns(keepingFont: Bool = false) {
         guard let richText else { return }
-        if formula != nil || value != .text(richText.plainText) { self.richText = nil }
+        guard formula != nil || value != .text(richText.plainText) else { return }
+        if keepingFont { style = styleWithoutRuns }
+        self.richText = nil
+    }
+
+    /// The style the cell's content is drawn in once its runs are gone: the
+    /// cell's own, in the runs' font when they all share one.
+    public var styleWithoutRuns: CellStyle {
+        richText?.uniformFont?.applied(to: style) ?? style
     }
 
     /// Marks a result read from a file, before its inputs have been seen.

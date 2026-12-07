@@ -797,8 +797,11 @@ public enum CellInputParser {
         // array block or saved result survives stepping through the cell.
         if input == existing.entryText { return existing }
         var cell = cell(from: input, inheriting: existing.style)
-        if existing.formula == nil, cell.formula == nil, case .text(let text) = cell.value {
-            cell.richText = existing.richText?.edited(to: text)
+        if existing.formula == nil, cell.formula == nil, case .text(let text) = cell.value,
+           let runs = existing.richText?.edited(to: text) {
+            cell.richText = runs
+        } else if let font = existing.richText?.uniformFont {
+            cell.style = font.applied(to: cell.style)
         }
         return cell
     }
