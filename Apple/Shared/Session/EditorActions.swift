@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import TablesEngine
 
 extension Workbook {
@@ -502,14 +503,43 @@ extension EditorState {
             box.columnRange.map { column in sheet.comments[CellAddress(row: row, column: column)] }
         }
         clipboardOrigin = box.start
+        let text = plainText(for: box, in: sheet)
+        let html = ClipboardHTML.html(for: box, in: sheet)
         #if canImport(UIKit)
-        UIPasteboard.general.string = plainText(for: box, in: sheet)
+        var item: [String: Any] = [UTType.utf8PlainText.identifier: text]
+        if let html { item[UTType.html.identifier] = html }
+        UIPasteboard.general.setItems([item])
         clipboardChangeCount = UIPasteboard.general.changeCount
         #else
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(plainText(for: box, in: sheet), forType: .string)
+        NSPasteboard.general.setString(text, forType: .string)
+        if let html { NSPasteboard.general.setString(html, forType: .html) }
         clipboardChangeCount = NSPasteboard.general.changeCount
         #endif
+    }
+
+    /// Keeps the selection's formatting to brush onto other cells.
+    func copyFormatting(in workbook: Workbook) {
+        let sheet = activeSheet(in: workbook)
+        let box = selection.normalized
+        copiedFormats = box.rowRange.map { row in
+            box.columnRange.map { column in sheet[CellAddress(row: row, column: column)].styleWithoutRuns }
+        }
+    }
+
+    /// Brushes the kept formatting over the selection; over one cell, over as many as were copied.
+    func pasteFormatting(in workbook: inout Workbook) {
+        guard let copiedFormats, !copiedFormats.isEmpty else { return }
+        let index = activeIndex(in: workbook)
+        let box = selection.normalized
+        workbook.sheets[index].paintFormats(copiedFormats, over: box)
+        if box.start == box.end {
+            let end = CellAddress(
+                row: min(box.start.row + copiedFormats.count - 1, workbook.sheets[index].rowCount - 1),
+                column: min(box.start.column + (copiedFormats.first?.count ?? 1) - 1, workbook.sheets[index].columnCount - 1))
+            selection = CellRange(start: box.start, end: end)
+            additionalSelections = []
+        }
     }
 
     /// Whether the cells last copied here are still what the pasteboard holds.
@@ -539,26 +569,35 @@ extension EditorState {
         workbook.sheets[index].comments = workbook.sheets[index].comments.filter { !box.contains($0.key) }
     }
 
-    func paste(in workbook: inout Workbook) {
+    func paste(_ options: PasteOptions = PasteOptions(), in workbook: inout Workbook) {
         if hasCurrentClipboard, let clipboard {
-            paste(cells: clipboard, comments: clipboardComments, from: clipboardOrigin, in: &workbook)
+            paste(cells: clipboard, comments: clipboardComments, from: clipboardOrigin, options: options, in: &workbook)
             return
         }
-        #if canImport(UIKit)
-        let text = UIPasteboard.general.string
-        #else
-        let text = NSPasteboard.general.string(forType: .string)
-        #endif
-        guard let text, !text.isEmpty else { return }
         let sheet = workbook.sheets[activeIndex(in: workbook)]
         let origin = selection.normalized.start
+        let inherited: (Int, Int) -> CellStyle = { rowOffset, columnOffset in
+            let (row, column) = options.transposes ? (columnOffset, rowOffset) : (rowOffset, columnOffset)
+            return sheet[CellAddress(row: origin.row + row, column: origin.column + column)].styleWithoutRuns
+        }
+        #if canImport(UIKit)
+        let html = UIPasteboard.general.data(forPasteboardType: UTType.html.identifier).flatMap { String(data: $0, encoding: .utf8) }
+        let text = UIPasteboard.general.string
+        #else
+        let html = NSPasteboard.general.string(forType: .html)
+        let text = NSPasteboard.general.string(forType: .string)
+        #endif
+        if let html, let cells = ClipboardHTML.cells(from: html, inheriting: inherited) {
+            paste(cells: cells, options: options, in: &workbook)
+            return
+        }
+        guard let text, !text.isEmpty else { return }
         let cells = Self.pastedRows(from: text).enumerated().map { rowOffset, row in
             row.enumerated().map { columnOffset, field in
-                let address = CellAddress(row: origin.row + rowOffset, column: origin.column + columnOffset)
-                return CellInputParser.cell(from: field, inheriting: sheet[address].styleWithoutRuns)
+                CellInputParser.cell(from: field, inheriting: inherited(rowOffset, columnOffset))
             }
         }
-        paste(cells: cells, in: &workbook)
+        paste(cells: cells, options: options, in: &workbook)
     }
 
     /// Pastes cells at the selection, as Excel's paste does: relative
@@ -566,34 +605,14 @@ extension EditorState {
     /// along, and what was a spilled value lands as a value of its own.
     private func paste(
         cells: [[Cell]], comments: [[CellComment?]] = [], from source: CellAddress? = nil,
-        in workbook: inout Workbook
+        options: PasteOptions = PasteOptions(), in workbook: inout Workbook
     ) {
         let index = activeIndex(in: workbook)
         let origin = selection.normalized.start
-        var lastRow = origin.row
-        var lastColumn = origin.column
-
-        for (rowOffset, row) in cells.enumerated() {
-            for (columnOffset, original) in row.enumerated() {
-                let address = CellAddress(row: origin.row + rowOffset, column: origin.column + columnOffset)
-                guard workbook.sheets[index].contains(address) else { continue }
-                var cell = original
-                if let formula = cell.formula, let source {
-                    cell.formula = FormulaReferenceShifter.translated(
-                        formula, rowDelta: origin.row - source.row, columnDelta: origin.column - source.column)
-                }
-                cell.isSpilled = false
-                workbook.sheets[index][address] = cell
-                if rowOffset < comments.count, columnOffset < comments[rowOffset].count {
-                    workbook.sheets[index].comments[address] = comments[rowOffset][columnOffset]
-                }
-                lastRow = max(lastRow, address.row)
-                lastColumn = max(lastColumn, address.column)
-            }
-        }
+        let pasted = workbook.sheets[index].paste(cells, comments: comments, from: source, at: origin, options: options)
         workbook.recalculate()
         anchor = origin
-        selection = CellRange(start: origin, end: CellAddress(row: lastRow, column: lastColumn))
+        selection = pasted
         additionalSelections = []
     }
 

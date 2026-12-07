@@ -160,6 +160,7 @@ final class EditorState {
     /// The system pasteboard's change count right after that copy: once it
     /// moves on, something else was copied and the cells are stale.
     var clipboardChangeCount: Int?
+    var copiedFormats: [[CellStyle]]?
     /// Whether the toolbar's popover about parts of the file we cannot edit is up.
     var isShowingUnsupportedFeatureNotice = false
     /// The protection question waiting on a password, where the editor asks

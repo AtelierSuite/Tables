@@ -49,6 +49,14 @@ struct CellMenuBuilder {
                 state.paste(in: &workbook.wrappedValue)
             },
             HeaderMenuAction(
+                title: String(localized: "PasteSpecial.Menu"), symbol: "doc.on.clipboard.fill", isEnabled: canPaste,
+                children: PasteSpecialKind.allCases.map { kind in
+                    HeaderMenuAction(title: kind.title, symbol: "doc.on.clipboard") {
+                        target()
+                        state.paste(kind.options, in: &workbook.wrappedValue)
+                    }
+                }),
+            HeaderMenuAction(
                 title: String(localized: "CellMenu.Autofill"), symbol: "arrow.down.forward.square",
                 isEnabled: !state.hasMultipleSelections
             ) {
@@ -91,6 +99,17 @@ struct CellMenuBuilder {
         if !state.formatting.isEmpty {
             actions += [
                 .separator,
+                HeaderMenuAction(title: String(localized: "Format.CopyFormatting"), symbol: "eyedropper") {
+                    target()
+                    state.copyFormatting(in: workbook.wrappedValue)
+                },
+                HeaderMenuAction(
+                    title: String(localized: "Format.PasteFormatting"), symbol: "paintbrush.pointed",
+                    isEnabled: state.copiedFormats != nil
+                ) {
+                    target()
+                    state.pasteFormatting(in: &workbook.wrappedValue)
+                },
                 HeaderMenuAction(
                     title: String(localized: "CellMenu.ResetFormatting"), symbol: "paintbrush"
                 ) {

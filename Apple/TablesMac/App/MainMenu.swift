@@ -82,6 +82,17 @@ enum MainMenu {
         return menu
     }
 
+    static func pasteSpecialMenu() -> NSMenu {
+        let menu = NSMenu(title: String(localized: "PasteSpecial.Menu"))
+        for kind in PasteSpecialKind.allCases {
+            let entry = item(kind.title, #selector(WorkbookViewController.pasteSpecial(_:)))
+            entry.representedObject = kind.rawValue
+            if kind == .values { (entry.keyEquivalent, entry.keyEquivalentModifierMask) = ("v", [.command, .shift]) }
+            menu.addItem(entry)
+        }
+        return menu
+    }
+
     private static func editMenu() -> NSMenu {
         let menu = NSMenu(title: String(localized: "Mac.Menu.Edit"))
         menu.addItem(item(String(localized: "Toolbar.Undo"), Selector(("undo:")), "z"))
@@ -90,6 +101,11 @@ enum MainMenu {
         menu.addItem(item(String(localized: "CellMenu.Cut"), #selector(NSText.cut(_:)), "x"))
         menu.addItem(item(String(localized: "CellMenu.Copy"), #selector(NSText.copy(_:)), "c"))
         menu.addItem(item(String(localized: "CellMenu.Paste"), #selector(NSText.paste(_:)), "v"))
+        menu.addItem(submenu(pasteSpecialMenu()))
+        menu.addItem(item(String(localized: "Format.CopyFormatting"),
+                          #selector(WorkbookViewController.copyFormatting(_:)), "c", [.command, .option]))
+        menu.addItem(item(String(localized: "Format.PasteFormatting"),
+                          #selector(WorkbookViewController.pasteFormatting(_:)), "v", [.command, .option]))
         menu.addItem(item(String(localized: "Mac.Menu.Delete"), #selector(NSText.delete(_:))))
         menu.addItem(item(String(localized: "Mac.Menu.SelectAll"), #selector(NSText.selectAll(_:)), "a"))
         menu.addItem(.separator())

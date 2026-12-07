@@ -468,6 +468,23 @@ struct WorkbookView: View {
             state.paste(in: &document.workbook)
         }
         .accessibilityIdentifier("paste")
+        Menu("PasteSpecial.Menu", systemImage: "doc.on.clipboard.fill") {
+            ForEach(PasteSpecialKind.allCases) { kind in
+                Button(kind.title) { state.paste(kind.options, in: &document.workbook) }
+            }
+        }
+        .accessibilityIdentifier("pasteSpecial")
+        if !state.formatting.isEmpty {
+            Button("Format.CopyFormatting", systemImage: "eyedropper") {
+                state.copyFormatting(in: document.workbook)
+            }
+            .accessibilityIdentifier("copyFormatting")
+            Button("Format.PasteFormatting", systemImage: "paintbrush.pointed") {
+                state.pasteFormatting(in: &document.workbook)
+            }
+            .disabled(state.copiedFormats == nil)
+            .accessibilityIdentifier("pasteFormatting")
+        }
     }
 
     private var shareButton: some View {

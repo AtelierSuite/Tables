@@ -82,6 +82,19 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
     @objc func cut(_ sender: Any?) { edit { $0.cutSelection(in: &$1) } }
     @objc func paste(_ sender: Any?) { edit { $0.paste(in: &$1) } }
 
+    @objc func pasteSpecial(_ sender: Any?) {
+        guard let raw = (sender as? NSMenuItem)?.representedObject as? String,
+              let kind = PasteSpecialKind(rawValue: raw) else { return }
+        edit { $0.paste(kind.options, in: &$1) }
+    }
+
+    @objc func copyFormatting(_ sender: Any?) {
+        guard let document else { return }
+        document.state.copyFormatting(in: document.workbook)
+    }
+
+    @objc func pasteFormatting(_ sender: Any?) { edit { $0.pasteFormatting(in: &$1) } }
+
     @objc func delete(_ sender: Any?) {
         edit { state, workbook in
             if state.selectedChartID != nil {
@@ -575,6 +588,9 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         menu.addItem(MainMenu.item(String(localized: "CellMenu.Cut"), #selector(cut(_:))))
         menu.addItem(MainMenu.item(String(localized: "CellMenu.Copy"), #selector(copy(_:))))
         menu.addItem(MainMenu.item(String(localized: "CellMenu.Paste"), #selector(paste(_:))))
+        menu.addItem(MainMenu.submenu(MainMenu.pasteSpecialMenu()))
+        menu.addItem(MainMenu.item(String(localized: "Format.CopyFormatting"), #selector(copyFormatting(_:))))
+        menu.addItem(MainMenu.item(String(localized: "Format.PasteFormatting"), #selector(pasteFormatting(_:))))
         menu.addItem(MainMenu.item(String(localized: "Mac.Menu.ClearContents"), #selector(clearContents(_:))))
         if let document, document.state.allowsComments {
             menu.addItem(.separator())
@@ -771,7 +787,11 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
             return isCells && !document.isPlainText && !document.isNumbers
         case #selector(toggleWorkbookProtection(_:)):
             return !document.isPlainText && !document.isNumbers
-        case #selector(paste(_:)):
+        case #selector(copyFormatting(_:)):
+            return isCells && !state.formatting.isEmpty
+        case #selector(pasteFormatting(_:)):
+            return isCells && !state.formatting.isEmpty && state.copiedFormats != nil
+        case #selector(paste(_:)), #selector(pasteSpecial(_:)):
             return isCells && (state.clipboard?.isEmpty == false
                 || NSPasteboard.general.canReadObject(forClasses: [NSString.self]))
         case #selector(newComment(_:)), #selector(newNote(_:)), #selector(showCommentPanel(_:)):
