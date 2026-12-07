@@ -783,6 +783,10 @@ extension Workbook {
     /// Refreshes every cached formula result in place.
     public mutating func recalculate() {
         self = CalculationEngine.recalculated(self)
+        // What reads a data table's results is worked out once more with them.
+        if sheets.contains(where: { !$0.dataTables.isEmpty }), recalculateDataTables() {
+            self = CalculationEngine.recalculated(self)
+        }
     }
 }
 
