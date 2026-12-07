@@ -7,6 +7,7 @@ import TablesEngine
 extension WorkbookViewController {
     static let popoverPanels: Set<EditorPanel> = [
         .sort, .filter, .goalSeek, .removeDuplicates, .textToColumns, .subtotals, .consolidate,
+        .dataTable, .scenarios,
     ]
 
     /// Shows the popover while the session asks for one of the panels, and
@@ -41,9 +42,11 @@ extension WorkbookViewController {
         case .textToColumns: content = AnyView(TextToColumnsPanel(workbook: model.binding, state: state))
         case .subtotals: content = AnyView(SubtotalsPanel(workbook: model.binding, state: state))
         case .consolidate: content = AnyView(ConsolidatePanel(workbook: model.binding, state: state))
+        case .dataTable: content = AnyView(DataTablePanel(workbook: model.binding, state: state))
+        case .scenarios: content = AnyView(ScenariosPanel(workbook: model.binding, state: state))
         default: content = AnyView(FilterPanel(workbook: model.binding, state: state))
         }
-        let height: CGFloat = panel == .goalSeek ? 300 : panel == .sort ? 440 : 480
+        let height: CGFloat = panel == .goalSeek || panel == .dataTable ? 300 : panel == .sort ? 440 : 480
         let host = NSHostingController(rootView: content.frame(width: 320, height: height))
         let popover = NSPopover()
         popover.contentViewController = host

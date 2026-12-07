@@ -278,6 +278,11 @@ enum MainMenu {
         menu.addItem(item(String(localized: "Mac.Menu.RefreshPivotTables"),
                           #selector(WorkbookViewController.refreshPivotTables(_:))))
         menu.addItem(item(String(localized: "Toolbar.GoalSeek"), #selector(WorkbookViewController.showGoalSeekPanel(_:))))
+        for (title, panel) in [("Toolbar.DataTable", EditorPanel.dataTable), ("Toolbar.Scenarios", .scenarios)] {
+            let entry = item(String(localized: String.LocalizationValue(title)), #selector(WorkbookViewController.showDataPanel(_:)))
+            entry.representedObject = panel.rawValue
+            menu.addItem(entry)
+        }
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "SheetTabBar.Menu.Rename"), #selector(WorkbookViewController.renameSheet(_:))))
         menu.addItem(item(String(localized: "SheetTabBar.Menu.Duplicate"),

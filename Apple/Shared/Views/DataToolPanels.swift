@@ -221,3 +221,102 @@ struct ConsolidatePanel: View {
         }
     }
 }
+
+/// Makes the selection a What-If data table.
+struct DataTablePanel: View {
+    @Binding var workbook: Workbook
+    @Bindable var state: EditorState
+
+    @State private var rowInput = ""
+    @State private var columnInput = ""
+    @State private var hasFailed = false
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Sort.Range", value: state.selection.normalized.a1)
+                field("DataTable.RowInput", text: $rowInput, identifier: "dataTable.rowInput")
+                field("DataTable.ColumnInput", text: $columnInput, identifier: "dataTable.columnInput")
+            } footer: {
+                Text("DataTable.Footer")
+            }
+            Section {
+                Button("DataTable.Create") {
+                    hasFailed = !state.addDataTable(rowInput: rowInput, columnInput: columnInput, in: &workbook)
+                    if !hasFailed { state.presentedPanel = nil }
+                }
+                .disabled(rowInput.trimmingCharacters(in: .whitespaces).isEmpty
+                    && columnInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                .accessibilityIdentifier("dataTable.apply")
+            } footer: {
+                if hasFailed { Text("DataTable.Failed").accessibilityIdentifier("dataTable.outcome") }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func field(_ title: LocalizedStringKey, text: Binding<String>, identifier: String) -> some View {
+        LabeledContent(title) {
+            TextField("A1", text: text)
+                .multilineTextAlignment(.trailing)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier(identifier)
+        }
+    }
+}
+
+/// The active sheet's scenarios: saving the selection as one, showing one, removing one.
+struct ScenariosPanel: View {
+    @Binding var workbook: Workbook
+    @Bindable var state: EditorState
+
+    @State private var name = ""
+    @State private var hasFailed = false
+
+    private var scenarios: [Scenario] { state.activeSheet(in: workbook).scenarios }
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(scenarios, id: \.name) { scenario in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(scenario.name)
+                            Text(scenario.values.map(\.address.a1).joined(separator: ", "))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Button("Scenarios.Show") { state.showScenario(named: scenario.name, in: &workbook) }
+                            .buttonStyle(.borderless)
+                            .accessibilityIdentifier("scenario.show.\(scenario.name)")
+                        Button(role: .destructive) {
+                            workbook.sheets[state.activeIndex(in: workbook)].removeScenario(named: scenario.name)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Scenarios.Remove")
+                    }
+                }
+            } footer: {
+                if scenarios.isEmpty { Text("Scenarios.Empty") }
+            }
+            Section {
+                LabeledContent("Sort.Range", value: state.selection.normalized.a1)
+                TextField("Scenarios.Name", text: $name)
+                    .accessibilityIdentifier("scenario.name")
+                Button("Scenarios.Save") {
+                    hasFailed = !state.saveScenario(named: name, in: &workbook)
+                    if !hasFailed { name = "" }
+                }
+                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                .accessibilityIdentifier("scenario.save")
+            } footer: {
+                if hasFailed { Text("Scenarios.Failed").accessibilityIdentifier("scenario.outcome") }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}

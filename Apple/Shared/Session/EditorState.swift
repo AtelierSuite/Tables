@@ -19,6 +19,8 @@ enum EditorPanel: String, Identifiable, Hashable {
     case textToColumns
     case subtotals
     case consolidate
+    case dataTable
+    case scenarios
 
     var id: String { rawValue }
 
@@ -39,6 +41,8 @@ enum EditorPanel: String, Identifiable, Hashable {
         case .textToColumns: return String(localized: "Panel.TextToColumns.Title")
         case .subtotals: return String(localized: "Panel.Subtotals.Title")
         case .consolidate: return String(localized: "Panel.Consolidate.Title")
+        case .dataTable: return String(localized: "Panel.DataTable.Title")
+        case .scenarios: return String(localized: "Panel.Scenarios.Title")
         }
     }
 }

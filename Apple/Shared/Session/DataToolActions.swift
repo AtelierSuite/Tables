@@ -99,3 +99,29 @@ extension EditorState {
         ChartReference.quotedSheetName(activeSheet(in: workbook).name) + "!" + selection.normalized.a1
     }
 }
+
+/// What-If data tables and scenarios.
+extension EditorState {
+    /// Makes the selection a data table. Either input may be left empty, not both.
+    func addDataTable(rowInput: String, columnInput: String, in workbook: inout Workbook) -> Bool {
+        func address(_ text: String) -> CellAddress?? {
+            let trimmed = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "$", with: "")
+            if trimmed.isEmpty { return .some(nil) }
+            return CellAddress(a1: trimmed.uppercased()).map { .some($0) }
+        }
+        guard let row = address(rowInput), let column = address(columnInput),
+              workbook.addDataTable(
+                  over: selection, rowInput: row, columnInput: column, on: activeSheet(in: workbook).id) else { return false }
+        refreshMetrics(in: workbook)
+        return true
+    }
+
+    func saveScenario(named name: String, in workbook: inout Workbook) -> Bool {
+        workbook.sheets[activeIndex(in: workbook)].saveScenario(named: name, from: selection)
+    }
+
+    func showScenario(named name: String, in workbook: inout Workbook) {
+        guard workbook.showScenario(named: name, on: activeSheet(in: workbook).id) else { return }
+        refreshMetrics(in: workbook)
+    }
+}

@@ -265,6 +265,8 @@ struct WorkbookView: View {
         case .textToColumns: TextToColumnsPanel(workbook: workbook, state: state)
         case .subtotals: SubtotalsPanel(workbook: workbook, state: state)
         case .consolidate: ConsolidatePanel(workbook: workbook, state: state)
+        case .dataTable: DataTablePanel(workbook: workbook, state: state)
+        case .scenarios: ScenariosPanel(workbook: workbook, state: state)
         }
     }
 
@@ -272,9 +274,9 @@ struct WorkbookView: View {
     /// Formatting panels stay at half height so the cells they change stay in view.
     private func panelDetents(_ panel: EditorPanel) -> Set<PresentationDetent> {
         switch panel {
-        case .format, .numberFormat, .rowsAndColumns, .goalSeek: return [.medium]
+        case .format, .numberFormat, .rowsAndColumns, .goalSeek, .dataTable: return [.medium]
         case .functions, .chart, .comment, .find, .sort, .filter, .names, .removeDuplicates, .textToColumns, .subtotals,
-             .consolidate:
+             .consolidate, .scenarios:
             return [.medium, .large]
         }
     }
@@ -509,6 +511,14 @@ struct WorkbookView: View {
                         state.presentedPanel = .goalSeek
                     }
                     .accessibilityIdentifier("goalSeek")
+                    Button("Toolbar.DataTable", systemImage: "tablecells.badge.ellipsis") {
+                        state.presentedPanel = .dataTable
+                    }
+                    .accessibilityIdentifier("dataTable")
+                    Button("Toolbar.Scenarios", systemImage: "square.stack") {
+                        state.presentedPanel = .scenarios
+                    }
+                    .accessibilityIdentifier("scenarios")
                     if state.allowsInsertingAndDeleting {
                         Button("Toolbar.RemoveDuplicates", systemImage: "rectangle.on.rectangle.slash") {
                             state.presentedPanel = .removeDuplicates
