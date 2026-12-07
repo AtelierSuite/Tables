@@ -336,6 +336,11 @@ export class WorkbookWindow {
         run: () => tools.showComment(this, { note: false }),
       },
       note: { label: t("CellMenu.NewNote"), enabled: hasDocument && !state?.flags?.comment, run: () => tools.showComment(this, { note: true }) },
+      link: {
+        label: t(state?.flags?.link ? "Hyperlink.Menu.EditExisting" : "Hyperlink.Menu.Add"), shortcut: shortcut("K"), enabled: hasDocument,
+        run: () => tools.showLink(this),
+      },
+      openLink: { label: t("Hyperlink.Menu.Open"), enabled: hasDocument && Boolean(state?.flags?.linked), run: () => tools.openLink(this) },
       find: { label: t("Mac.Menu.Find"), shortcut: shortcut("F"), enabled: hasDocument, run: () => tools.showFind(this) },
       edit: { label: t("CellMenu.Edit"), enabled: hasDocument, run: () => this.grid.beginEdit() },
       bold: { label: t("Toolbar.Bold"), shortcut: shortcut("B"), enabled: formatting.styles, checked: state?.style.bold, run: () => this.style({ toggle: "bold" }) },
@@ -451,7 +456,7 @@ export class WorkbookWindow {
       { label: t("Mac.Menu.Edit"), get items() { return [...self.items("undo", "redo", "-", "cut", "copy", "paste"), self.pasteSpecialMenu(), ...self.items("copyFormat", "pasteFormat", "-", "clear", "selectAll", "-", "find", "-", "flashFill", "autoComplete")]; } },
       { label: t("Mac.Menu.Insert"), get items() {
         return [
-          ...self.items("insertRowAbove", "insertRowBelow", "insertColumnBefore", "insertColumnAfter", "-", "addRow", "addColumn", "-", "newSheet", "newTable", "-", "comment", "note"),
+          ...self.items("insertRowAbove", "insertRowBelow", "insertColumnBefore", "insertColumnAfter", "-", "addRow", "addColumn", "-", "newSheet", "newTable", "-", "comment", "note", "-", "link", "openLink"),
           { separator: true },
           { label: t("Toolbar.InsertFunction"), submenu: self.aggregateItems() },
         ];
@@ -597,7 +602,8 @@ export class WorkbookWindow {
         { label: t("CellMenu.InsertCells"), submenu: this.items("insertCellsRight", "insertCellsDown") },
         ...this.items("-", "deleteRow", "deleteColumn"),
         { label: t("CellMenu.DeleteCells"), submenu: this.items("deleteCellsLeft", "deleteCellsUp") },
-        ...this.items("-", "clear", "resetFormatting", "-", "comment"),
+        ...this.items("-", "clear", "resetFormatting", "-", "comment", "link"),
+        ...(this.engine.state?.flags?.linked ? this.items("openLink") : []),
         ...(this.engine.state?.canMerge ? this.items("merge") : []),
         ...(this.engine.state?.canUnmerge ? this.items("unmerge") : []),
       ];
@@ -1415,7 +1421,7 @@ export class WorkbookWindow {
       const map = {
         n: event.shiftKey ? "newSheet" : "new", o: "open", s: event.shiftKey ? "saveAs" : "save", w: "close",
         z: event.shiftKey ? "redo" : "undo", y: "redo", b: "bold", i: "italic", u: "underline", t: "showFonts",
-        "=": "zoomIn", "+": "zoomIn", "-": "zoomOut", "0": "actualSize", a: "selectAll", f: "find",
+        "=": "zoomIn", "+": "zoomIn", "-": "zoomOut", "0": "actualSize", a: "selectAll", f: "find", k: "link",
       };
       const command = sizeKey ?? map[key];
       if (!command) return;

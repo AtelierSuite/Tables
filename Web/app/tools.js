@@ -655,3 +655,42 @@ export async function showComment(app, { note = true } = {}) {
     call.then(close, fail(app));
   });
 }
+
+// MARK: - Links
+
+export async function showLink(app) {
+  const info = await app.engine.call("linkInfo");
+  const { backdrop, form, close, field } = openSheet(app, {
+    title: t(info.exists ? "Hyperlink.Edit.Title" : "Hyperlink.Add.Title"),
+    body: `
+      <div class="app__tool-stack">
+        <p class="ds-sheet__message">${escapeHTML(t("Hyperlink.Message"))}</p>
+        <label class="ds-field"><span class="ds-field__label">${escapeHTML(t("Hyperlink.Target"))}</span>
+          ${html.input("target", t("Hyperlink.Target"), info.target, `placeholder="${escapeHTML(t("Hyperlink.Target.Placeholder"))}" data-first`)}</label>
+        <label class="ds-field"><span class="ds-field__label">${escapeHTML(t("Hyperlink.Display"))}</span>
+          ${html.input("display", t("Hyperlink.Display"), info.display, `placeholder="${escapeHTML(t("Hyperlink.Display.Placeholder"))}"`)}</label>
+      </div>`,
+    buttons: `
+      ${info.exists ? html.button(t("Hyperlink.Remove"), "data-remove") : ""}
+      ${html.button(t("Common.Cancel"), "data-close")}
+      ${html.primary(t("Common.OK"))}`,
+  });
+  backdrop.querySelector("[data-remove]")?.addEventListener("click", () => app.engine.call("removeLinks").then(close, fail(app)));
+  form.addEventListener("submit", () => {
+    if (!field("target").value.trim()) return;
+    app.engine.call("setLink", { target: field("target").value, display: field("display").value }).then(close, fail(app));
+  });
+}
+
+/** Opens the active cell's link: a web or mail address in a new tab, a place in the workbook by going there. */
+export async function openLink(app) {
+  const result = await app.engine.call("followLink");
+  if (result?.url) {
+    const url = /^[a-z][a-z0-9+.-]*:/i.test(result.url) ? result.url : `https://${result.url}`;
+    if (!/^(https?|mailto|tel):/i.test(url)) throw new Error(t("Hyperlink.CannotOpen"));
+    window.open(url, "_blank", "noopener");
+    return;
+  }
+  const [row, column] = app.engine.state.selection;
+  app.grid.reveal(row, column);
+}
