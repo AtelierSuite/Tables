@@ -186,4 +186,10 @@ struct LegacyWorkbookTests {
         #expect(sheet.columnCount <= Worksheet.maximumColumnCount)
         #expect(sheet.mergedRanges == [CellRange(start: at("A6"), end: at("B7"))])
     }
+
+    @Test("A name is found by the two bytes of its index, whatever follows them")
+    func nameIndex() throws {
+        let sheet = try XLSReader.workbook(from: try book(nameReserved: 0xABCD)).sheets[0]
+        #expect(sheet[at("B2")].formula == "Rate+0.5")
+    }
 }

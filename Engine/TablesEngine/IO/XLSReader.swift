@@ -607,7 +607,8 @@ public enum XLSReader {
                         guard let function = XLSReader.functions[index], call(function.name, count) else { return nil }
                     }
                 case 0x23:
-                    let index = record.long(at)
+                    // The index is two bytes; the two after it are unused.
+                    let index = record.word(at)
                     at += 4
                     guard index >= 1, index <= names.count, !names[index - 1].isEmpty else { return nil }
                     stack.append(names[index - 1])
