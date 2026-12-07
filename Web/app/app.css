@@ -406,6 +406,18 @@ body {
   flex: none;
 }
 
+.app__tool-checks {
+  display: grid;
+  padding: var(--ds-spacing-02) var(--ds-spacing-04);
+}
+
+.app__tool-level {
+  display: flex;
+  flex: 1;
+  gap: var(--ds-spacing-03);
+  min-width: 0;
+}
+
 .app__tool-list-text {
   overflow: hidden;
   text-overflow: ellipsis;

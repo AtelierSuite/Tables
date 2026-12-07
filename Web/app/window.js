@@ -323,6 +323,12 @@ export class WorkbookWindow {
       pasteFormat: { label: t("Format.PasteFormatting"), enabled: formatting.styles, run: () => this.engine.call("pasteFormat") },
       clear: { label: t("Mac.Menu.ClearContents"), enabled: hasDocument, run: () => this.engine.call("clear") },
       selectAll: { label: t("Mac.Menu.SelectAll"), shortcut: shortcut("A"), enabled: hasDocument, run: () => this.engine.call("selectAll") },
+      sortAscending: { label: t("Sort.Ascending"), enabled: hasDocument, run: () => this.engine.call("sort", { ascending: true }) },
+      sortDescending: { label: t("Sort.Descending"), enabled: hasDocument, run: () => this.engine.call("sort", { ascending: false }) },
+      sortCustom: { label: t("Sort.Custom"), enabled: hasDocument, run: () => tools.showSort(this) },
+      toggleFilter: { label: t("Mac.Menu.Filter"), checked: Boolean(state?.flags?.filter), enabled: hasDocument, run: () => this.engine.call("toggleFilter") },
+      filterColumn: { label: t("Filter.Show"), enabled: hasDocument, run: () => tools.showFilter(this) },
+      clearFilters: { label: t("Filter.ClearAll"), enabled: hasDocument && Boolean(state?.flags?.filtering), run: () => this.engine.call("clearFilters") },
       find: { label: t("Mac.Menu.Find"), shortcut: shortcut("F"), enabled: hasDocument, run: () => tools.showFind(this) },
       edit: { label: t("CellMenu.Edit"), enabled: hasDocument, run: () => this.grid.beginEdit() },
       bold: { label: t("Toolbar.Bold"), shortcut: shortcut("B"), enabled: formatting.styles, checked: state?.style.bold, run: () => this.style({ toggle: "bold" }) },
@@ -445,7 +451,8 @@ export class WorkbookWindow {
       } },
       { label: t("Mac.Menu.Format"), get items() { return self.formatMenu(); } },
       { label: t("Mac.Menu.Table"), get items() {
-        return self.items("deleteRow", "deleteColumn", "-", "hideRow", "hideColumn", "unhideRow", "unhideColumn", "unhideAll", "-", "fitColumn", "fitRow");
+        return self.items("sortAscending", "sortDescending", "sortCustom", "-", "toggleFilter", "filterColumn", "clearFilters", "-",
+          "deleteRow", "deleteColumn", "-", "hideRow", "hideColumn", "unhideRow", "unhideColumn", "unhideAll", "-", "fitColumn", "fitRow");
       } },
       { label: t("Mac.Menu.View"), get items() {
         const current = readSetting("appearance", "");
