@@ -157,4 +157,47 @@ struct FindTests {
         #expect(result.replaced.isEmpty && result.skipped.isEmpty)
         #expect(book == before)
     }
+
+    // MARK: - Wildcards
+
+    @Test func questionMarkStandsForOneCharacter() {
+        let book = workbook()
+        #expect(book.matches(for: "appl?s").map(\.text) == ["Apples"])
+        #expect(book.matches(for: "e?p").map(\.address.a1) == ["B1", "A1"])
+        #expect(book.matches(for: "appl?", options: FindOptions(matchesWholeCell: true)).isEmpty)
+    }
+
+    @Test func asteriskStandsForAnyRun() {
+        let book = workbook()
+        #expect(book.matches(for: "a*pie").map(\.text) == ["apple pie"])
+        #expect(book.matches(for: "p*e", options: FindOptions(matchesWholeCell: true)).map(\.text) == ["Pineapple"])
+        #expect(book.matches(for: "*s", options: FindOptions(matchesWholeCell: true, lookIn: .values)).map(\.text) == ["Apples"])
+        #expect(book.matches(for: "P*e", matchesCase: true).map(\.text) == ["Pineapple"])
+    }
+
+    @Test func tildeMakesAWildcardPlainText() {
+        var sheet = Worksheet(name: "S")
+        sheet[CellAddress(row: 0, column: 0)] = Cell(value: .text("2*3?"))
+        sheet[CellAddress(row: 1, column: 0)] = Cell(value: .text("2x3!"))
+        sheet[CellAddress(row: 2, column: 0)] = Cell(value: .text("a~b"))
+        let book = Workbook(sheets: [sheet])
+        #expect(book.matches(for: "2*3?").map(\.address.a1) == ["A1", "A2"])
+        #expect(book.matches(for: "2~*3~?").map(\.address.a1) == ["A1"])
+        #expect(book.matches(for: "~~").map(\.address.a1) == ["A3"])
+        #expect(book.matches(for: "a~b").map(\.address.a1) == ["A3"])
+    }
+
+    @Test func replaceWithWildcardsReplacesWhatTheyMatched() {
+        var sheet = Worksheet(name: "S")
+        sheet[CellAddress(row: 0, column: 0)] = Cell(value: .text("Item (old) and (older)"))
+        sheet[CellAddress(row: 1, column: 0)] = Cell(value: .text("cat cot cut"))
+        sheet[CellAddress(row: 2, column: 0)] = Cell(value: .text("2*3"))
+        var book = Workbook(sheets: [sheet])
+        book.replaceAll("(*)", with: "[x]")
+        book.replaceAll("c?t", with: "dog")
+        book.replaceAll("2~*3", with: "6")
+        #expect(book.sheets[0][CellAddress(row: 0, column: 0)].value == .text("Item [x]"))
+        #expect(book.sheets[0][CellAddress(row: 1, column: 0)].value == .text("dog dog dog"))
+        #expect(book.sheets[0][CellAddress(row: 2, column: 0)].value == .number(6))
+    }
 }

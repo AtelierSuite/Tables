@@ -74,10 +74,11 @@ extension Workbook {
     /// tab order and row by row within each.
     public func matches(for query: String, options: FindOptions) -> [FindMatch] {
         guard !query.isEmpty else { return [] }
+        let pattern = FindPattern(query, matchesCase: options.matchesCase)
         return sheets.filter { !$0.isChartSheet }.flatMap { sheet in
             sheet.cells
                 .compactMap { address, cell -> FindMatch? in
-                    FindTarget(cell: cell, query: query, options: options).map {
+                    FindTarget(cell: cell, pattern: pattern, options: options).map {
                         FindMatch(sheetID: sheet.id, address: address, text: $0.listed)
                     }
                 }
@@ -132,6 +133,10 @@ private struct FindTarget {
     let listed: String
 
     init?(cell: Cell, query: String, options: FindOptions) {
+        self.init(cell: cell, pattern: FindPattern(query, matchesCase: options.matchesCase), options: options)
+    }
+
+    init?(cell: Cell, pattern query: FindPattern, options: FindOptions) {
         let shown = CellFormatter.displayText(for: cell)
         // A spilled cell holds nothing of its own; what it shows is the formula's.
         let content: String? = cell.isSpilled ? nil : cell.editableText
@@ -155,7 +160,7 @@ private struct FindTarget {
     /// The cell as it would be with the text replaced.
     func replacing(_ query: String, with replacement: String, in cell: Cell, options: FindOptions) -> Result<Cell, Skip> {
         let new = options.matchesWholeCell ? replacement
-            : text.replacingOccurrences(of: query, with: replacement, options: Self.compareOptions(options))
+            : FindPattern(query, matchesCase: options.matchesCase).replacing(in: text, with: replacement)
         if source == .shown, cell.formula != nil || cell.isSpilled {
             return .failure(Skip(reason: .formulaResult))
         }
@@ -183,15 +188,7 @@ private struct FindTarget {
         return .success(updated)
     }
 
-    private static func compareOptions(_ options: FindOptions) -> String.CompareOptions {
-        options.matchesCase ? [] : [.caseInsensitive]
-    }
-
-    private static func contains(_ text: String, _ query: String, _ options: FindOptions) -> Bool {
-        let compare = compareOptions(options)
-        if options.matchesWholeCell {
-            return text.compare(query, options: compare) == .orderedSame
-        }
-        return text.range(of: query, options: compare) != nil
+    private static func contains(_ text: String, _ pattern: FindPattern, _ options: FindOptions) -> Bool {
+        pattern.matches(text, whole: options.matchesWholeCell)
     }
 }
