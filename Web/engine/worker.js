@@ -98,7 +98,9 @@ self.addEventListener("message", async (event) => {
   } catch (error) {
     // A trap leaves the module's memory in an unknown state: nothing after it can be trusted.
     const fatal = error instanceof WebAssembly.RuntimeError;
-    if (fatal) broken = String(error.message || error);
-    self.postMessage({ id, error: String(error?.stack || error), fatal });
+    const message = String(error?.message || error);
+    if (fatal) broken = message;
+    else console.error(error);
+    self.postMessage({ id, error: message, fatal });
   }
 });
