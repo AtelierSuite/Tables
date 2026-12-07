@@ -317,6 +317,10 @@ export class WorkbookWindow {
       insertRowBelow: { label: t("HeaderMenu.Row.InsertBelow"), enabled: info?.allowsInsertDelete, run: () => this.engine.call("insertRows", { above: false }) },
       insertColumnBefore: { label: t("HeaderMenu.Column.InsertBefore"), enabled: info?.allowsInsertDelete, run: () => this.engine.call("insertColumns", { before: true }) },
       insertColumnAfter: { label: t("HeaderMenu.Column.InsertAfter"), enabled: info?.allowsInsertDelete, run: () => this.engine.call("insertColumns", { before: false }) },
+      insertCellsRight: { label: t("CellMenu.ShiftRight"), enabled: info?.allowsInsertDelete, run: () => this.engine.call("insertCells", { shift: "horizontal" }) },
+      insertCellsDown: { label: t("CellMenu.ShiftDown"), enabled: info?.allowsInsertDelete, run: () => this.engine.call("insertCells", { shift: "vertical" }) },
+      deleteCellsLeft: { label: t("CellMenu.ShiftLeft"), enabled: info?.allowsInsertDelete, run: () => this.engine.call("deleteCells", { shift: "horizontal" }) },
+      deleteCellsUp: { label: t("CellMenu.ShiftUp"), enabled: info?.allowsInsertDelete, run: () => this.engine.call("deleteCells", { shift: "vertical" }) },
       addRow: { label: t("HeaderMenu.Row.AddAtEnd"), enabled: hasDocument, run: () => this.engine.call("addRows", { count: 1 }) },
       addColumn: { label: t("HeaderMenu.Column.AddAtEnd"), enabled: hasDocument, run: () => this.engine.call("addColumns", { count: 1 }) },
       deleteRow: { label: t("HeaderMenu.Row.Delete"), enabled: info?.allowsInsertDelete, run: () => this.engine.call("deleteRows") },
@@ -541,7 +545,11 @@ export class WorkbookWindow {
       return [
         ...clipboard,
         { separator: true },
-        ...this.items("insertRowAbove", "insertRowBelow", "insertColumnBefore", "insertColumnAfter", "-", "deleteRow", "deleteColumn", "-", "clear", "resetFormatting"),
+        ...this.items("insertRowAbove", "insertRowBelow", "insertColumnBefore", "insertColumnAfter"),
+        { label: t("CellMenu.InsertCells"), submenu: this.items("insertCellsRight", "insertCellsDown") },
+        ...this.items("-", "deleteRow", "deleteColumn"),
+        { label: t("CellMenu.DeleteCells"), submenu: this.items("deleteCellsLeft", "deleteCellsUp") },
+        ...this.items("-", "clear", "resetFormatting"),
         ...(this.engine.state?.canMerge ? this.items("merge") : []),
         ...(this.engine.state?.canUnmerge ? this.items("unmerge") : []),
       ];

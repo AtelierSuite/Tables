@@ -80,6 +80,9 @@ struct CellMenuBuilder {
                 ]
             }
         }
+        if state.allowsInsertingAndDeleting, !state.hasMultipleSelections {
+            actions += shiftActions()
+        }
         actions += sortAndFilterActions()
         actions += hyperlinkActions()
         if state.formatting.contains(.merging) {
@@ -119,6 +122,33 @@ struct CellMenuBuilder {
         (state.dropDownItems(in: workbook.wrappedValue) ?? []).map { entry in
             HeaderMenuAction(title: entry) { state.enter(entry, in: &workbook.wrappedValue) }
         }
+    }
+
+    /// Inserting cells at the selection and deleting the selected cells,
+    /// with their neighbours moved along.
+    private func shiftActions() -> [HeaderMenuAction] {
+        func action(_ title: String.LocalizationValue, _ symbol: String, _ direction: CellShiftDirection, inserting: Bool)
+            -> HeaderMenuAction {
+            HeaderMenuAction(title: String(localized: title), symbol: symbol) {
+                target()
+                state.shiftCells(direction, inserting: inserting, in: &workbook.wrappedValue)
+            }
+        }
+        return [
+            .separator,
+            HeaderMenuAction(
+                title: String(localized: "CellMenu.InsertCells"), symbol: "plus.square",
+                children: [
+                    action("CellMenu.ShiftRight", "arrow.right", .horizontal, inserting: true),
+                    action("CellMenu.ShiftDown", "arrow.down", .vertical, inserting: true),
+                ]),
+            HeaderMenuAction(
+                title: String(localized: "CellMenu.DeleteCells"), symbol: "minus.square",
+                children: [
+                    action("CellMenu.ShiftLeft", "arrow.left", .horizontal, inserting: false),
+                    action("CellMenu.ShiftUp", "arrow.up", .vertical, inserting: false),
+                ]),
+        ]
     }
 
     /// Sorting the data around the cell, and its filter.

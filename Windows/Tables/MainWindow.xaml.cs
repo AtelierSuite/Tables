@@ -622,9 +622,19 @@ public sealed partial class MainWindow : Window
             Call("HeaderMenu.Column.InsertBefore", "insertColumns", new JsonObject { ["before"] = true }, structure);
             Call("HeaderMenu.Column.InsertAfter", "insertColumns", new JsonObject { ["before"] = false }, structure);
         }
-        if (kind == "cell") Separator();
+        if (kind == "cell")
+        {
+            Call("CellMenu.ShiftRight", "insertCells", new JsonObject { ["shift"] = "horizontal" }, structure);
+            Call("CellMenu.ShiftDown", "insertCells", new JsonObject { ["shift"] = "vertical" }, structure);
+            Separator();
+        }
         if (kind != "column") Call("HeaderMenu.Row.Delete", "deleteRows", enabled: structure);
         if (kind != "row") Call("HeaderMenu.Column.Delete", "deleteColumns", enabled: structure);
+        if (kind == "cell")
+        {
+            Call("CellMenu.ShiftLeft", "deleteCells", new JsonObject { ["shift"] = "horizontal" }, structure);
+            Call("CellMenu.ShiftUp", "deleteCells", new JsonObject { ["shift"] = "vertical" }, structure);
+        }
         Separator();
         switch (kind)
         {

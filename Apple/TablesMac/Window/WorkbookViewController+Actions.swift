@@ -238,6 +238,22 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
     @objc func deleteColumns(_ sender: Any?) { edit { $0.deleteSelectedColumns(in: &$1) } }
     @objc func hideRows(_ sender: Any?) { edit { $0.setSelectedRows(hidden: true, in: &$1) } }
     @objc func hideColumns(_ sender: Any?) { edit { $0.setSelectedColumns(hidden: true, in: &$1) } }
+    @objc func insertCellsShiftingRight(_ sender: Any?) { edit { $0.shiftCells(.horizontal, inserting: true, in: &$1) } }
+    @objc func insertCellsShiftingDown(_ sender: Any?) { edit { $0.shiftCells(.vertical, inserting: true, in: &$1) } }
+    @objc func deleteCellsShiftingLeft(_ sender: Any?) { edit { $0.shiftCells(.horizontal, inserting: false, in: &$1) } }
+    @objc func deleteCellsShiftingUp(_ sender: Any?) { edit { $0.shiftCells(.vertical, inserting: false, in: &$1) } }
+
+    /// The Insert Cells and Delete Cells submenus.
+    static func shiftCellsItems() -> [NSMenuItem] {
+        let insert = NSMenu(title: String(localized: "CellMenu.InsertCells"))
+        insert.addItem(MainMenu.item(String(localized: "CellMenu.ShiftRight"), #selector(insertCellsShiftingRight(_:))))
+        insert.addItem(MainMenu.item(String(localized: "CellMenu.ShiftDown"), #selector(insertCellsShiftingDown(_:))))
+        let delete = NSMenu(title: String(localized: "CellMenu.DeleteCells"))
+        delete.addItem(MainMenu.item(String(localized: "CellMenu.ShiftLeft"), #selector(deleteCellsShiftingLeft(_:))))
+        delete.addItem(MainMenu.item(String(localized: "CellMenu.ShiftUp"), #selector(deleteCellsShiftingUp(_:))))
+        return [MainMenu.submenu(insert), MainMenu.submenu(delete)]
+    }
+
     @objc func unhideRows(_ sender: Any?) { edit { $0.setSelectedRows(hidden: false, in: &$1) } }
     @objc func unhideColumns(_ sender: Any?) { edit { $0.setSelectedColumns(hidden: false, in: &$1) } }
     @objc func unhideAll(_ sender: Any?) { edit { $0.unhideEverything(in: &$1) } }
@@ -553,6 +569,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         menu.addItem(.separator())
         menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Row.InsertAbove"), #selector(insertRowsAbove(_:))))
         menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Column.InsertBefore"), #selector(insertColumnsBefore(_:))))
+        Self.shiftCellsItems().forEach(menu.addItem)
         menu.addItem(.separator())
         menu.addItem(MainMenu.item(String(localized: "Format.Merge.Merge"), #selector(mergeCells(_:))))
         menu.addItem(MainMenu.item(String(localized: "Format.Merge.Unmerge"), #selector(unmergeCells(_:))))
@@ -683,7 +700,9 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
             return isCells && !formatting.isEmpty
         case #selector(insertRowsAbove(_:)), #selector(insertRowsBelow(_:)), #selector(insertColumnsBefore(_:)),
              #selector(insertColumnsAfter(_:)), #selector(deleteRows(_:)), #selector(deleteColumns(_:)),
-             #selector(showRemoveDuplicatesPanel(_:)):
+             #selector(showRemoveDuplicatesPanel(_:)), #selector(insertCellsShiftingRight(_:)),
+             #selector(insertCellsShiftingDown(_:)), #selector(deleteCellsShiftingLeft(_:)),
+             #selector(deleteCellsShiftingUp(_:)):
             return isCells && state.allowsInsertingAndDeleting
         case #selector(unhideRows(_:)):
             return isCells && state.selectionHasHiddenLines(columns: false, in: document.workbook)

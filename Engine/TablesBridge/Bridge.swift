@@ -138,6 +138,9 @@ final class Bridge {
         case "insertColumns": session.insertColumns(before: r["before"] as? Bool ?? true)
         case "deleteRows": session.deleteSelectedRows()
         case "deleteColumns": session.deleteSelectedColumns()
+        case "insertCells", "deleteCells":
+            let direction: CellShiftDirection = (r["shift"] as? String) == "horizontal" ? .horizontal : .vertical
+            session.shiftCells(direction, inserting: command == "insertCells")
         case "hideRows": session.setSelectedRows(hidden: r["hidden"] as? Bool ?? true)
         case "hideColumns": session.setSelectedColumns(hidden: r["hidden"] as? Bool ?? true)
         case "unhideAll": session.unhideEverything()

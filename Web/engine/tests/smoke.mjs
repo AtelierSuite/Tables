@@ -105,6 +105,18 @@ test("inserts rows and keeps formulas pointing at their cells", () => {
   assert.equal(call("state").state.editText, "=SUM(A2:A3)");
 });
 
+test("inserts and deletes cells, shifting their neighbours", () => {
+  call("select", { row: 1, column: 0 });
+  const before = texts().map((op) => op.t).join("|");
+  call("insertCells", { shift: "vertical" });
+  assert.equal(call("state").state.editText, "");
+  call("select", { row: 2, column: 0 });
+  assert.equal(call("state").state.editText, "11");
+  call("select", { row: 1, column: 0 });
+  call("deleteCells", { shift: "vertical" });
+  assert.equal(texts().map((op) => op.t).join("|"), before);
+});
+
 test("saves as XLSX and reopens", () => {
   const { payload, result } = call("save", { format: "xlsx" });
   assert.equal(result.fileName, "Smoke.xlsx");

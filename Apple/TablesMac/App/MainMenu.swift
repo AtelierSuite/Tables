@@ -233,6 +233,8 @@ enum MainMenu {
         menu.addItem(item(String(localized: "HeaderMenu.Column.Delete"),
                           #selector(WorkbookViewController.deleteColumns(_:))))
         menu.addItem(.separator())
+        WorkbookViewController.shiftCellsItems().forEach(menu.addItem)
+        menu.addItem(.separator())
         menu.addItem(item(String(localized: "HeaderMenu.Row.Hide"), #selector(WorkbookViewController.hideRows(_:))))
         menu.addItem(item(String(localized: "HeaderMenu.Column.Hide"), #selector(WorkbookViewController.hideColumns(_:))))
         menu.addItem(item(String(localized: "HeaderMenu.Row.Unhide"), #selector(WorkbookViewController.unhideRows(_:))))

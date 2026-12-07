@@ -269,6 +269,23 @@ extension EditorState {
         return true
     }
 
+    /// Inserts blank cells at the selection, or deletes the selected cells,
+    /// moving their neighbours along. Says why when it cannot.
+    func shiftCells(_ direction: CellShiftDirection, inserting: Bool, in workbook: inout Workbook) {
+        guard allowsInsertingOrDeleting() else { return }
+        let index = activeIndex(in: workbook)
+        let id = workbook.sheets[index].id
+        let range = selection.normalized
+        let isDone = !hasMultipleSelections && (inserting
+            ? workbook.insertCells(at: range, on: id, shifting: direction)
+            : workbook.deleteCells(in: range, on: id, shifting: direction))
+        guard isDone else {
+            errorMessage = String(localized: "CellMenu.ShiftFailed")
+            return
+        }
+        finishStructuralEdit(in: workbook)
+    }
+
     func insertRows(above: Bool, in workbook: inout Workbook) {
         guard allowsInsertingOrDeleting() else { return }
         let index = activeIndex(in: workbook)
