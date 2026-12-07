@@ -82,6 +82,6 @@ public enum WorkbookImport {
     public static func data(from workbook: Workbook, macroEnabled: Bool = false, password: String?) throws -> Data {
         let package = try XLSXWriter.data(from: workbook, macroEnabled: macroEnabled)
         guard let password, !password.isEmpty else { return package }
-        return OfficeEncryption.locked(package, password: password)
+        return try OfficeEncryption.locked(package, password: password)
     }
 }

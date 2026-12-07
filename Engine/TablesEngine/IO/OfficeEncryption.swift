@@ -189,8 +189,7 @@ public enum OfficeEncryption {
     // MARK: - Locking
 
     /// The package locked with a password, as a compound file Excel opens.
-    public static func locked(_ package: Data, password: String) -> Data {
-        guard out.count >= size else { throw Failure.damaged }
+    public static func locked(_ package: Data, password: String) throws -> Data {
         var generator = SystemRandomNumberGenerator()
         func random(_ count: Int) -> [UInt8] { (0..<count).map { _ in UInt8.random(in: 0...255, using: &generator) } }
         var dataKey = Key()
@@ -270,8 +269,7 @@ public enum OfficeEncryption {
             stream("EncryptionInfo", [4, 0, 4, 0, 0x40, 0, 0, 0] + Array(xml.utf8)),
             stream("EncryptedPackage", body),
         ]
-        // Writing only fails on a tree it can't lay out, which this one isn't.
-        return (try? CompoundFile(root: root).data()) ?? Data()
+        return try CompoundFile(root: root).data()
     }
 
     /// The keyed hash Excel checks a locked package against before opening
