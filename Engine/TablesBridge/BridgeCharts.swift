@@ -115,14 +115,14 @@ extension WebSession {
 
     func updateChart(_ id: Chart.ID, _ body: (inout Chart) -> Void) {
         let index = activeIndex
-        guard let at = workbook.sheets[index].charts.firstIndex(where: { $0.id == id }) else { return }
+        guard allowsCharts, let at = workbook.sheets[index].charts.firstIndex(where: { $0.id == id }) else { return }
         change { body(&workbook.sheets[index].charts[at]) }
     }
 
     /// Puts a chart at a rectangle in sheet points at 100% zoom.
     func placeChart(_ id: Chart.ID, at frame: CGRect) {
         let index = activeIndex
-        guard let at = workbook.sheets[index].charts.firstIndex(where: { $0.id == id }) else { return }
+        guard allowsCharts, let at = workbook.sheets[index].charts.firstIndex(where: { $0.id == id }) else { return }
         let clamped = CGRect(x: max(0, frame.minX), y: max(0, frame.minY), width: max(48, frame.width), height: max(36, frame.height))
         change(layout: true) {
             workbook.sheets[index].grow(toContain: clamped)
@@ -135,7 +135,7 @@ extension WebSession {
 
     func deleteChart(_ id: Chart.ID) {
         let index = activeIndex
-        guard !workbook.sheets[index].isChartSheet else { return }
+        guard allowsCharts, !workbook.sheets[index].isChartSheet else { return }
         change { workbook.sheets[index].charts.removeAll { $0.id == id } }
     }
 }
