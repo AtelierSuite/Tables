@@ -3,6 +3,7 @@
 //   node Web/tests/app.mjs
 
 import { strict as assert } from "node:assert";
+import { paneAt, shownIn } from "../app/metrics.js";
 import { wellColor } from "../app/tools.js";
 
 let failures = 0;
@@ -23,6 +24,26 @@ test("gives a colour well six hex digits whatever a shape's colour holds", () =>
   assert.equal(wellColor(undefined, "2F528F"), "#2f528f");
   assert.equal(wellColor('000000" onfocus="alert(1)" autofocus x="'), "#4472c4");
   assert.equal(wellColor("12345"), "#4472c4");
+});
+
+test("finds what a pane shows where the pointer is, not what has scrolled under a frozen one", () => {
+  // Two frozen columns 200 wide beside a 40 wide row header, the rest scrolled 300 along.
+  const panes = [
+    { screen: { x: 240, y: 24, width: 760, height: 600 }, sheetX: 500, sheetY: 0 },
+    { screen: { x: 40, y: 24, width: 200, height: 600 }, sheetX: 0, sheetY: 0 },
+  ];
+  const chart = { x: 250, y: 10, width: 300, height: 200 };
+  const inside = (pane, point) => {
+    const shown = shownIn(pane, chart, 1);
+    return point.x >= shown.x && point.x <= shown.x + shown.width && point.y >= shown.y && point.y <= shown.y + shown.height;
+  };
+  const frozen = { x: 100, y: 100 }, scrolling = { x: 260, y: 100 };
+  assert.equal(paneAt(panes, frozen), panes[1]);
+  assert.equal(inside(paneAt(panes, frozen), frozen), false);
+  assert.equal(paneAt(panes, scrolling), panes[0]);
+  assert.equal(inside(paneAt(panes, scrolling), scrolling), true);
+  assert.equal(paneAt(panes, { x: 10, y: 100 }), null);
+  assert.deepEqual(shownIn(panes[0], chart, 2), { x: -260, y: 44, width: 600, height: 400 });
 });
 
 if (failures) {

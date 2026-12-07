@@ -11,7 +11,7 @@
 //
 // Events: "edit" (editing started or text changed), "editend", "message".
 
-import { SheetMetrics, columnName } from "./metrics.js";
+import { SheetMetrics, columnName, paneAt, shownIn } from "./metrics.js";
 import { drawChart, drawObject } from "./charts.js";
 import { paint, readPalette, fontFor, familyFor, cssColor } from "./paint.js";
 import { attachContextMenu } from "../design/menus.js";
@@ -716,12 +716,13 @@ export class GridView extends EventTarget {
 
   /** The chart under a point, topmost first, and whether the point is on the selected chart's sizing corner. */
   chartAt(point) {
-    const z = this.zoom;
+    const pane = paneAt(this.panes(), point);
+    if (!pane) return null;
     for (const chart of [...this.charts].reverse()) {
       const frame = this.chartFrame(chart);
       if (!frame) continue;
-      const x = this.screenX(frame[0]), y = this.screenY(frame[1]);
-      const right = x + frame[2] * z, bottom = y + frame[3] * z;
+      const { x, y, width, height } = shownIn(pane, { x: frame[0], y: frame[1], width: frame[2], height: frame[3] }, this.zoom);
+      const right = x + width, bottom = y + height;
       const slop = chart.id === this.selectedChart ? 6 : 0;
       if (point.x < x || point.y < y || point.x > right + slop || point.y > bottom + slop) continue;
       const corner = chart.id === this.selectedChart && point.x >= right - 10 && point.y >= bottom - 10;
@@ -1574,9 +1575,11 @@ export class GridView extends EventTarget {
     if (!state || this.editing || state.ranges.length !== 1 || !this.engine.info?.allowsInsertDelete) return null;
     const [top, left, bottom, right] = state.ranges[0];
     if (bottom - top + 1 >= this.metrics.layout.rows || right - left + 1 >= this.metrics.layout.columns) return null;
-    const frame = this.metrics.frame(top, left, bottom, right);
-    const x0 = this.screenX(frame.x), y0 = this.screenY(frame.y);
-    const x1 = this.screenX(frame.x + frame.width), y1 = this.screenY(frame.y + frame.height);
+    const panes = this.panes();
+    const pane = this.onCanvas ? panes[0] : paneAt(panes, point);
+    if (!pane) return null;
+    const shown = shownIn(pane, this.metrics.frame(top, left, bottom, right), this.zoom);
+    const x0 = shown.x, y0 = shown.y, x1 = shown.x + shown.width, y1 = shown.y + shown.height;
     const slop = 3;
     if (point.x < x0 - slop || point.x > x1 + slop || point.y < y0 - slop || point.y > y1 + slop) return null;
     if (point.x > x0 + slop && point.x < x1 - slop && point.y > y0 + slop && point.y < y1 - slop) return null;
