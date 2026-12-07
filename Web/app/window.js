@@ -265,13 +265,14 @@ export class WorkbookWindow {
       }
       if (event.key !== "Enter") return;
       event.preventDefault();
-      const range = parseReference(this.nameBox.value);
-      if (!range) {
+      try {
+        await this.engine.call("goTo", { text: this.nameBox.value });
+      } catch {
         this.nameBox.select();
         return;
       }
-      await this.engine.call("selectRange", { row: range[0], column: range[1], endRow: range[2], endColumn: range[3] });
-      this.grid.reveal(range[0], range[1]);
+      const [row, column] = this.engine.state.selection;
+      this.grid.reveal(row, column);
       this.grid.focus();
     });
     const functionButton = this.root.querySelector(".app__function-button");
@@ -1642,15 +1643,4 @@ export class WorkbookWindow {
     await storage.saveRecord(record);
     this.updateTitle();
   }
-}
-
-/** "B3" or "B3:D9" as [row1, column1, row2, column2], or null. */
-function parseReference(text) {
-  const match = /^\s*\$?([A-Za-z]{1,3})\$?(\d+)(?:\s*:\s*\$?([A-Za-z]{1,3})\$?(\d+))?\s*$/.exec(text);
-  if (!match) return null;
-  const column = (letters) => [...letters.toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;
-  const r1 = Number(match[2]) - 1, c1 = column(match[1]);
-  const r2 = match[4] ? Number(match[4]) - 1 : r1, c2 = match[3] ? column(match[3]) : c1;
-  if (r1 < 0 || r2 < 0) return null;
-  return [Math.min(r1, r2), Math.min(c1, c2), Math.max(r1, r2), Math.max(c1, c2)];
 }

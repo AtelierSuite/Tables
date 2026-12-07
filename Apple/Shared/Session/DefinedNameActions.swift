@@ -48,6 +48,22 @@ extension EditorState {
         return true
     }
 
+    /// Goes to what was typed in the name box: a name, or a place such as `B2:C4` or `Sheet2!A1`.
+    @discardableResult
+    func go(toPlace text: String, in workbook: Workbook) -> Bool {
+        let place = text.trimmingCharacters(in: .whitespaces)
+        guard let target = workbook.destination(ofLocation: place, from: activeSheet(in: workbook).id),
+              let sheet = workbook[target.sheet], !sheet.isChartSheet else { return false }
+        let box = target.range.normalized
+        guard sheet.contains(box.start) else { return false }
+        if activeSheetID != target.sheet { selectSheet(target.sheet, in: workbook) }
+        select(box.start, in: sheet)
+        let end = CellAddress(row: min(box.end.row, sheet.rowCount - 1), column: min(box.end.column, sheet.columnCount - 1))
+        if end != box.start { select(end, extending: true, in: sheet) }
+        scrollTarget = box.start
+        return true
+    }
+
     /// Where a name's scope is shown: "Workbook", or its sheet's name.
     static func scopeLabel(_ scope: Worksheet.ID?, in workbook: Workbook) -> String {
         guard let scope else { return String(localized: "Names.Scope.Workbook") }

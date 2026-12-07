@@ -8,6 +8,8 @@ struct FormulaBarView: View {
     @Bindable var state: EditorState
 
     @State private var isFocused = false
+    @State private var isGoingTo = false
+    @State private var goToText = ""
 
     private var activeSheet: Worksheet { state.activeSheet(in: workbook) }
     private var selectedCell: Cell { activeSheet[state.selectedAddress] }
@@ -32,12 +34,32 @@ struct FormulaBarView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(state.selection.a1)
-                .accessibilityIdentifier("addressBox")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(minWidth: 36, alignment: .leading)
-                .lineLimit(1)
+            Button {
+                goToText = ""
+                isGoingTo = true
+            } label: {
+                Text(state.selection.a1)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 36, alignment: .leading)
+                    .lineLimit(1)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("addressBox")
+            .accessibilityHint("GoTo.Title")
+            .alert("GoTo.Title", isPresented: $isGoingTo) {
+                TextField(state.selection.a1, text: $goToText)
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+                Button("GoTo.Go") {
+                    if state.editingAddress != nil { state.commitEditing(in: &workbook, then: nil) }
+                    state.go(toPlace: goToText, in: workbook)
+                }
+                Button("Cancel", role: .cancel) { /* The alert dismisses itself. */ }
+            } message: {
+                Text("GoTo.Message")
+            }
 
             Divider().frame(height: 24)
 
