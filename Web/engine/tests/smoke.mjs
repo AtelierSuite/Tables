@@ -196,6 +196,32 @@ test("lays tables out together on a canvas", () => {
   assert.equal(call("info").result.canvases.length, 0);
 });
 
+test("pastes an HTML table with its formatting, and values or formatting alone", () => {
+  call("new", { name: "Paste" });
+  call("selectRange", { row: 0, column: 0, endRow: 0, endColumn: 0 });
+  call("paste", { text: "7\tx", html: '<table><tr><td style="font-weight:bold">7</td><td>x</td></tr></table>' });
+  call("selectRange", { row: 0, column: 0, endRow: 0, endColumn: 0 });
+  let { state } = call("state");
+  assert.equal(state.style.bold, true);
+  assert.equal(state.editText, "7");
+  call("commit", { row: 1, column: 0, text: "=A1*2" });
+  call("selectRange", { row: 0, column: 0, endRow: 1, endColumn: 0 });
+  const copied = call("copy").result;
+  assert.ok(copied.html.startsWith("<table>"), copied.html);
+  call("selectRange", { row: 0, column: 2, endRow: 0, endColumn: 2 });
+  call("paste", { text: copied.text, part: "values" });
+  call("selectRange", { row: 1, column: 2, endRow: 1, endColumn: 2 });
+  state = call("state").state;
+  assert.equal(state.editText, "14");
+  call("selectRange", { row: 0, column: 2, endRow: 0, endColumn: 2 });
+  assert.equal(call("state").state.style.bold, false);
+  call("selectRange", { row: 0, column: 0, endRow: 0, endColumn: 0 });
+  call("copyFormat");
+  call("selectRange", { row: 0, column: 2, endRow: 1, endColumn: 2 });
+  call("pasteFormat");
+  assert.equal(call("state").state.style.bold, true);
+});
+
 for (const path of process.argv.slice(2)) {
   const name = path.split("/").pop();
   test(`opens ${name}`, () => {

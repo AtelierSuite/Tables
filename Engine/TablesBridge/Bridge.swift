@@ -179,10 +179,19 @@ final class Bridge {
 
         // Clipboard
         case "copy", "cut":
+            let html = session.clipboardHTML()
             let text = command == "cut" ? session.cutSelection() : session.copySelection()
             if r["package"] as? Bool == true { output = session.clipboardPackage() }
-            return ["text": text]
-        case "paste": session.paste(text: r["text"] as? String, package: payload)
+            var copied: [String: Any] = ["text": text]
+            if let html { copied["html"] = html }
+            return copied
+        case "paste":
+            let options = PasteOptions(
+                part: (r["part"] as? String).flatMap(PasteOptions.Part.init(rawValue:)) ?? .all,
+                transposes: r["transpose"] as? Bool ?? false, skipsBlanks: r["skipBlanks"] as? Bool ?? false)
+            session.paste(text: r["text"] as? String, html: r["html"] as? String, package: payload, options: options)
+        case "copyFormat": session.copyFormatting()
+        case "pasteFormat": session.pasteFormatting()
 
         // Fill and move
         case "fillTarget":

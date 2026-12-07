@@ -303,6 +303,13 @@ export class WorkbookWindow {
       cut: { label: t("CellMenu.Cut"), shortcut: shortcut("X"), enabled: hasDocument, run: () => this.grid.copy(true) },
       copy: { label: t("CellMenu.Copy"), shortcut: shortcut("C"), enabled: hasDocument, run: () => this.grid.copy(false) },
       paste: { label: t("CellMenu.Paste"), shortcut: shortcut("V"), enabled: hasDocument, run: () => this.grid.pasteFromClipboard() },
+      pasteValues: { label: t("PasteSpecial.Values"), enabled: hasDocument, run: () => this.grid.pasteFromClipboard({ part: "values" }) },
+      pasteFormulas: { label: t("PasteSpecial.Formulas"), enabled: hasDocument, run: () => this.grid.pasteFromClipboard({ part: "formulas" }) },
+      pasteFormats: { label: t("PasteSpecial.Formats"), enabled: hasDocument, run: () => this.grid.pasteFromClipboard({ part: "formats" }) },
+      pasteTransposed: { label: t("PasteSpecial.Transposed"), enabled: hasDocument, run: () => this.grid.pasteFromClipboard({ transpose: true }) },
+      pasteSkipBlanks: { label: t("PasteSpecial.SkipBlanks"), enabled: hasDocument, run: () => this.grid.pasteFromClipboard({ skipBlanks: true }) },
+      copyFormat: { label: t("Format.CopyFormatting"), enabled: formatting.styles, run: () => this.engine.call("copyFormat") },
+      pasteFormat: { label: t("Format.PasteFormatting"), enabled: formatting.styles, run: () => this.engine.call("pasteFormat") },
       clear: { label: t("Mac.Menu.ClearContents"), enabled: hasDocument, run: () => this.engine.call("clear") },
       selectAll: { label: t("Mac.Menu.SelectAll"), shortcut: shortcut("A"), enabled: hasDocument, run: () => this.engine.call("selectAll") },
       edit: { label: t("CellMenu.Edit"), enabled: hasDocument, run: () => this.grid.beginEdit() },
@@ -415,7 +422,7 @@ export class WorkbookWindow {
     const appearance = readSetting("appearance", "");
     const menus = [
       { label: t("Mac.Menu.File"), get items() { return self.fileMenu(); } },
-      { label: t("Mac.Menu.Edit"), get items() { return self.items("undo", "redo", "-", "cut", "copy", "paste", "clear", "selectAll"); } },
+      { label: t("Mac.Menu.Edit"), get items() { return [...self.items("undo", "redo", "-", "cut", "copy", "paste"), self.pasteSpecialMenu(), ...self.items("copyFormat", "pasteFormat", "-", "clear", "selectAll")]; } },
       { label: t("Mac.Menu.Insert"), get items() {
         return [
           ...self.items("insertRowAbove", "insertRowBelow", "insertColumnBefore", "insertColumnAfter", "-", "addRow", "addColumn", "-", "newSheet", "newTable"),
@@ -545,6 +552,10 @@ export class WorkbookWindow {
     return this.engine.call("border", { preset, style: lineStyle, color });
   }
 
+  pasteSpecialMenu() {
+    return { label: t("PasteSpecial.Menu"), submenu: this.items("pasteValues", "pasteFormulas", "pasteFormats", "pasteTransposed", "pasteSkipBlanks") };
+  }
+
   contextMenu(kind, hit) {
     if (!this.document) return null;
     if (kind === "table") return this.tableMenu(hit.id);
@@ -552,6 +563,8 @@ export class WorkbookWindow {
     if (kind === "cell") {
       return [
         ...clipboard,
+        this.pasteSpecialMenu(),
+        ...this.items("copyFormat", "pasteFormat"),
         { separator: true },
         ...this.items("insertRowAbove", "insertRowBelow", "insertColumnBefore", "insertColumnAfter"),
         { label: t("CellMenu.InsertCells"), submenu: this.items("insertCellsRight", "insertCellsDown") },

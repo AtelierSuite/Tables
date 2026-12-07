@@ -27,7 +27,7 @@ extension WebSession {
     }
 
     /// Pastes cells another window copied. False when `package` isn't such a copy.
-    func paste(package: Data) -> Bool {
+    func paste(package: Data, options: PasteOptions = PasteOptions()) -> Bool {
         guard let copied = try? XLSXReader.workbook(from: package), let sheet = copied.sheets.first else { return false }
         let numbers = sheet.name.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
         guard numbers.count == 4, numbers[2] > 0, numbers[3] > 0, numbers[2] * numbers[3] <= Self.cellLimit else { return false }
@@ -38,13 +38,13 @@ extension WebSession {
                 return sheet.contains(address) ? sheet[address] : Cell()
             }
         }
-        paste(cells: cells, from: origin)
+        paste(cells: cells, from: origin, options: options)
         return true
     }
 
-    func paste(text: String?, package: Data?) {
+    func paste(text: String?, html: String?, package: Data?, options: PasteOptions) {
         let isOwn = clipboard?.isEmpty == false && (text == nil || text == clipboardText)
-        if !isOwn, let package, paste(package: package) { return }
-        paste(text: text)
+        if !isOwn, let package, paste(package: package, options: options) { return }
+        paste(text: text, html: html, options: options)
     }
 }

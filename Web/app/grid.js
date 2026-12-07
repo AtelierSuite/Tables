@@ -1830,7 +1830,8 @@ export class GridView extends EventTarget {
       if (!handles()) return;
       event.preventDefault();
       const text = event.clipboardData?.getData("text/plain") ?? "";
-      this.engine.call("paste", { text });
+      const html = event.clipboardData?.getData("text/html") ?? "";
+      this.engine.call("paste", html ? { text, html } : { text });
     });
   }
 
@@ -1840,7 +1841,10 @@ export class GridView extends EventTarget {
     const text = result.then((r) => r.text);
     // ClipboardItem with a promise keeps the user's gesture in Safari while the worker answers.
     if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
-      const item = new ClipboardItem({ "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })) });
+      const item = new ClipboardItem({
+        "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })),
+        "text/html": result.then((r) => new Blob([r.html ?? ""], { type: "text/html" })),
+      });
       navigator.clipboard.write([item]).catch(() => text.then((t) => navigator.clipboard.writeText?.(t)).catch(() => {}));
     } else {
       text.then((t) => navigator.clipboard?.writeText?.(t)).catch(() => {});
@@ -1849,14 +1853,22 @@ export class GridView extends EventTarget {
   }
 
   /** Pastes from the system clipboard, for the menu command (keyboard paste uses the paste event). */
-  async pasteFromClipboard() {
+  async pasteFromClipboard(options = {}) {
     let text = null;
+    let html = null;
     try {
-      text = await navigator.clipboard.readText();
+      if (navigator.clipboard.read) {
+        for (const item of await navigator.clipboard.read()) {
+          if (text == null && item.types.includes("text/plain")) text = await (await item.getType("text/plain")).text();
+          if (html == null && item.types.includes("text/html")) html = await (await item.getType("text/html")).text();
+        }
+      } else {
+        text = await navigator.clipboard.readText();
+      }
     } catch {
       // Without permission, paste what this window last copied.
     }
-    await this.engine.call("paste", text == null ? {} : { text });
+    await this.engine.call("paste", { ...options, ...(text == null ? {} : { text }), ...(html ? { html } : {}) });
   }
 
   // MARK: - Context menus
