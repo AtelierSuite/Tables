@@ -887,6 +887,35 @@ public sealed partial class MainWindow : Window
         ("csv", "Web.FileType.CSV"), ("tsv", "Web.FileType.TSV"),
     ];
 
+    /// Kinds that are read but never written: one opens as a new workbook.
+    static readonly string[] ImportedTypes = ["xltx", "xltm", "ods", "xls"];
+
+    /// Asks for the password a locked workbook opens with; null when given up on.
+    async Task<string?> AskPassword(string name, bool wasWrong)
+    {
+        var field = new PasswordBox { PlaceholderText = Loc.T("Protection.Password") };
+        var panel = new StackPanel { Spacing = 12 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = Loc.T(wasWrong ? "Password.Open.Wrong" : "Password.Open.Message"), TextWrapping = TextWrapping.Wrap,
+        });
+        panel.Children.Add(field);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot, Title = Loc.T("Password.Open.Title").Replace("%@", name), Content = panel,
+            PrimaryButtonText = Loc.T("Password.Open.Confirm"), CloseButtonText = Loc.T("Common.Cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        try
+        {
+            return await dialog.ShowAsync() == ContentDialogResult.Primary ? field.Password : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     /// Whether the document can go: it has no changes, they were saved, or the user chose to lose them.
     async Task<bool> ConfirmDiscard()
     {
@@ -944,6 +973,7 @@ public sealed partial class MainWindow : Window
         var picker = new FileOpenPicker();
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
         foreach (var (format, _) in FileTypes) picker.FileTypeFilter.Add("." + format);
+        foreach (var format in ImportedTypes) picker.FileTypeFilter.Add("." + format);
         var file = await picker.PickSingleFileAsync();
         if (file != null) await Open(file.Path);
         grid.FocusGrid();
@@ -961,11 +991,20 @@ public sealed partial class MainWindow : Window
             await ShowMessage(error.Message);
             return;
         }
-        var result = await engine.Call("open", new JsonObject { ["name"] = Path.GetFileName(path) }, bytes);
-        if (!result.Ok)
+        string? password = null;
+        EngineResult result;
+        while (true)
         {
-            await ShowMessage(result.Error ?? "");
-            return;
+            result = await engine.Call("open", new JsonObject { ["name"] = Path.GetFileName(path), ["password"] = password }, bytes);
+            if (!result.Ok)
+            {
+                await ShowMessage(result.Error ?? "");
+                return;
+            }
+            if (result.Result.ValueKind != JsonValueKind.Object || !result.Result.TryGetProperty("locked", out var locked)
+                || !locked.GetBoolean()) break;
+            password = await AskPassword(Path.GetFileName(path), result.Result.GetProperty("wrong").GetBoolean());
+            if (password == null) return;
         }
         documentPath = path;
         NoteRecent(path);
