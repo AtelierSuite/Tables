@@ -346,15 +346,17 @@ public enum ODSReader {
     /// A cell's paragraphs, one to a line, without the note that may sit beside them.
     private static func text(of element: XMLElement) -> String {
         func flatten(_ node: XMLElement) -> String {
-            // XMLLite keeps an element's text apart from its children, so mixed
-            // content is read as the text followed by what the children hold.
-            var out = node.text
-            for child in node.children {
-                switch child.name {
-                case "s": out += String(repeating: " ", count: count(child.attribute("c"), atMost: 32_767))
-                case "tab": out += "\t"
-                case "line-break": out += "\n"
-                default: out += flatten(child)
+            var out = ""
+            for piece in node.pieces {
+                switch piece {
+                case .text(let text): out += text
+                case .element(let child):
+                    switch child.name {
+                    case "s": out += String(repeating: " ", count: count(child.attribute("c"), atMost: 32_767))
+                    case "tab": out += "\t"
+                    case "line-break": out += "\n"
+                    default: out += flatten(child)
+                    }
                 }
             }
             return out
@@ -365,7 +367,8 @@ public enum ODSReader {
     /// `2024-01-15` or `2024-01-15T18:30:00` as a serial, and whether it names a time.
     private static func serial(ofDate text: String) -> (Double, Bool)? {
         let parts = text.split(separator: "T", maxSplits: 1)
-        let day = parts[0].split(separator: "-").compactMap { Int($0) }
+        guard let date = parts.first else { return nil }
+        let day = date.split(separator: "-").compactMap { Int($0) }
         guard day.count == 3 else { return nil }
         var serial = FormulaDates.serial(year: day[0], month: day[1], day: day[2])
         guard parts.count > 1 else { return (serial, false) }

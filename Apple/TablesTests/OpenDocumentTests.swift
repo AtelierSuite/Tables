@@ -142,3 +142,19 @@ struct OpenDocumentTests {
         #expect(!ODSReader.isSpreadsheet(["[Content_Types].xml": Data(), "content.xml": Data()]))
     }
 }
+
+    @Test("Text between spans keeps its place")
+    func mixedText() throws {
+        let data = try package("""
+        <table:table table:name="T"><table:table-row>\
+        <table:table-cell office:value-type="string"><text:p>a<text:span>b</text:span>c<text:s text:c="2"/>d\
+        <text:span>e<text:line-break/>f</text:span></text:p></table:table-cell>\
+        <table:table-cell office:value-type="string" office:date-value=""><text:p><text:span>x</text:span>y</text:p></table:table-cell>\
+        <table:table-cell office:value-type="date" office:date-value=""/>\
+        </table:table-row></table:table>
+        """)
+        let sheet = try ODSReader.workbook(from: data).sheets[0]
+        #expect(sheet[at("A1")].value == .text("abc  de\nf"))
+        #expect(sheet[at("B1")].value == .text("xy"))
+        #expect(sheet.cells[at("C1")] == nil)
+    }

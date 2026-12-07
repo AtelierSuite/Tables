@@ -19,6 +19,35 @@ public final class XMLElement {
     public private(set) var children: [XMLElement] = []
     public private(set) var text: String = ""
     public weak var parent: XMLElement?
+    /// For an element whose text runs between its children, how many UTF-8
+    /// bytes of `text` came before each child. Nil where the two don't mix,
+    /// and once the children are rearranged.
+    private var textBreaks: [Int]?
+
+    /// A run of an element's text, or one of its children.
+    public enum Piece {
+        case text(String)
+        case element(XMLElement)
+    }
+
+    /// The element's text and children in the order the file had them.
+    public var pieces: [Piece] {
+        guard let textBreaks, textBreaks.count == children.count else {
+            return (text.isEmpty ? [] : [.text(text)]) + children.map(Piece.element)
+        }
+        let bytes = Array(text.utf8)
+        var pieces: [Piece] = []
+        var last = 0
+        for (child, offset) in zip(children, textBreaks) {
+            if offset > last, offset <= bytes.count {
+                pieces.append(.text(String(decoding: bytes[last..<offset], as: UTF8.self)))
+                last = offset
+            }
+            pieces.append(.element(child))
+        }
+        if last < bytes.count { pieces.append(.text(String(decoding: bytes[last...], as: UTF8.self))) }
+        return pieces
+    }
 
     public convenience init(name: String, attributes: [String: String]) {
         self.init(name: name, qualifiedName: name, attributes: attributes, qualifiedAttributes: attributes)
@@ -52,10 +81,17 @@ public final class XMLElement {
 
     fileprivate func appendChild(_ child: XMLElement) {
         child.parent = self
+        if textBreaks != nil || !text.isEmpty {
+            if textBreaks == nil { textBreaks = Array(repeating: 0, count: children.count) }
+            textBreaks?.append(text.utf8.count)
+        }
         children.append(child)
     }
 
     fileprivate func appendText(_ value: String) {
+        if textBreaks == nil, !children.isEmpty, !value.isEmpty {
+            textBreaks = Array(repeating: text.utf8.count, count: children.count)
+        }
         text += value
     }
 
@@ -82,10 +118,12 @@ public final class XMLElement {
 
     public func insertChild(_ child: XMLElement, at index: Int) {
         child.parent = self
+        textBreaks = nil
         children.insert(child, at: min(max(index, 0), children.count))
     }
 
     public func removeChild(_ child: XMLElement) {
+        textBreaks = nil
         children.removeAll { $0 === child }
     }
 
@@ -96,6 +134,7 @@ public final class XMLElement {
     }
 
     public func setText(_ value: String) {
+        textBreaks = nil
         text = value
     }
 
@@ -103,6 +142,7 @@ public final class XMLElement {
     public func reorderChildren(_ ordered: [XMLElement]) {
         let kept = ordered.filter { candidate in children.contains { $0 === candidate } }
         let rest = children.filter { child in !kept.contains { $0 === child } }
+        textBreaks = nil
         children = kept + rest
     }
 
