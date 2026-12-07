@@ -1268,8 +1268,8 @@ export class GridView extends EventTarget {
     const result = await this.engine.call("cycleReference", { text: input.value, caret: input.selectionEnd });
     if (!result) return;
     input.value = result.text;
-    input.dispatchEvent(new Event("input"));
     input.setSelectionRange(result.caret, result.caret);
+    input.dispatchEvent(new Event("input"));
   }
 
   async commitEdit(advance = "down") {
