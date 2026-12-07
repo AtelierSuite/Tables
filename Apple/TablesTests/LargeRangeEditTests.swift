@@ -136,6 +136,21 @@ struct LargeRangeEditTests {
         #expect(texts(["B2", "B3"], in: filled) == ["Bob", "Cy"])
     }
 
+    @Test("Subtotals over whole columns total the rows that are filled")
+    func subtotals() throws {
+        var book = Workbook(sheets: [sheet(["A1": "City", "B1": "Amount", "A2": "Osaka", "B2": "1", "A3": "Tokyo", "B3": "2"])])
+        let added = try book.addSubtotals(
+            in: columns(0, 1), on: book.sheets[0].id, atEachChangeIn: 0, function: .sum, columns: [1],
+            label: { "\($0) Total" }, grandTotalLabel: "Grand Total")
+        #expect(added == 0)
+        book.sheets[0].rowCount = 1_000
+        let fitted = try book.addSubtotals(
+            in: columns(0, 1), on: book.sheets[0].id, atEachChangeIn: 0, function: .sum, columns: [1],
+            label: { "\($0) Total" }, grandTotalLabel: "Grand Total")
+        #expect(fitted == 3)
+        #expect(texts(["A3", "A5", "A6"], in: book.sheets[0]) == ["Osaka Total", "Tokyo Total", "Grand Total"])
+    }
+
     @Test("Consolidating whole columns reads the rows that are filled")
     func consolidates() {
         var book = Workbook(sheets: [sheet(["A1": "Osaka", "B1": "1", "A2": "Tokyo", "B2": "2", "A3": "Osaka", "B3": "5"])])

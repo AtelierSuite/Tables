@@ -53,8 +53,8 @@ extension EditorState {
         let index = activeIndex(in: workbook)
         let added: Int
         do {
-            added = try workbook.sheets[index].addSubtotals(
-                in: range, atEachChangeIn: column, function: function, columns: columns,
+            added = try workbook.addSubtotals(
+                in: range, on: workbook.sheets[index].id, atEachChangeIn: column, function: function, columns: columns,
                 label: { String(format: String(localized: "Subtotals.Total"), $0) },
                 grandTotalLabel: String(localized: "Subtotals.GrandTotal"))
         } catch {
