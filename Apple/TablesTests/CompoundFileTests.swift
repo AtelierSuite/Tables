@@ -74,4 +74,22 @@ struct CompoundFileTests {
         put(0, at: 512 + 508, in: &bytes)
         #expect(throws: (any Error).self) { try CompoundFile(data: Data(bytes)) }
     }
+
+    @Test("Streams that claim the same sectors over and over are refused")
+    func aliasedStreams() throws {
+        var bytes = try sample()
+        func entries(named matches: (String) -> Bool) -> [Int] {
+            stride(from: 512, to: bytes.count - 127, by: 128).filter { offset in
+                let length = Int(ByteReader.uint16(bytes, offset + 64))
+                guard (4...64).contains(length), bytes[offset + 66] == 2 else { return false }
+                let units = stride(from: 0, to: length - 2, by: 2).map { ByteReader.uint16(bytes, offset + $0) }
+                return matches(String(decoding: units, as: UTF16.self))
+            }
+        }
+        let big = try #require(entries { $0 == "Big" }.first)
+        let small = entries { $0.hasPrefix("S") }
+        #expect(small.count == 12)
+        for offset in small { bytes.replaceSubrange((offset + 116)..<(offset + 128), with: bytes[(big + 116)..<(big + 128)]) }
+        #expect(throws: (any Error).self) { try CompoundFile(data: Data(bytes)) }
+    }
 }

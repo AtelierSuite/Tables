@@ -306,6 +306,11 @@ private struct Parser {
             let child = entries[Int(index)]
             switch CompoundFile.EntryType(rawValue: child.type) {
             case .stream:
+                // Streams share no sectors, so together they are no larger than the file.
+                read += try length(child.size)
+                guard read <= bytes.count else {
+                    throw Error(message: "The compound file's streams overlap.")
+                }
                 storage.streams.append(CompoundFile.Stream(name: child.name, data: try readStream(child)))
             case .storage:
                 storage.storages.append(
