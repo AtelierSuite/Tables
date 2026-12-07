@@ -470,6 +470,40 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         edit { $0.insertChart(kind, in: &$1) }
     }
 
+    @objc func insertShape(_ sender: Any?) {
+        guard let raw = representedString(sender), let kind = DrawingShape.Kind(rawValue: raw) else { return }
+        edit { $0.insertShape(kind, in: &$1) }
+    }
+
+    @objc func insertPicture(_ sender: Any?) {
+        guard let window = view.window else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            let data = (try? Data(contentsOf: url)) ?? Data()
+            self?.edit { $0.insertPicture(data, in: &$1) }
+        }
+    }
+
+    @objc func formatObject(_ sender: Any?) {
+        guard let document else { return }
+        let state = document.state
+        state.beginEditingDrawing(in: document.workbook)
+        guard let id = state.editingDrawing,
+              let anchor = document.activeSheet.preservedDrawingAnchors.first(where: { $0.id == id }) else { return }
+        weak var sheet: NSViewController?
+        let host = NSHostingController(rootView: DrawingPanel(anchor: anchor) { [weak self, weak document] edit in
+            document?.edit { state.finishEditingDrawing(edit, in: &$0) }
+            document?.notify()
+            if let sheet { self?.dismiss(sheet) }
+        })
+        host.sizingOptions = .preferredContentSize
+        sheet = host
+        presentAsSheet(host)
+    }
+
     @objc func editChart(_ sender: Any?) {
         guard let document else { return }
         let state = document.state
@@ -826,6 +860,12 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
             return isCells && state.canUngroupSelection(.column, in: document.workbook)
         case #selector(insertChart(_:)):
             return isCells && !document.isPlainText && !document.isNumbers
+        case #selector(insertShape(_:)), #selector(insertPicture(_:)):
+            return isCells && !document.isPlainText && !document.isNumbers
+        case #selector(formatObject(_:)):
+            return state.selectedDrawingLocation(in: document.workbook).map {
+                document.workbook.sheets[$0.sheet].preservedDrawingAnchors[$0.drawing].isEditable
+            } ?? false
         case #selector(editChart(_:)):
             return state.selectedChartID != nil || (sheet.isChartSheet && !sheet.charts.isEmpty)
         case #selector(moveChartToNewSheet(_:)):

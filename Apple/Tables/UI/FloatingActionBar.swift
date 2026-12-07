@@ -78,6 +78,9 @@ struct FloatingActionBar: View {
                     }
                     panelAction("function", label: "Panel.Functions.Title", panel: .functions)
                     insertChartMenu
+                    if state.allowsFreezingPanes {
+                        InsertObjectMenu(workbook: $workbook, state: state)
+                    }
                     // Here rather than in the navigation bar, which on iPhone
                     // has no room for it beside Undo and Redo.
                     if let showMacros {
@@ -128,10 +131,17 @@ struct FloatingActionBar: View {
 
     /// What can be done to the picture or other kept object that is picked out.
     private var drawingGroup: some View {
-        let isPicture = state.selectedDrawingLocation(in: workbook).map {
-            workbook.sheets[$0.sheet].preservedDrawingAnchors[$0.drawing].picture != nil
-        } ?? false
+        let anchor = state.selectedDrawingLocation(in: workbook).map {
+            workbook.sheets[$0.sheet].preservedDrawingAnchors[$0.drawing]
+        }
+        let isPicture = anchor?.picture != nil
         return group {
+            if anchor?.isEditable == true {
+                action("slider.horizontal.3", isOn: false, label: "Object.Format") {
+                    state.beginEditingDrawing(in: workbook)
+                }
+                .accessibilityIdentifier("formatObject")
+            }
             action("trash", isOn: false, label: isPicture ? "Picture.Menu.Delete" : "Drawing.Menu.Delete") {
                 state.deleteSelectedDrawing(in: &workbook)
             }

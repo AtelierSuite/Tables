@@ -153,6 +153,17 @@ enum MainMenu {
         }
         menu.addItem(submenu(charts))
         menu.addItem(item(String(localized: "Toolbar.EditChart"), #selector(WorkbookViewController.editChart(_:))))
+        menu.addItem(item(String(localized: "Mac.Menu.InsertPicture"),
+                          #selector(WorkbookViewController.insertPicture(_:))))
+        let shapes = NSMenu(title: String(localized: "Mac.Menu.InsertShape"))
+        for kind in DrawingShape.Kind.allCases {
+            let entry = item(kind.label, #selector(WorkbookViewController.insertShape(_:)))
+            entry.representedObject = kind.rawValue
+            entry.image = NSImage(systemSymbolName: kind.symbolName, accessibilityDescription: nil)
+            shapes.addItem(entry)
+        }
+        menu.addItem(submenu(shapes))
+        menu.addItem(item(String(localized: "Object.Format"), #selector(WorkbookViewController.formatObject(_:))))
         let functions = NSMenu(title: String(localized: "Toolbar.InsertFunction"))
         for name in ["SUM", "AVERAGE", "COUNT", "MIN", "MAX"] {
             let entry = item(name, #selector(WorkbookViewController.insertFunction(_:)))

@@ -139,6 +139,8 @@ final class EditorState {
     var isEditingCellRules = false
     /// The PivotTable whose fields are being edited, where that is shown as a sheet.
     var editingPivotTable: PivotTable.ID?
+    /// The picture or shape being formatted, where that is shown as a sheet.
+    var editingDrawing: PreservedDrawingAnchor.ID?
     /// Delimited text and Numbers documents have nowhere to keep grouped
     /// rows and columns either.
     var allowsOutlines: Bool { allowsFreezingPanes }

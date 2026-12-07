@@ -7,6 +7,30 @@ import TablesEngine
 ///
 /// Colours go through the same adaptation as cell fills and text, so a box
 /// of black text stays readable on a dark sheet.
+extension DrawingShape.Kind {
+    var label: String {
+        switch self {
+        case .rectangle: String(localized: "Shape.Kind.Rectangle")
+        case .roundedRectangle: String(localized: "Shape.Kind.RoundedRectangle")
+        case .ellipse: String(localized: "Shape.Kind.Oval")
+        case .line: String(localized: "Shape.Kind.Line")
+        case .arrow: String(localized: "Shape.Kind.Arrow")
+        case .textBox: String(localized: "Shape.Kind.TextBox")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .rectangle: "rectangle"
+        case .roundedRectangle: "app"
+        case .ellipse: "oval"
+        case .line: "line.diagonal"
+        case .arrow: "line.diagonal.arrow"
+        case .textBox: "character.textbox"
+        }
+    }
+}
+
 struct DrawingShapeView: View, Equatable {
     let shape: DrawingShape
     var zoom: Double = 1

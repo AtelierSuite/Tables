@@ -1072,15 +1072,18 @@ final class GridView: NSView, NSTextFieldDelegate {
                 if let shape {
                     (view.content as? ShapeContentView)?.show(shape, zoom: metrics.zoom)
                 } else {
-                    (view.content as? PictureContentView)?.show(image, isChart: anchor.isChart)
+                    (view.content as? PictureContentView)?.show(
+                        image, isChart: anchor.isChart, rotation: anchor.picture?.rotation ?? 0)
                 }
                 view.configure(frame: frame, isSelected: state.selectedDrawingID == anchor.id,
                                isMovable: !anchor.locks.noMove, isResizable: !anchor.locks.noResize,
                                keepsAspectRatio: anchor.locks.noChangeAspect)
                 view.onSelect = { [weak self] in self?.selectObject(drawing: anchor.id) }
                 view.onCommit = { [weak self] frame in self?.moveObject(drawing: anchor.id, to: frame) }
-                view.onDoubleClick = {}
-                view.menu = nil
+                view.onDoubleClick = { [weak self] in
+                    NSApp.sendAction(#selector(WorkbookViewController.formatObject(_:)), to: nil, from: self)
+                }
+                view.menu = anchor.isEditable ? self.objectMenu() : nil
             })
         }
         return objects
@@ -1105,6 +1108,15 @@ final class GridView: NSView, NSTextFieldDelegate {
         } else if let drawing {
             document.edit { state.moveDrawing(drawing, to: unzoomed, in: &$0) }
         }
+    }
+
+    private func objectMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(MainMenu.item(String(localized: "Object.Format"),
+                                   #selector(WorkbookViewController.formatObject(_:))))
+        menu.addItem(.separator())
+        menu.addItem(MainMenu.item(String(localized: "Mac.Menu.Delete"), #selector(NSText.delete(_:))))
+        return menu
     }
 
     private func chartMenu() -> NSMenu {

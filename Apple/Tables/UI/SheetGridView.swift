@@ -1611,6 +1611,12 @@ struct SheetGridView: View {
             }
             .frame(width: size.width, height: size.height)
         } menu: {
+            if anchor.isEditable {
+                Button("Object.Format", systemImage: "slider.horizontal.3") {
+                    state.selectDrawing(anchor.id)
+                    state.beginEditingDrawing(in: workbook)
+                }
+            }
             Button(image != nil ? "Picture.Menu.Delete" : "Drawing.Menu.Delete", systemImage: "trash", role: .destructive) {
                 state.selectDrawing(anchor.id)
                 state.deleteSelectedDrawing(in: &workbook)
