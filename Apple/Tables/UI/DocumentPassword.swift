@@ -20,6 +20,8 @@ struct DocumentPassword: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .accessibilityHidden(isLocked)
+            .allowsHitTesting(!isLocked)
             .overlay { if isLocked { lock } }
             .alert("Password.Set.Title", isPresented: $isSetting) {
                 SecureField("Password.Set.Placeholder", text: $first)
@@ -63,6 +65,10 @@ struct DocumentPassword: ViewModifier {
                 .frame(maxWidth: 320)
                 .focused($isFocused)
                 .submitLabel(.go)
+                #if os(iOS)
+                // Not a login: keeps the system from offering to save it.
+                .textContentType(.oneTimeCode)
+                #endif
                 .onSubmit(open)
                 .accessibilityIdentifier("openPassword")
             Button("Password.Open.Confirm", action: open)
