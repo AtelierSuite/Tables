@@ -873,6 +873,7 @@ final class GridView: NSView, NSTextFieldDelegate {
         document.notify()
         if let textView = editor.currentEditor() as? NSTextView {
             FormulaAutocomplete.textDidChange(in: textView, document: document)
+            FormulaAutocomplete.completeFromColumn(in: textView, document: document)
         }
     }
 

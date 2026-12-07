@@ -304,6 +304,16 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         document.notify()
     }
 
+    @objc func flashFill(_ sender: Any?) {
+        guard let document else { return }
+        if document.state.editingAddress != nil { grid.commitEditing(then: nil) }
+        edit { $0.flashFill(in: &$1) }
+    }
+
+    @objc func toggleAutoComplete(_ sender: Any?) {
+        EditorState.isAutoCompleteEnabled.toggle()
+    }
+
     @objc func showRemoveDuplicatesPanel(_ sender: Any?) {
         guard let document else { return }
         if document.state.editingAddress != nil { grid.commitEditing(then: nil) }
@@ -689,6 +699,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         case #selector(freezeFirstColumn(_:)):
             menuItem.state = sheet.frozenRows == 0 && sheet.frozenColumns == 1 ? .on : .off
         case #selector(toggleFilter(_:)): menuItem.state = sheet.autoFilter != nil ? .on : .off
+        case #selector(toggleAutoComplete(_:)): menuItem.state = EditorState.isAutoCompleteEnabled ? .on : .off
         case #selector(toggleGridLines(_:)): menuItem.state = sheet.showsGridLines ? .on : .off
         case #selector(toggleHeadings(_:)): menuItem.state = sheet.showsHeadings ? .on : .off
         case #selector(toggleZeros(_:)): menuItem.state = sheet.showsZeros ? .on : .off

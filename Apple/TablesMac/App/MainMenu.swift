@@ -112,6 +112,8 @@ enum MainMenu {
         menu.addItem(item(String(localized: "Mac.Menu.ClearContents"),
                           #selector(WorkbookViewController.clearContents(_:))))
         menu.addItem(.separator())
+        menu.addItem(item(String(localized: "Settings.AutoComplete"), #selector(WorkbookViewController.toggleAutoComplete(_:))))
+        menu.addItem(.separator())
         let find = NSMenu(title: String(localized: "Toolbar.Find"))
         find.addItem(findItem(String(localized: "Mac.Menu.Find"), .showFindPanel, "f"))
         find.addItem(findItem(String(localized: "Mac.Menu.FindNext"), .next, "g"))
@@ -275,6 +277,7 @@ enum MainMenu {
             entry.representedObject = panel.rawValue
             menu.addItem(entry)
         }
+        menu.addItem(item(String(localized: "Toolbar.FlashFill"), #selector(WorkbookViewController.flashFill(_:)), "e", [.control]))
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "Mac.Menu.Filter"), #selector(WorkbookViewController.toggleFilter(_:)),
                           "l", [.command, .shift]))

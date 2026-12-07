@@ -25,6 +25,22 @@ enum FormulaAutocomplete {
         isCompleting = false
     }
 
+    /// After the text changed outside a formula: puts in the rest of the
+    /// column entry the typing starts, selected so typing on replaces it.
+    static func completeFromColumn(in textView: NSTextView, document: WorkbookDocument) {
+        guard !isCompleting, !textView.hasMarkedText(), !document.state.isEnteringFormula,
+              let event = NSApp.currentEvent, event.type == .keyDown,
+              let typed = event.characters?.unicodeScalars.last, !CharacterSet.controlCharacters.contains(typed),
+              !(0xF700...0xF8FF).contains(typed.value), typed.value != 0x7F else { return }
+        let length = (textView.string as NSString).length
+        guard textView.selectedRange() == NSRange(location: length, length: 0),
+              let suffix = document.state.completionSuffix(for: textView.string, in: document.workbook) else { return }
+        isCompleting = true
+        textView.insertText(suffix, replacementRange: NSRange(location: length, length: 0))
+        textView.setSelectedRange(NSRange(location: length, length: (suffix as NSString).length))
+        isCompleting = false
+    }
+
     /// What the list shows for the word the text system found. Its idea of a
     /// word stops at a period, where a name's does not, so the part of a
     /// suggestion before the text system's word is left off.

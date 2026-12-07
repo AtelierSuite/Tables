@@ -20,6 +20,8 @@ struct FormulaTextField: UIViewRepresentable {
     var onTab: ((_ backwards: Bool) -> Void)?
     /// True while the multi-line editor is taking over, when losing the caret is not the edit ending.
     var isBeingReplaced: () -> Bool = { false }
+    /// What finishes the typed text, shown selected after it so typing on replaces it.
+    var completion: (String) -> String? = { _ in nil }
     var onSubmit: () -> Void
 
     func makeUIView(context: Context) -> ReferenceCapsuleTextField {
@@ -43,6 +45,7 @@ struct FormulaTextField: UIViewRepresentable {
         field.spellCheckingType = isPlainInput ? .no : .default
 
         if field.text != text {
+            context.coordinator.typed = text
             Self.style(field, text: text, font: font)
             // Text arriving from outside is a reference pointed at on the grid;
             // the next keystroke belongs after it.
@@ -120,11 +123,25 @@ struct FormulaTextField: UIViewRepresentable {
             self.parent = parent
         }
 
+        var typed = ""
+
         @objc func textChanged(_ field: ReferenceCapsuleTextField) {
-            let text = field.text ?? ""
+            var text = field.text ?? ""
             // Restyling mid-composition would commit half-converted kana.
             if field.markedTextRange == nil {
-                FormulaTextField.style(field, text: text, font: parent.font)
+                let grew = text.count > typed.count && text.hasPrefix(typed)
+                typed = text
+                if grew, let caret = field.selectedTextRange, caret.isEmpty, caret.end == field.endOfDocument,
+                   let suffix = parent.completion(text), !suffix.isEmpty {
+                    let length = (text as NSString).length
+                    text += suffix
+                    FormulaTextField.style(field, text: text, font: parent.font)
+                    if let start = field.position(from: field.beginningOfDocument, offset: length) {
+                        field.selectedTextRange = field.textRange(from: start, to: field.endOfDocument)
+                    }
+                } else {
+                    FormulaTextField.style(field, text: text, font: parent.font)
+                }
             }
             parent.text = text
         }

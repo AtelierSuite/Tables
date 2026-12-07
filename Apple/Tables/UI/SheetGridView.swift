@@ -1627,7 +1627,8 @@ struct SheetGridView: View {
                         onTab: { backwards in
                             state.commitEditing(in: &workbook, then: backwards ? .left : .right, keepingEditor: true)
                         },
-                        isBeingReplaced: { state.editingAddress != nil && state.editingText.contains("\n") }
+                        isBeingReplaced: { state.editingAddress != nil && state.editingText.contains("\n") },
+                        completion: { state.completionSuffix(for: $0, in: workbook) }
                     ) {
                         // A finished formula stays put so its result can be checked.
                         state.commitEditing(in: &workbook, then: state.isEnteringFormula ? nil : .down, keepingEditor: true)

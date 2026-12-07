@@ -536,6 +536,13 @@ struct WorkbookView: View {
                         state.presentedPanel = .scenarios
                     }
                     .accessibilityIdentifier("scenarios")
+                    Button("Toolbar.FlashFill", systemImage: "bolt") {
+                        state.flashFill(in: &document.workbook)
+                    }
+                    .accessibilityIdentifier("flashFill")
+                    Toggle("Settings.AutoComplete", systemImage: "text.cursor", isOn: Binding(
+                        get: { EditorState.isAutoCompleteEnabled }, set: { EditorState.isAutoCompleteEnabled = $0 }))
+                        .accessibilityIdentifier("autoComplete")
                     if state.allowsInsertingAndDeleting {
                         Button("Toolbar.RemoveDuplicates", systemImage: "rectangle.on.rectangle.slash") {
                             state.presentedPanel = .removeDuplicates

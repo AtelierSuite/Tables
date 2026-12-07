@@ -101,6 +101,7 @@ final class FormulaBar: NSView, NSTextFieldDelegate {
         document.notify()
         if let textView = formulaField.currentEditor() as? NSTextView {
             FormulaAutocomplete.textDidChange(in: textView, document: document)
+            FormulaAutocomplete.completeFromColumn(in: textView, document: document)
         }
     }
 
