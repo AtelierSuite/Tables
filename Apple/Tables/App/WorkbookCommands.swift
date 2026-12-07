@@ -31,12 +31,24 @@ struct WorkbookCommands: Commands {
         state?.presentedPanel = panel
     }
 
-    /// While text is being typed, cut, copy and paste are the text's.
+    /// Whether cut, copy, paste and Select All are the sheet's. They are the
+    /// text's while any is being typed, in a cell or in a field of a panel,
+    /// an alert or the lock screen, and a panel's own while one is up.
+    static func actsOnSheet(hasWorkbook: Bool, isEditing: Bool, hasPanel: Bool, isTextFocused: Bool) -> Bool {
+        hasWorkbook && !isEditing && !hasPanel && !isTextFocused
+    }
+
+    private var actsOnSheet: Bool {
+        Self.actsOnSheet(
+            hasWorkbook: context != nil, isEditing: isEditing, hasPanel: state?.presentedPanel != nil,
+            isTextFocused: UIResponder.first is UITextInput)
+    }
+
     private func clipboard(_ action: Selector, _ change: (EditorState, inout Workbook) -> Void) {
-        if isEditing {
-            UIApplication.shared.sendAction(action, to: nil, from: nil, for: nil)
-        } else {
+        if actsOnSheet {
             edit(change)
+        } else {
+            UIApplication.shared.sendAction(action, to: nil, from: nil, for: nil)
         }
     }
 
@@ -64,10 +76,10 @@ struct WorkbookCommands: Commands {
                 .disabled(isEditing || !hasStyles || !hasCells || state?.copiedFormats == nil)
             Divider()
             Button("Mac.Menu.SelectAll") {
-                if isEditing {
-                    UIApplication.shared.sendAction(#selector(UIResponderStandardEditActions.selectAll(_:)), to: nil, from: nil, for: nil)
-                } else if let sheet {
+                if actsOnSheet, let sheet {
                     state?.selectAll(in: sheet)
+                } else {
+                    UIApplication.shared.sendAction(#selector(UIResponderStandardEditActions.selectAll(_:)), to: nil, from: nil, for: nil)
                 }
             }
             .keyboardShortcut("a")
@@ -90,7 +102,9 @@ struct WorkbookCommands: Commands {
                 Divider()
                 Button("Mac.Menu.NewSheet") { edit { $0.addSheet(in: &$1) } }
                 Button("Toolbar.InsertFunction") { show(.functions) }
+                    .disabled(!hasCells)
                 Button("Toolbar.InsertChart") { show(.chart) }
+                    .disabled(!hasCells)
                 Divider()
                 Button("CellMenu.NewComment") {
                     guard let context else { return }
@@ -102,9 +116,7 @@ struct WorkbookCommands: Commands {
             }
             .disabled(context == nil)
         }
-                    .disabled(!hasCells)
 
-                    .disabled(!hasCells)
         CommandMenu("Mac.Menu.Format") {
             Group {
                 Group {
@@ -193,5 +205,20 @@ struct WorkbookCommands: Commands {
         Binding(
             get: { sheet?[keyPath: option] ?? false },
             set: { isOn in edit { $0.setViewOption(option, to: isOn, in: &$1) } })
+    }
+}
+
+extension UIResponder {
+    private static weak var found: UIResponder?
+
+    /// Whatever has the keyboard, if anything.
+    static var first: UIResponder? {
+        found = nil
+        UIApplication.shared.sendAction(#selector(noteAsFirst), to: nil, from: nil, for: nil)
+        return found
+    }
+
+    @objc private func noteAsFirst() {
+        UIResponder.found = self
     }
 }
