@@ -442,9 +442,11 @@ struct WorkbookView: View {
         guard let fileURL else { return }
         state.commitEditing(in: &document.workbook, then: nil)
         let workbook = document.workbook
+        let password = document.password
         Task {
             do {
-                _ = try await DocumentConversion.convert(fileAt: fileURL, workbook: workbook, to: target)
+                _ = try await DocumentConversion.convert(
+                    fileAt: fileURL, workbook: workbook, to: target, password: password)
             } catch {
                 state.errorMessage = error.localizedDescription
                 return
@@ -467,9 +469,10 @@ struct WorkbookView: View {
     private func saveCopy(besideFileAt fileURL: URL) {
         state.commitEditing(in: &document.workbook, then: nil)
         let workbook = document.workbook
+        let password = document.password
         Task {
             do {
-                _ = try await DocumentConversion.saveCopy(of: workbook, besideFileAt: fileURL)
+                _ = try await DocumentConversion.saveCopy(of: workbook, besideFileAt: fileURL, password: password)
             } catch {
                 state.errorMessage = error.localizedDescription
             }
