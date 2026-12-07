@@ -142,6 +142,15 @@ public sealed partial class MainWindow
         ("contains", "Filter.Condition.Contains", "equal", "inside"), ("doesNotContain", "Filter.Condition.DoesNotContain", "notEqual", "inside"),
         ("beginsWith", "Filter.Condition.BeginsWith", "equal", "start"), ("endsWith", "Filter.Condition.EndsWith", "equal", "end"),
         ("top", "Filter.Condition.Top", "top", ""), ("bottom", "Filter.Condition.Bottom", "bottom", ""),
+        ("aboveAverage", "Filter.Condition.AboveAverage", "aboveAverage", "none"), ("belowAverage", "Filter.Condition.BelowAverage", "belowAverage", "none"),
+        ("today", "Filter.Condition.Today", "today", "none"), ("yesterday", "Filter.Condition.Yesterday", "yesterday", "none"),
+        ("tomorrow", "Filter.Condition.Tomorrow", "tomorrow", "none"), ("thisWeek", "Filter.Condition.ThisWeek", "thisWeek", "none"),
+        ("lastWeek", "Filter.Condition.LastWeek", "lastWeek", "none"), ("nextWeek", "Filter.Condition.NextWeek", "nextWeek", "none"),
+        ("thisMonth", "Filter.Condition.ThisMonth", "thisMonth", "none"), ("lastMonth", "Filter.Condition.LastMonth", "lastMonth", "none"),
+        ("nextMonth", "Filter.Condition.NextMonth", "nextMonth", "none"), ("thisQuarter", "Filter.Condition.ThisQuarter", "thisQuarter", "none"),
+        ("lastQuarter", "Filter.Condition.LastQuarter", "lastQuarter", "none"), ("nextQuarter", "Filter.Condition.NextQuarter", "nextQuarter", "none"),
+        ("thisYear", "Filter.Condition.ThisYear", "thisYear", "none"), ("lastYear", "Filter.Condition.LastYear", "lastYear", "none"),
+        ("nextYear", "Filter.Condition.NextYear", "nextYear", "none"), ("yearToDate", "Filter.Condition.YearToDate", "yearToDate", "none"),
     ];
 
     /// The condition the panel shows for one the filter holds: which kind, and the value without its wildcards.
@@ -155,7 +164,7 @@ public sealed partial class MainWindow
             else if (comparison == "equal" && value.Length > 1 && value.StartsWith('*')) { shape = "end"; value = value[1..]; }
             value = value.Replace("~*", "*").Replace("~?", "?").Replace("~~", "~");
         }
-        var index = Array.FindIndex(FilterConditions, c => c.Comparison == comparison && (c.Shape == shape || c.Shape == ""));
+        var index = Array.FindIndex(FilterConditions, c => c.Comparison == comparison && (c.Shape == shape || c.Shape is "" or "none"));
         return (Math.Max(index, 0), value);
     }
 
@@ -219,6 +228,10 @@ public sealed partial class MainWindow
         var rows = new List<UIElement> { search, all, scroll };
         var more = info.GetProperty("more").GetInt32();
         if (more > 0) rows.Add(Note(Loc.T("Filter.MoreValues", more)));
+        void ShowConditionValue() => conditionValue.Visibility =
+            kind.SelectedIndex >= 0 && FilterConditions[kind.SelectedIndex].Shape == "none" ? Visibility.Collapsed : Visibility.Visible;
+        kind.SelectionChanged += (_, _) => ShowConditionValue();
+        ShowConditionValue();
         rows.Add(kind);
         rows.Add(conditionValue);
 
@@ -228,7 +241,11 @@ public sealed partial class MainWindow
         var request = new JsonObject { ["column"] = target };
         if (choice == ContentDialogResult.Primary)
         {
-            if (kind.SelectedIndex >= 0 && conditionValue.Text.Trim().Length > 0)
+            if (kind.SelectedIndex >= 0 && FilterConditions[kind.SelectedIndex].Shape == "none")
+            {
+                request["condition"] = FilterConditions[kind.SelectedIndex].Kind;
+            }
+            else if (kind.SelectedIndex >= 0 && conditionValue.Text.Trim().Length > 0)
             {
                 request["condition"] = FilterConditions[kind.SelectedIndex].Kind;
                 request["value"] = conditionValue.Text;

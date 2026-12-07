@@ -146,6 +146,7 @@ extension Bridge {
             return .values(Set(values), includesBlanks: r["blanks"] as? Bool ?? false)
         }
         guard let kind = r["condition"] as? String else { return nil }
+        if let dynamic = DynamicFilter(rawValue: kind) { return .dynamic(dynamic) }
         let value = (r["value"] as? String ?? "").trimmingCharacters(in: .whitespaces)
         guard !value.isEmpty else { return nil }
         func escaped(_ text: String) -> String {
@@ -224,6 +225,8 @@ extension Bridge {
             info["condition"] = ["comparison": condition.comparison.rawValue, "value": condition.value]
         case .top(let count, false, let isBottom)?:
             info["condition"] = ["comparison": isBottom ? "bottom" : "top", "value": CellValue.plainNumberString(count)]
+        case .dynamic(let kind)?:
+            info["condition"] = ["comparison": kind.rawValue, "value": ""]
         case .some:
             info["kept"] = true
         case nil:

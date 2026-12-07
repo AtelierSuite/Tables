@@ -227,9 +227,11 @@ struct FilterPanel: View {
             Picker("Filter.Condition.Kind", selection: $kind) {
                 ForEach(FilterConditionKind.allCases) { kind in Text(kind.title).tag(kind) }
             }
-            TextField("Filter.Condition.Value", text: $conditionValue)
-                .onSubmit { applyCondition(column) }
-                .accessibilityIdentifier("filter.condition.value")
+            if kind.dynamicFilter == nil {
+                TextField("Filter.Condition.Value", text: $conditionValue)
+                    .onSubmit { applyCondition(column) }
+                    .accessibilityIdentifier("filter.condition.value")
+            }
             Button("Filter.Condition.Apply") { applyCondition(column) }
                 .disabled(kind.criterion(for: conditionValue) == nil)
                 .accessibilityIdentifier("filter.condition.apply")

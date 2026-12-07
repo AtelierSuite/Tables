@@ -501,6 +501,16 @@ struct SortFilterTests {
         #expect(try savedSheet(book).contains("<dynamicFilter type=\"aboveAverage\"/>"))
     }
 
+    @Test("The filter panel offers the dynamic filters without a value")
+    func panelOffersDynamicFilters() {
+        #expect(FilterConditionKind.thisMonth.criterion(for: "") == .dynamic(.thisMonth))
+        #expect(FilterConditionKind.aboveAverage.criterion(for: "ignored") == .dynamic(.aboveAverage))
+        #expect(FilterConditionKind.equals.criterion(for: "") == nil)
+        let shown = FilterConditionKind.described(.dynamic(.yearToDate))
+        #expect(shown?.kind == .yearToDate)
+        for kind in FilterConditionKind.allCases { #expect(!kind.title.hasPrefix("Filter.")) }
+    }
+
     @Test("A filter Tables cannot work out keeps the file's hidden rows and its XML")
     func keepsUnknownCriteria() throws {
         let body = "<autoFilter ref=\"A1:B6\"><filterColumn colId=\"1\">"

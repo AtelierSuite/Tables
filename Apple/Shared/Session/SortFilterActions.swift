@@ -88,8 +88,15 @@ extension EditorState {
 enum FilterConditionKind: String, CaseIterable, Identifiable {
     case equals, doesNotEqual, greaterThan, greaterThanOrEqual, lessThan, lessThanOrEqual
     case contains, doesNotContain, beginsWith, endsWith, top, bottom
+    case aboveAverage, belowAverage
+    case today, yesterday, tomorrow, thisWeek, lastWeek, nextWeek, thisMonth, lastMonth, nextMonth
+    case thisQuarter, lastQuarter, nextQuarter, thisYear, lastYear, nextYear, yearToDate
 
     var id: String { rawValue }
+
+    /// The filter that needs no value typed: one measured against the
+    /// column's average, or against today.
+    var dynamicFilter: DynamicFilter? { DynamicFilter(rawValue: rawValue) }
 
     var title: String {
         switch self {
@@ -105,6 +112,24 @@ enum FilterConditionKind: String, CaseIterable, Identifiable {
         case .endsWith: return String(localized: "Filter.Condition.EndsWith")
         case .top: return String(localized: "Filter.Condition.Top")
         case .bottom: return String(localized: "Filter.Condition.Bottom")
+        case .aboveAverage: return String(localized: "Filter.Condition.AboveAverage")
+        case .belowAverage: return String(localized: "Filter.Condition.BelowAverage")
+        case .today: return String(localized: "Filter.Condition.Today")
+        case .yesterday: return String(localized: "Filter.Condition.Yesterday")
+        case .tomorrow: return String(localized: "Filter.Condition.Tomorrow")
+        case .thisWeek: return String(localized: "Filter.Condition.ThisWeek")
+        case .lastWeek: return String(localized: "Filter.Condition.LastWeek")
+        case .nextWeek: return String(localized: "Filter.Condition.NextWeek")
+        case .thisMonth: return String(localized: "Filter.Condition.ThisMonth")
+        case .lastMonth: return String(localized: "Filter.Condition.LastMonth")
+        case .nextMonth: return String(localized: "Filter.Condition.NextMonth")
+        case .thisQuarter: return String(localized: "Filter.Condition.ThisQuarter")
+        case .lastQuarter: return String(localized: "Filter.Condition.LastQuarter")
+        case .nextQuarter: return String(localized: "Filter.Condition.NextQuarter")
+        case .thisYear: return String(localized: "Filter.Condition.ThisYear")
+        case .lastYear: return String(localized: "Filter.Condition.LastYear")
+        case .nextYear: return String(localized: "Filter.Condition.NextYear")
+        case .yearToDate: return String(localized: "Filter.Condition.YearToDate")
         }
     }
 
@@ -139,6 +164,7 @@ enum FilterConditionKind: String, CaseIterable, Identifiable {
     /// The criterion this condition and the typed value stand for, or nil
     /// when the value does not suit it.
     func criterion(for value: String) -> AutoFilter.Criterion? {
+        if let dynamicFilter { return .dynamic(dynamicFilter) }
         let value = value.trimmingCharacters(in: .whitespaces)
         guard !value.isEmpty else { return nil }
         switch self {
@@ -155,6 +181,8 @@ enum FilterConditionKind: String, CaseIterable, Identifiable {
         case .top, .bottom:
             guard let count = Double(value), count >= 1 else { return nil }
             return .top(count: count.rounded(.down), isBottom: self == .bottom)
+        default:
+            return nil
         }
     }
 
@@ -186,6 +214,8 @@ enum FilterConditionKind: String, CaseIterable, Identifiable {
             }
         case .top(let count, false, let isBottom):
             return (isBottom ? .bottom : .top, CellValue.plainNumberString(count))
+        case .dynamic(let filter):
+            return FilterConditionKind(rawValue: filter.rawValue).map { ($0, "") }
         default:
             return nil
         }
