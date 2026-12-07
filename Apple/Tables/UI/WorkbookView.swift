@@ -50,7 +50,9 @@ struct WorkbookView: View {
                 .focusable(state.editingAddress == nil && !state.isFormulaBarActive)
                 .focusEffectDisabled()
                 .onKeyPress(action: handleKeyPress)
-                .focusedSceneValue(\.workbookContext, WorkbookCommandContext(document: $document, state: state))
+                .focusedSceneValue(
+                    \.workbookContext,
+                    document.isLocked ? nil : WorkbookCommandContext(document: $document, state: state))
                 #if os(iOS)
                 .onChange(of: state.selection) { announceSelection() }
                 .onChange(of: state.editingAddress) { edited, now in
