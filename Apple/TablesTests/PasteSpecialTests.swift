@@ -12,7 +12,7 @@ struct PasteSpecialTests {
         bold.fillColorHex = "FFFFCC00"
         let cells = [
             [Cell(value: .number(1), style: bold), Cell(value: .number(2))],
-            [Cell(), Cell(value: .number(3), formula: "=A1+B1")],
+            [Cell(), Cell(value: .number(3), formula: "A1+B1")],
         ]
         return (cells, at("A1"))
     }
@@ -57,7 +57,7 @@ struct PasteSpecialTests {
         var sheet = target()
         let (cells, origin) = source()
         sheet.paste(cells, from: origin, at: at("D1"), options: PasteOptions(part: .formulas))
-        #expect(sheet[at("E2")].formula == "=D1+E1")
+        #expect(sheet[at("E2")].formula == "D1+E1")
         #expect(sheet[at("E2")].style.isItalic)
         #expect(!sheet[at("D1")].style.isBold)
     }
@@ -70,7 +70,7 @@ struct PasteSpecialTests {
         #expect(pasted == CellRange(start: at("D1"), end: at("E2")))
         #expect(sheet[at("D2")].value == .number(2))
         #expect(sheet[at("E1")].value == .empty)
-        #expect(sheet[at("E2")].formula == "=D1+E1")
+        #expect(sheet[at("E2")].formula == "D1+E1")
         #expect(sheet[at("D1")].style.isBold)
     }
 
@@ -90,7 +90,7 @@ struct PasteSpecialTests {
         let comment = CellComment(kind: .note, entries: [.init(author: "A", text: "note")])
         sheet.paste(cells, comments: [[comment, nil], [nil, nil]], from: origin, at: at("D1"))
         #expect(sheet[at("D1")].style.isBold)
-        #expect(sheet[at("E2")].formula == "=D1+E1")
+        #expect(sheet[at("E2")].formula == "D1+E1")
         #expect(sheet.comments[at("D1")] == comment)
     }
 
