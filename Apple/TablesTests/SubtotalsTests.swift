@@ -1,0 +1,88 @@
+import Foundation
+import Testing
+@testable import TablesEngine
+
+@Suite("Subtotals and Consolidate")
+struct SubtotalsTests {
+    private func address(_ text: String) -> CellAddress { CellAddress(a1: text)! }
+    private func range(_ text: String) -> CellRange { CellRange(a1Range: text)! }
+
+    private func workbook(_ entries: [String: String], second: [String: String] = [:]) -> Workbook {
+        var sheets = [Worksheet(name: "Sheet1"), Worksheet(name: "Sheet2")]
+        for (index, cells) in [entries, second].enumerated() {
+            for (reference, input) in cells {
+                sheets[index][address(reference)] = CellInputParser.cell(from: input, inheriting: .default)
+            }
+        }
+        var workbook = Workbook(sheets: sheets)
+        workbook.recalculate()
+        return workbook
+    }
+
+    private func column(_ letter: String, rows: ClosedRange<Int>, in sheet: Worksheet) -> [String] {
+        rows.map { CellFormatter.displayText(for: sheet[address("\(letter)\($0)")]) }
+    }
+
+    private static let sales: [String: String] = [
+        "A1": "City", "B1": "Amount",
+        "A2": "Osaka", "B2": "10",
+        "A3": "osaka", "B3": "20",
+        "A4": "Tokyo", "B4": "5",
+    ]
+
+    @Test("A total goes under each run of a value, and a grand total under all")
+    func subtotals() throws {
+        var book = workbook(Self.sales)
+        let added = try book.sheets[0].addSubtotals(
+            in: range("A1:B4"), atEachChangeIn: 0, function: .sum, columns: [1],
+            label: { "\($0) Total" }, grandTotalLabel: "Grand Total")
+        book.recalculate()
+        #expect(added == 3)
+        #expect(column("A", rows: 1...7, in: book.sheets[0])
+            == ["City", "Osaka", "osaka", "Osaka Total", "Tokyo", "Tokyo Total", "Grand Total"])
+        #expect(column("B", rows: 1...7, in: book.sheets[0]) == ["Amount", "10", "20", "30", "5", "5", "35"])
+        #expect(book.sheets[0][address("B4")].formula == "SUBTOTAL(9,B2:B3)")
+        #expect(book.sheets[0][address("B7")].formula == "SUBTOTAL(9,B2:B6)")
+        #expect(book.sheets[0].rowOutline.level(of: 1) == 1)
+        #expect(book.sheets[0].rowOutline.level(of: 3) == 0)
+    }
+
+    @Test("Other functions total the same rows")
+    func average() throws {
+        var book = workbook(Self.sales)
+        try book.sheets[0].addSubtotals(
+            in: range("A1:B4"), atEachChangeIn: 0, function: .average, columns: [1],
+            label: { $0 }, grandTotalLabel: "All")
+        book.recalculate()
+        #expect(column("B", rows: 4...4, in: book.sheets[0]) == ["15"])
+    }
+
+    @Test("Ranges are consolidated by their labels, wherever each sits")
+    func consolidatesByLabel() {
+        var book = workbook(
+            ["A1": "", "B1": "Q1", "C1": "Q2", "A2": "Osaka", "B2": "1", "C2": "2", "A3": "Tokyo", "B3": "3", "C3": "4"],
+            second: ["A1": "", "B1": "Q2", "C1": "Q3", "A2": "Tokyo", "B2": "10", "C2": "20", "A3": "Kyoto", "B3": "30", "C3": "40"])
+        let done = book.consolidate(
+            [DefinedNameTarget(sheetID: book.sheets[0].id, range: range("A1:C3")),
+             DefinedNameTarget(sheetID: book.sheets[1].id, range: range("A1:C3"))],
+            function: .sum, into: address("E1"), on: book.sheets[0].id, usesTopRow: true, usesLeftColumn: true)
+        #expect(done)
+        let sheet = book.sheets[0]
+        #expect(column("E", rows: 1...4, in: sheet) == ["", "Osaka", "Tokyo", "Kyoto"])
+        #expect(column("F", rows: 1...4, in: sheet) == ["Q1", "1", "3", ""])
+        #expect(column("G", rows: 1...4, in: sheet) == ["Q2", "2", "14", "30"])
+        #expect(column("H", rows: 1...4, in: sheet) == ["Q3", "", "20", "40"])
+    }
+
+    @Test("Without labels, ranges are consolidated cell by cell")
+    func consolidatesByPosition() {
+        var book = workbook(["A1": "1", "B1": "2"], second: ["A1": "10", "B1": "20", "A2": "5"])
+        let done = book.consolidate(
+            [DefinedNameTarget(sheetID: book.sheets[0].id, range: range("A1:B1")),
+             DefinedNameTarget(sheetID: book.sheets[1].id, range: range("A1:B2"))],
+            function: .maximum, into: address("D5"), on: book.sheets[0].id, usesTopRow: false, usesLeftColumn: false)
+        #expect(done)
+        #expect(column("D", rows: 5...6, in: book.sheets[0]) == ["10", "5"])
+        #expect(column("E", rows: 5...6, in: book.sheets[0]) == ["20", ""])
+    }
+}
