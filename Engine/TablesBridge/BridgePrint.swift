@@ -102,7 +102,7 @@ extension Bridge {
                 areas: areas, metrics: metrics, pageSize: content.size, titles: setup.titles,
                 wide: setup.page.fitWide, tall: setup.page.fitTall)
         } else {
-            scale = CGFloat(setup.page.scale) / 100
+            scale = CGFloat(setup.page.printScale)
         }
         let breaks = setup.page.fitsToPages ? (rows: Set<Int>(), columns: Set<Int>()) : sheet.manualPageBreaks
         let pagination = PrintPagination(
