@@ -56,7 +56,7 @@ struct FormulaBarView: View {
                     if state.editingAddress != nil { state.commitEditing(in: &workbook, then: nil) }
                     state.go(toPlace: goToText, in: workbook)
                 }
-                Button("Cancel", role: .cancel) { /* The alert dismisses itself. */ }
+                Button("Common.Cancel", role: .cancel) { /* The alert dismisses itself. */ }
             } message: {
                 Text("GoTo.Message")
             }
