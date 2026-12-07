@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import Tables
 @testable import TablesEngine
 
 @Suite("Subtotals and Consolidate")
@@ -84,5 +85,37 @@ struct SubtotalsTests {
         #expect(done)
         #expect(column("D", rows: 5...6, in: book.sheets[0]) == ["10", "5"])
         #expect(column("E", rows: 5...6, in: book.sheets[0]) == ["20", ""])
+    }
+}
+
+@Suite("Data tools from the editor")
+@MainActor
+struct DataToolActionTests {
+    @Test("Consolidate reads its ranges and destination as typed, and says what is wrong")
+    func consolidate() {
+        var sheet = Worksheet(name: "Sheet1")
+        for (reference, input) in ["A1": "x", "B1": "Q1", "A2": "Osaka", "B2": "4"] {
+            sheet[CellAddress(a1: reference)!] = CellInputParser.cell(from: input, inheriting: .default)
+        }
+        var book = Workbook(sheets: [sheet])
+        let state = EditorState()
+        state.selection = CellRange(a1Range: "A1:B2")!
+        #expect(state.selectionReference(in: book) == "'Sheet1'!A1:B2")
+        let bad = state.consolidate(
+            "Nowhere!A1", function: .sum, into: "D1", usesTopRow: true, usesLeftColumn: true, in: &book)
+        #expect(bad.contains("Nowhere!A1"))
+        _ = state.consolidate(
+            "Sheet1!A1:B2\nA1:B2", function: .sum, into: "D1", usesTopRow: true, usesLeftColumn: true, in: &book)
+        #expect(book.sheets[0][CellAddress(a1: "E2")!].value == .number(8))
+    }
+
+    @Test("Text to Columns splits the selection's first column")
+    func textToColumns() {
+        var sheet = Worksheet(name: "Sheet1")
+        sheet[CellAddress(a1: "A1")!] = CellInputParser.cell(from: "a;b", inheriting: .default)
+        var book = Workbook(sheets: [sheet])
+        let state = EditorState()
+        _ = state.splitTextToColumns(by: .semicolon, mergingRepeats: false, in: &book)
+        #expect(book.sheets[0][CellAddress(a1: "B1")!].value == .text("b"))
     }
 }

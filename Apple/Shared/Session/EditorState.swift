@@ -16,6 +16,9 @@ enum EditorPanel: String, Identifiable, Hashable {
     case names
     case goalSeek
     case removeDuplicates
+    case textToColumns
+    case subtotals
+    case consolidate
 
     var id: String { rawValue }
 
@@ -33,6 +36,9 @@ enum EditorPanel: String, Identifiable, Hashable {
         case .names: return String(localized: "Panel.Names.Title")
         case .goalSeek: return String(localized: "Panel.GoalSeek.Title")
         case .removeDuplicates: return String(localized: "Panel.RemoveDuplicates.Title")
+        case .textToColumns: return String(localized: "Panel.TextToColumns.Title")
+        case .subtotals: return String(localized: "Panel.Subtotals.Title")
+        case .consolidate: return String(localized: "Panel.Consolidate.Title")
         }
     }
 }
@@ -95,6 +101,8 @@ final class EditorState {
     var pendingReferenceRange: CellRange?
 
     var presentedPanel: EditorPanel?
+    /// The ranges gathered for Consolidate, kept while the panel is away so more can be selected.
+    var consolidateSources = ""
     /// The sheet column whose filter the filter panel shows.
     var filterColumn: Int?
     /// The kind of comment the comment panel starts when a cell has none.

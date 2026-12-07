@@ -283,6 +283,14 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         document.notify()
     }
 
+    /// Shows the panel a menu item names in its represented object.
+    @objc func showDataPanel(_ sender: Any?) {
+        guard let document, let panel = representedString(sender).flatMap(EditorPanel.init(rawValue:)) else { return }
+        if document.state.editingAddress != nil { grid.commitEditing(then: nil) }
+        document.state.presentedPanel = panel
+        document.notify()
+    }
+
     @objc func showRemoveDuplicatesPanel(_ sender: Any?) {
         guard let document else { return }
         if document.state.editingAddress != nil { grid.commitEditing(then: nil) }
@@ -726,7 +734,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
             return isCells && !formatting.isEmpty
         case #selector(insertRowsAbove(_:)), #selector(insertRowsBelow(_:)), #selector(insertColumnsBefore(_:)),
              #selector(insertColumnsAfter(_:)), #selector(deleteRows(_:)), #selector(deleteColumns(_:)),
-             #selector(showRemoveDuplicatesPanel(_:)), #selector(insertCellsShiftingRight(_:)),
+             #selector(showRemoveDuplicatesPanel(_:)), #selector(showDataPanel(_:)), #selector(insertCellsShiftingRight(_:)),
              #selector(insertCellsShiftingDown(_:)), #selector(deleteCellsShiftingLeft(_:)),
              #selector(deleteCellsShiftingUp(_:)):
             return isCells && state.allowsInsertingAndDeleting

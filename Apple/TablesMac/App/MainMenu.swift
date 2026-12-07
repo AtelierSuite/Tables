@@ -251,6 +251,14 @@ enum MainMenu {
         menu.addItem(item(String(localized: "Sort.Custom"), #selector(WorkbookViewController.showSortPanel(_:))))
         menu.addItem(item(String(localized: "Toolbar.RemoveDuplicates"),
                           #selector(WorkbookViewController.showRemoveDuplicatesPanel(_:))))
+        for (title, panel) in [
+            ("Toolbar.TextToColumns", EditorPanel.textToColumns), ("Toolbar.Subtotals", .subtotals),
+            ("Toolbar.Consolidate", .consolidate),
+        ] {
+            let entry = item(String(localized: String.LocalizationValue(title)), #selector(WorkbookViewController.showDataPanel(_:)))
+            entry.representedObject = panel.rawValue
+            menu.addItem(entry)
+        }
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "Mac.Menu.Filter"), #selector(WorkbookViewController.toggleFilter(_:)),
                           "l", [.command, .shift]))

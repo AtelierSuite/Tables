@@ -262,6 +262,9 @@ struct WorkbookView: View {
         case .names: NamesPanel(workbook: workbook, state: state)
         case .goalSeek: GoalSeekPanel(workbook: workbook, state: state)
         case .removeDuplicates: RemoveDuplicatesPanel(workbook: workbook, state: state)
+        case .textToColumns: TextToColumnsPanel(workbook: workbook, state: state)
+        case .subtotals: SubtotalsPanel(workbook: workbook, state: state)
+        case .consolidate: ConsolidatePanel(workbook: workbook, state: state)
         }
     }
 
@@ -270,7 +273,9 @@ struct WorkbookView: View {
     private func panelDetents(_ panel: EditorPanel) -> Set<PresentationDetent> {
         switch panel {
         case .format, .numberFormat, .rowsAndColumns, .goalSeek: return [.medium]
-        case .functions, .chart, .comment, .find, .sort, .filter, .names, .removeDuplicates: return [.medium, .large]
+        case .functions, .chart, .comment, .find, .sort, .filter, .names, .removeDuplicates, .textToColumns, .subtotals,
+             .consolidate:
+            return [.medium, .large]
         }
     }
     #endif
@@ -509,6 +514,18 @@ struct WorkbookView: View {
                             state.presentedPanel = .removeDuplicates
                         }
                         .accessibilityIdentifier("removeDuplicates")
+                        Button("Toolbar.TextToColumns", systemImage: "rectangle.split.3x1") {
+                            state.presentedPanel = .textToColumns
+                        }
+                        .accessibilityIdentifier("textToColumns")
+                        Button("Toolbar.Subtotals", systemImage: "sum") {
+                            state.presentedPanel = .subtotals
+                        }
+                        .accessibilityIdentifier("subtotals")
+                        Button("Toolbar.Consolidate", systemImage: "square.stack.3d.down.right") {
+                            state.presentedPanel = .consolidate
+                        }
+                        .accessibilityIdentifier("consolidate")
                     }
                 }
             }
