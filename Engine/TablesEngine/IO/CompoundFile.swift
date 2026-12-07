@@ -185,18 +185,29 @@ private struct Parser {
             throw Error(message: "The compound file has no root storage.")
         }
 
-        let miniFATSectors = Int(ByteReader.uint32(bytes, 0x40))
+        let miniFATSectors = Int(clamping: ByteReader.uint32(bytes, 0x40))
+        guard miniFATSectors <= sectorCount else {
+            throw Error(message: "The compound file names a sector past the end of the file.")
+        }
         if miniFATSectors > 0 {
             let raw = try readChain(from: ByteReader.uint32(bytes, 0x3C), size: miniFATSectors * sectorSize)
             miniFAT = stride(from: 0, to: raw.count, by: 4).map { ByteReader.uint32(raw, $0) }
         }
         if rootEntry.size > 0 {
-            miniStream = try readChain(from: rootEntry.startSector, size: Int(rootEntry.size))
+            miniStream = try readChain(from: rootEntry.startSector, size: try length(rootEntry.size))
         }
     }
 
+    /// A stream's size, which can't be more than the file holds.
+    private func length(_ size: UInt64) throws -> Int {
+        guard let length = Int(exactly: size), length <= bytes.count else {
+            throw Error(message: "A stream in the compound file is truncated.")
+        }
+        return length
+    }
+
     private func offset(ofSector sector: UInt32) throws -> Int {
-        guard Int(sector) < sectorCount else {
+        guard sector < UInt32(clamping: sectorCount) else {
             throw Error(message: "The compound file names a sector past the end of the file.")
         }
         return CompoundFile.headerSize + Int(sector) * sectorSize
@@ -217,7 +228,7 @@ private struct Parser {
             visited += 1
         }
         var fat: [UInt32] = []
-        for sector in fatSectors.prefix(Int(ByteReader.uint32(bytes, 0x2C))) where sector != CompoundFile.freeSector {
+        for sector in fatSectors.prefix(Int(clamping: ByteReader.uint32(bytes, 0x2C))) where sector != CompoundFile.freeSector {
             let start = try offset(ofSector: sector)
             fat += (0..<(sectorSize / 4)).map { ByteReader.uint32(bytes, start + $0 * 4) }
         }
@@ -229,7 +240,7 @@ private struct Parser {
         var sectors: [UInt32] = []
         var current = start
         while current != CompoundFile.endOfChain, current != CompoundFile.freeSector {
-            guard Int(current) < table.count, sectors.count < table.count else {
+            guard current < UInt32(clamping: table.count), sectors.count < table.count else {
                 throw Error(message: "The compound file has a broken sector chain.")
             }
             sectors.append(current)
@@ -252,7 +263,7 @@ private struct Parser {
     }
 
     private func readStream(_ entry: DirectoryEntry) throws -> Data {
-        let size = Int(entry.size)
+        let size = try length(entry.size)
         guard size > 0 else { return Data() }
         guard size < CompoundFile.miniStreamCutoff else { return Data(try readChain(from: entry.startSector, size: size)) }
         var out: [UInt8] = []
