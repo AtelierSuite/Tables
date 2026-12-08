@@ -98,6 +98,30 @@ struct PartialRecalculationTests {
         #expect(book.sheets[0][at("E1")].value == .number(2))
     }
 
+    @Test("A table named alone is followed to its rows")
+    func bareTables() {
+        var book = workbook(["A1": "Amount", "A2": "1", "A3": "2", "C1": "=SUM(Sales)"])
+        book.tables = [TableDefinition(
+            name: "Sales", sheetID: book.sheets[0].id,
+            range: CellRange(start: at("A1"), end: at("A3")),
+            headerRowCount: 1, totalsRowCount: 0, columns: ["Amount"])]
+        book.calculationMemo = CalculationMemoBox()
+        book.recalculate()
+        #expect(book.sheets[0][at("C1")].value == .number(3))
+        enter("10", "A3", in: &book)
+        settle(&book)
+        #expect(book.sheets[0][at("C1")].value == .number(11))
+    }
+
+    @Test("A volatile function passed by name is worked out every time")
+    func volatileByName() {
+        var book = workbook(["A1": "B1", "B1": "1", "C1": "=SUM(MAP(A1:A1,INDIRECT))"])
+        #expect(book.sheets[0][at("C1")].value == .number(1))
+        enter("5", "B1", in: &book)
+        settle(&book)
+        #expect(book.sheets[0][at("C1")].value == .number(5))
+    }
+
     @Test("Defined names and LET variables are followed to the cells behind them")
     func names() {
         var book = workbook(["A1": "2", "A2": "3"])

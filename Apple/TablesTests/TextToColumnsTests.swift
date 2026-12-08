@@ -27,6 +27,9 @@ struct TextToColumnsTests {
         #expect(Worksheet.pieces(of: "one  two", splitBy: .space, mergingRepeats: true) == ["one", "two"])
         #expect(Worksheet.pieces(of: "a::b", splitBy: .other("::"), mergingRepeats: false) == ["a", "b"])
         #expect(Worksheet.pieces(of: "plain", splitBy: .tab, mergingRepeats: false) == ["plain"])
+        #expect(Worksheet.pieces(of: "5\" pipe, 6\" pipe", splitBy: .comma, mergingRepeats: false) == ["5\" pipe", " 6\" pipe"])
+        #expect(Worksheet.pieces(of: "a\"b\"c", splitBy: .other("\""), mergingRepeats: false) == ["a", "b", "c"])
+        #expect(Worksheet.pieces(of: "x,\"a \"\"b\"\", c\",y", splitBy: .comma, mergingRepeats: false) == ["x", "a \"b\", c", "y"])
     }
 
     @Test("The pieces go to the right, read as if typed, and other cells stay")

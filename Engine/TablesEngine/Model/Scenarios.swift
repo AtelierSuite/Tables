@@ -63,7 +63,7 @@ extension Worksheet {
     public mutating func saveScenario(named name: String, from range: CellRange) -> Bool {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let box = range.normalized
-        guard !name.isEmpty, box.rowRange.count * box.columnRange.count <= 32 else { return false }
+        guard !name.isEmpty, box.cellCount <= 32 else { return false }
         var values: [(address: CellAddress, text: String)] = []
         for row in box.rowRange {
             for column in box.columnRange {

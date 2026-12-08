@@ -19,6 +19,8 @@ struct WorkbookCommands: Commands {
     private var sheet: Worksheet? { context.map { $0.state.activeSheet(in: $0.document.wrappedValue.workbook) } }
     private var isEditing: Bool { state?.editingAddress != nil }
     private var hasStyles: Bool { state?.formatting.contains(.styles) == true }
+    /// A chart sheet has no cells for the commands that work on them.
+    private var hasCells: Bool { sheet?.isChartSheet == false }
 
     private func edit(_ change: (EditorState, inout Workbook) -> Void) {
         guard let context else { return }
@@ -29,12 +31,24 @@ struct WorkbookCommands: Commands {
         state?.presentedPanel = panel
     }
 
-    /// While text is being typed, cut, copy and paste are the text's.
+    /// Whether cut, copy, paste and Select All are the sheet's. They are the
+    /// text's while any is being typed, in a cell or in a field of a panel,
+    /// an alert or the lock screen, and a panel's own while one is up.
+    static func actsOnSheet(hasWorkbook: Bool, isEditing: Bool, hasPanel: Bool, isTextFocused: Bool) -> Bool {
+        hasWorkbook && !isEditing && !hasPanel && !isTextFocused
+    }
+
+    private var actsOnSheet: Bool {
+        Self.actsOnSheet(
+            hasWorkbook: context != nil, isEditing: isEditing, hasPanel: state?.presentedPanel != nil,
+            isTextFocused: UIResponder.first is UITextInput)
+    }
+
     private func clipboard(_ action: Selector, _ change: (EditorState, inout Workbook) -> Void) {
-        if isEditing {
-            UIApplication.shared.sendAction(action, to: nil, from: nil, for: nil)
-        } else {
+        if actsOnSheet {
             edit(change)
+        } else {
+            UIApplication.shared.sendAction(action, to: nil, from: nil, for: nil)
         }
     }
 
@@ -53,24 +67,24 @@ struct WorkbookCommands: Commands {
                     Button(kind.title) { edit { $0.paste(kind.options, in: &$1) } }
                 }
             }
-            .disabled(isEditing)
+            .disabled(isEditing || !hasCells)
             Button("Format.CopyFormatting") { edit { state, workbook in state.copyFormatting(in: workbook) } }
                 .keyboardShortcut("c", modifiers: [.command, .option])
-                .disabled(isEditing || !hasStyles)
+                .disabled(isEditing || !hasStyles || !hasCells)
             Button("Format.PasteFormatting") { edit { $0.pasteFormatting(in: &$1) } }
                 .keyboardShortcut("v", modifiers: [.command, .option])
-                .disabled(isEditing || !hasStyles || state?.copiedFormats == nil)
+                .disabled(isEditing || !hasStyles || !hasCells || state?.copiedFormats == nil)
             Divider()
             Button("Mac.Menu.SelectAll") {
-                if isEditing {
-                    UIApplication.shared.sendAction(#selector(UIResponderStandardEditActions.selectAll(_:)), to: nil, from: nil, for: nil)
-                } else if let sheet {
+                if actsOnSheet, let sheet {
                     state?.selectAll(in: sheet)
+                } else {
+                    UIApplication.shared.sendAction(#selector(UIResponderStandardEditActions.selectAll(_:)), to: nil, from: nil, for: nil)
                 }
             }
             .keyboardShortcut("a")
             Button("Mac.Menu.ClearContents") { edit { $0.clearContents(in: &$1) } }
-                .disabled(isEditing)
+                .disabled(isEditing || !hasCells)
             Divider()
             Button("Toolbar.Find") { show(.find) }
                 .keyboardShortcut("f")
@@ -84,17 +98,19 @@ struct WorkbookCommands: Commands {
                     Button("HeaderMenu.Column.InsertBefore") { edit { $0.insertColumns(before: true, in: &$1) } }
                     Button("HeaderMenu.Column.InsertAfter") { edit { $0.insertColumns(before: false, in: &$1) } }
                 }
-                .disabled(state?.allowsInsertingAndDeleting != true)
+                .disabled(state?.allowsInsertingAndDeleting != true || !hasCells)
                 Divider()
                 Button("Mac.Menu.NewSheet") { edit { $0.addSheet(in: &$1) } }
                 Button("Toolbar.InsertFunction") { show(.functions) }
+                    .disabled(!hasCells)
                 Button("Toolbar.InsertChart") { show(.chart) }
+                    .disabled(!hasCells)
                 Divider()
                 Button("CellMenu.NewComment") {
                     guard let context else { return }
                     context.state.showComment(at: context.state.selectedAddress, kind: .thread, in: context.document.wrappedValue.workbook)
                 }
-                .disabled(state?.allowsComments != true)
+                .disabled(state?.allowsComments != true || !hasCells)
                 Button("Mac.Menu.Names") { show(.names) }
                     .disabled(state?.allowsDefinedNames != true)
             }
@@ -124,7 +140,7 @@ struct WorkbookCommands: Commands {
                 Button("CellMenu.ResetFormatting") { edit { $0.clearFormatting(in: &$1) } }
                     .disabled(state?.formatting.isEmpty != false)
             }
-            .disabled(context == nil)
+            .disabled(context == nil || !hasCells)
         }
 
         CommandMenu("Mac.Menu.Table") {
@@ -160,7 +176,7 @@ struct WorkbookCommands: Commands {
                 }
                 .disabled(state?.allowsOutlines != true)
             }
-            .disabled(context == nil || isEditing)
+            .disabled(context == nil || isEditing || !hasCells)
         }
 
         CommandGroup(after: .toolbar) {
@@ -181,7 +197,7 @@ struct WorkbookCommands: Commands {
                 Toggle("View.Headings", isOn: viewOption(\.showsHeadings))
                 Toggle("View.ShowFormulas", isOn: viewOption(\.showsFormulas))
             }
-            .disabled(state?.allowsFreezingPanes != true)
+            .disabled(state?.allowsFreezingPanes != true || !hasCells)
         }
     }
 
@@ -189,5 +205,20 @@ struct WorkbookCommands: Commands {
         Binding(
             get: { sheet?[keyPath: option] ?? false },
             set: { isOn in edit { $0.setViewOption(option, to: isOn, in: &$1) } })
+    }
+}
+
+extension UIResponder {
+    private static weak var found: UIResponder?
+
+    /// Whatever has the keyboard, if anything.
+    static var first: UIResponder? {
+        found = nil
+        UIApplication.shared.sendAction(#selector(noteAsFirst), to: nil, from: nil, for: nil)
+        return found
+    }
+
+    @objc private func noteAsFirst() {
+        UIResponder.found = self
     }
 }

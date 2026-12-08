@@ -50,6 +50,12 @@ public struct PageSetup: Equatable, Sendable {
     public init() {}
 
     public static let scaleRange = 10...400
+
+    /// `scale` as a factor, held to the range a sheet can be printed at: zero
+    /// or less would leave pages of no size to lay out.
+    public var printScale: Double {
+        Double(min(max(scale, PageSetup.scaleRange.lowerBound), PageSetup.scaleRange.upperBound)) / 100
+    }
 }
 
 /// A paper Excel knows by number.

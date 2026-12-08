@@ -808,16 +808,16 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
                 localized: document.workbook.isStructureLocked ? "Protection.UnprotectWorkbook" : "Protection.ProtectWorkbook")
         default: break
         }
-        return isEnabled(action)
+        return isEnabled(action, from: menuItem)
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         guard let action = item.action else { return true }
-        return isEnabled(action)
+        return isEnabled(action, from: item)
     }
 
-    /// Whether an action can be taken on what is in front.
-    func isEnabled(_ action: Selector) -> Bool {
+    /// Whether an action can be taken on what is in front, by the item that would send it.
+    func isEnabled(_ action: Selector, from sender: Any? = nil) -> Bool {
         guard let document else { return false }
         let state = document.state
         let sheet = document.activeSheet
@@ -846,10 +846,14 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
             return isCells && !formatting.isEmpty
         case #selector(insertRowsAbove(_:)), #selector(insertRowsBelow(_:)), #selector(insertColumnsBefore(_:)),
              #selector(insertColumnsAfter(_:)), #selector(deleteRows(_:)), #selector(deleteColumns(_:)),
-             #selector(showRemoveDuplicatesPanel(_:)), #selector(showDataPanel(_:)), #selector(insertCellsShiftingRight(_:)),
+             #selector(showRemoveDuplicatesPanel(_:)), #selector(insertCellsShiftingRight(_:)),
              #selector(insertCellsShiftingDown(_:)), #selector(deleteCellsShiftingLeft(_:)),
              #selector(deleteCellsShiftingUp(_:)):
             return isCells && state.allowsInsertingAndDeleting
+        case #selector(showDataPanel(_:)):
+            // Checking for errors or stepping through a formula changes nothing, so any table has them.
+            let panel = representedString(sender).flatMap(EditorPanel.init(rawValue:))
+            return isCells && (panel?.movesCells != true || state.allowsInsertingAndDeleting)
         case #selector(unhideRows(_:)):
             return isCells && state.selectionHasHiddenLines(columns: false, in: document.workbook)
         case #selector(unhideColumns(_:)):

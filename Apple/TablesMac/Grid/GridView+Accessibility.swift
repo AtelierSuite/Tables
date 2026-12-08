@@ -31,11 +31,16 @@ extension GridView {
 
     override func accessibilityOrientation() -> NSAccessibilityOrientation { .vertical }
 
+    /// The views laid over the cells: the cell being typed in, and the charts, shapes and pictures.
+    private var accessibilityOverlays: [Any] {
+        NSAccessibility.unignoredChildren(from: subviews.filter { !$0.isHidden })
+    }
+
     override func accessibilityChildren() -> [Any]? {
         guard let document, let lines = accessibleLines else {
             accessibilityCells = []
             accessibilityCellsKey = []
-            return []
+            return accessibilityOverlays
         }
         let sheet = document.activeSheet
         let metrics = document.state.metrics
@@ -54,7 +59,7 @@ extension GridView {
         }
         // VoiceOver keeps hold of a cell between questions, so the same cells are handed back until one changes.
         let key = cells.map { "\($0.address.a1)|\($0.label)|\($0.isSelected)|\($0.frame)" }
-        guard key != accessibilityCellsKey else { return accessibilityCells }
+        guard key != accessibilityCellsKey else { return accessibilityCells + accessibilityOverlays }
         var elements: [NSAccessibilityElement] = []
         for cell in cells {
             let element = NSAccessibilityElement.element(withRole: .cell, frame: cell.frame, label: cell.label, parent: self)
@@ -68,11 +73,11 @@ extension GridView {
         }
         accessibilityCells = elements
         accessibilityCellsKey = key
-        return elements
+        return elements + accessibilityOverlays
     }
 
     override func accessibilitySelectedChildren() -> [Any]? {
-        (accessibilityChildren() as? [NSAccessibilityElement])?.filter { $0.isAccessibilitySelected() }
+        accessibilityChildren()?.compactMap { $0 as? NSAccessibilityElement }.filter { $0.isAccessibilitySelected() }
     }
 
     /// Says the selection aloud once it has moved, while VoiceOver is on.

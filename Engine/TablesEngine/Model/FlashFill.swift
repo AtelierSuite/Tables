@@ -47,6 +47,7 @@ extension Worksheet {
     public mutating func flashFill(column: Int, in range: CellRange, hasHeader: Bool) -> Int? {
         var box = range.normalized
         if hasHeader, box.start.row < box.end.row { box.start.row += 1 }
+        box.end.row = trimmedToContent(box).end.row
         let sourceColumns = box.columnRange.filter { $0 != column }
         guard !sourceColumns.isEmpty else { return nil }
         func sources(_ row: Int) -> [String] {

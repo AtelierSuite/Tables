@@ -130,7 +130,7 @@ enum SheetPDF {
                     areas: areas, metrics: metrics, pageSize: content.size, titles: setup.titles,
                     wide: setup.page.fitWide, tall: setup.page.fitTall)
             } else {
-                scale = CGFloat(setup.page.scale) / 100
+                scale = CGFloat(setup.page.printScale)
             }
             self.scale = scale
             let breaks = setup.page.fitsToPages ? (rows: Set<Int>(), columns: Set<Int>()) : sheet.manualPageBreaks
@@ -212,7 +212,7 @@ enum SheetPDF {
                 margin(setup.page.header, fields: fields)
                     .offset(x: content.minX, y: setup.page.margins.header * 72)
                 margin(setup.page.footer, fields: fields)
-                    .frame(height: paper.height - setup.page.margins.footer * 72, alignment: .bottom)
+                    .frame(height: max(0, paper.height - setup.page.margins.footer * 72), alignment: .bottom)
                     .offset(x: content.minX)
             }
             .frame(width: paper.width, height: paper.height, alignment: .topLeading)

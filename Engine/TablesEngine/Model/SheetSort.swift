@@ -105,7 +105,8 @@ extension Worksheet {
         func address(line: Int, key: Int) -> CellAddress {
             isLeftToRight ? CellAddress(row: key, column: line) : CellAddress(row: line, column: key)
         }
-        let lines = Array(isLeftToRight ? body.columnRange : body.rowRange)
+        let filled = trimmedToContent(body)
+        let lines = Array(isLeftToRight ? filled.columnRange : filled.rowRange)
         let first = lines[0]
         let order = FormulaArrays.stableSorted(
             lines.indices.map { [CellValue.number(Double($0))] },
@@ -123,9 +124,9 @@ extension Worksheet {
         // Where each stored cell's line lands.
         var destination: [Int: Int] = [:]
         for (offset, source) in order.enumerated() { destination[source] = first + offset }
-        moveLines(of: body, to: destination, isLeftToRight: isLeftToRight)
+        moveLines(of: filled, to: destination, isLeftToRight: isLeftToRight)
         spills = [:]
-        dataTables = [:]
+        removeDataTables(touching: filled)
         rememberSort(state)
         // The rows a filter hides are the ones its criteria turn away, wherever
         // the sort put them.

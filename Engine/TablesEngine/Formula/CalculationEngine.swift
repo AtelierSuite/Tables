@@ -246,7 +246,18 @@ public final class CalculationEngine: FormulaContext {
         case .definedName(let name, let variable):
             if name == nil, bound.contains(variable.lowercased()) { return true }
             guard let scope = index(name) else { return true }
-            return named(variable, on: scope)
+            if workbook.definedName(variable, visibleFrom: workbook.sheets[scope].id) != nil {
+                return named(variable, on: scope)
+            }
+            guard name == nil else { return true }
+            let previous = activeSheetIndex
+            activeSheetIndex = sheet
+            defer { activeSheetIndex = previous }
+            if let reference = structuredReference(table: variable, specifier: "", at: address) {
+                if let target = index(reference.sheet) { add(reference.range, on: target) }
+                return true
+            }
+            return !Self.dynamicFunctions.contains(variable.uppercased())
         case .call(let name, let arguments):
             let upper = name.uppercased()
             let lowered = name.lowercased()

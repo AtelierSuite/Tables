@@ -219,16 +219,18 @@ private struct Parser {
         var fatSectors = (0..<CompoundFile.headerDIFATCount).map { ByteReader.uint32(bytes, 0x4C + $0 * 4) }
         let perDIFATSector = sectorSize / 4 - 1
         var difatSector = ByteReader.uint32(bytes, 0x44)
-        var visited = 0
+        var visited = Set<UInt32>()
         while difatSector != CompoundFile.endOfChain, difatSector != CompoundFile.freeSector {
-            guard visited < sectorCount else { throw Error(message: "The compound file's DIFAT loops.") }
+            guard visited.insert(difatSector).inserted else { throw Error(message: "The compound file's DIFAT loops.") }
             let start = try offset(ofSector: difatSector)
             fatSectors += (0..<perDIFATSector).map { ByteReader.uint32(bytes, start + $0 * 4) }
             difatSector = ByteReader.uint32(bytes, start + perDIFATSector * 4)
-            visited += 1
         }
+        // The table can't take up more sectors than the file has.
+        let count = min(Int(clamping: ByteReader.uint32(bytes, 0x2C)), sectorCount)
         var fat: [UInt32] = []
-        for sector in fatSectors.prefix(Int(clamping: ByteReader.uint32(bytes, 0x2C))) where sector != CompoundFile.freeSector {
+        fat.reserveCapacity(min(count, fatSectors.count) * (sectorSize / 4))
+        for sector in fatSectors.prefix(count) where sector != CompoundFile.freeSector {
             let start = try offset(ofSector: sector)
             fat += (0..<(sectorSize / 4)).map { ByteReader.uint32(bytes, start + $0 * 4) }
         }
@@ -281,7 +283,8 @@ private struct Parser {
 
     func root() throws -> CompoundFile.Storage {
         var visited = Set<UInt32>()
-        return try storage(for: entries[0], visited: &visited, depth: 0)
+        var read = 0
+        return try storage(for: entries[0], visited: &visited, read: &read, depth: 0)
     }
 
     /// Siblings form a binary tree through their left and right links, and a
@@ -295,7 +298,7 @@ private struct Parser {
     }
 
     private func storage(
-        for entry: DirectoryEntry, visited: inout Set<UInt32>, depth: Int
+        for entry: DirectoryEntry, visited: inout Set<UInt32>, read: inout Int, depth: Int
     ) throws -> CompoundFile.Storage {
         var storage = CompoundFile.Storage(name: entry.name, classID: entry.classID)
         guard depth < 32 else { return storage }
@@ -303,9 +306,15 @@ private struct Parser {
             let child = entries[Int(index)]
             switch CompoundFile.EntryType(rawValue: child.type) {
             case .stream:
+                // Streams share no sectors, so together they are no larger than the file.
+                read += try length(child.size)
+                guard read <= bytes.count else {
+                    throw Error(message: "The compound file's streams overlap.")
+                }
                 storage.streams.append(CompoundFile.Stream(name: child.name, data: try readStream(child)))
             case .storage:
-                storage.storages.append(try self.storage(for: child, visited: &visited, depth: depth + 1))
+                storage.storages.append(
+                    try self.storage(for: child, visited: &visited, read: &read, depth: depth + 1))
             default:
                 continue
             }

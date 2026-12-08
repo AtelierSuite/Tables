@@ -67,8 +67,42 @@ public enum FormulaReferenceShifter {
         }
     }
 
+    /// Applies a row inserted before each of `rows`, which are zero-based,
+    /// ascending and numbered as they were before any went in.
+    public static func apply(insertingRowsBefore rows: [Int], to cells: inout [CellAddress: Cell], scope: Scope? = nil) {
+        for (address, cell) in cells {
+            guard let formula = cell.formula else { continue }
+            let rewritten = rewrite(formula, insertingRowsBefore: rows, scope: scope)
+            guard rewritten != formula else { continue }
+            var updated = cell
+            updated.formula = rewritten
+            cells[address] = updated
+        }
+    }
+
+    public static func rewrite(_ formula: String, insertingRowsBefore rows: [Int], scope: Scope? = nil) -> String {
+        rewrite(formula, operation: .insert(index: 0, count: 0), axis: .row, scope: scope, inserted: rows)
+    }
+
+    /// Where a row lands once a row is in before each of `rows`.
+    public static func row(_ row: Int, insertingRowsBefore rows: [Int]) -> Int {
+        var low = 0, high = rows.count
+        while low < high {
+            let middle = (low + high) / 2
+            if rows[middle] <= row { low = middle + 1 } else { high = middle }
+        }
+        return row + low
+    }
+
     public static func rewrite(
         _ formula: String, operation: Operation, axis: Axis, scope: Scope? = nil, band: ClosedRange<Int>? = nil
+    ) -> String {
+        rewrite(formula, operation: operation, axis: axis, scope: scope, band: band, inserted: nil)
+    }
+
+    private static func rewrite(
+        _ formula: String, operation: Operation, axis: Axis, scope: Scope?, band: ClosedRange<Int>? = nil,
+        inserted: [Int]?
     ) -> String {
         let characters = Array(formula)
         func isInBand(_ token: ReferenceToken) -> Bool {
@@ -129,7 +163,8 @@ public enum FormulaReferenceShifter {
                 let name = sheet(at: index)
                 // Whole rows and columns reach past any band.
                 result += band == nil && scope?.covers(name) ?? true
-                    ? transform(span, operation: operation, axis: axis) : String(characters[index..<span.endIndex])
+                    ? transform(span, operation: operation, axis: axis, inserted: inserted)
+                    : String(characters[index..<span.endIndex])
                 last = (span.endIndex, name)
                 index = span.endIndex
                 continue
@@ -168,7 +203,8 @@ public enum FormulaReferenceShifter {
                         continue
                     }
                     result += scope?.covers(name) ?? true
-                        ? transform(token, operation: operation, axis: axis) : String(characters[index..<token.end])
+                        ? transform(token, operation: operation, axis: axis, inserted: inserted)
+                        : String(characters[index..<token.end])
                     last = (token.end, name)
                     index = token.end
                     continue
@@ -386,7 +422,9 @@ public enum FormulaReferenceShifter {
         return nil
     }
 
-    private static func transform(_ token: LineSpanToken, operation: Operation, axis: Axis) -> String {
+    private static func transform(
+        _ token: LineSpanToken, operation: Operation, axis: Axis, inserted: [Int]? = nil
+    ) -> String {
         func render(_ anchored: Bool, _ text: String) -> String { (anchored ? "$" : "") + text }
         let original = render(token.startAnchored, token.start) + ":" + render(token.endAnchored, token.end)
         // Rows never move a column span, and columns never move a row span.
@@ -401,7 +439,7 @@ public enum FormulaReferenceShifter {
         func moved(_ anchored: Bool, _ text: String) -> String? {
             guard let index = line(text) else { return render(anchored, text) }
             if case .translate = operation, anchored { return render(anchored, text) }
-            switch shift(index, operation: operation) {
+            switch shift(index, operation: operation, inserted: inserted) {
             case .broken: return nil
             case .same: return render(anchored, text)
             case .moved(let updated): return render(anchored, name(updated))
@@ -441,7 +479,9 @@ public enum FormulaReferenceShifter {
         return placed(start, at: span.lowerBound) + ":" + placed(end, at: span.upperBound)
     }
 
-    private static func transform(_ token: ReferenceToken, operation: Operation, axis: Axis) -> String {
+    private static func transform(
+        _ token: ReferenceToken, operation: Operation, axis: Axis, inserted: [Int]? = nil
+    ) -> String {
         guard let column = CellAddress.columnIndex(token.columnLetters),
               let rowNumber = Int(token.rowDigits) else {
             return render(token)
@@ -456,7 +496,7 @@ public enum FormulaReferenceShifter {
             if isAnchored { return render(token) }
         }
 
-        switch shift(subject, operation: operation) {
+        switch shift(subject, operation: operation, inserted: inserted) {
         case .broken:
             return CellError.referenceError.rawValue
         case .same:
@@ -478,7 +518,11 @@ public enum FormulaReferenceShifter {
         case broken
     }
 
-    private static func shift(_ line: Int, operation: Operation) -> ShiftOutcome {
+    private static func shift(_ line: Int, operation: Operation, inserted: [Int]? = nil) -> ShiftOutcome {
+        if let inserted {
+            let moved = row(line, insertingRowsBefore: inserted)
+            return moved == line ? .same : .moved(moved)
+        }
         switch operation {
         case .insert(let index, let count):
             return line >= index ? .moved(line + count) : .same

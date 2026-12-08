@@ -21,28 +21,79 @@ public enum SummaryFunction: Int, CaseIterable, Hashable, Sendable {
     }
 }
 
-extension Worksheet {
+extension Workbook {
     /// Adds a subtotal row under each run of rows that share a value in
     /// `column`, and a grand total under them all, as Excel's Subtotal does.
     /// `range` is the data with its header row. Each total is a SUBTOTAL
     /// formula in every one of `columns`, labelled in `column` by `label`,
-    /// and the rows it covers are grouped in the outline. Returns how many
-    /// rows were added.
+    /// and the rows it covers are grouped in the outline. Whatever reads the
+    /// rows below a total follows them down. Returns how many rows were added.
     @discardableResult
     public mutating func addSubtotals(
+        in range: CellRange, on sheetID: Worksheet.ID, atEachChangeIn column: Int, function: SummaryFunction,
+        columns: [Int], label: (String) -> String, grandTotalLabel: String
+    ) throws(SortFailure) -> Int {
+        guard let index = index(of: sheetID), !sheets[index].isChartSheet else { return 0 }
+        let snapshot = self
+        let rows = try sheets[index].insertSubtotals(
+            in: range, atEachChangeIn: column, function: function, columns: columns,
+            label: label, grandTotalLabel: grandTotalLabel)
+        guard !rows.isEmpty else { return 0 }
+        let name = sheets[index].name
+        for other in sheets.indices where other != index {
+            let scope = FormulaReferenceShifter.Scope(sheet: name, host: sheets[other].name)
+            FormulaReferenceShifter.apply(insertingRowsBefore: rows, to: &sheets[other].cells, scope: scope)
+        }
+        for row in rows.reversed() {
+            let operation = FormulaReferenceShifter.Operation.insert(index: row, count: 1)
+            for other in sheets.indices where other != index {
+                let scope = FormulaReferenceShifter.Scope(sheet: name, host: sheets[other].name)
+                sheets[other].shiftConditionalFormats(operation, axis: .row, scope: scope, movesRanges: false)
+                sheets[other].shiftDataValidations(operation, axis: .row, scope: scope, movesRanges: false)
+            }
+            for sheet in sheets.indices {
+                for chart in sheets[sheet].charts.indices {
+                    sheets[sheet].charts[chart].follow(operation, axis: .row, on: sheetID, in: snapshot)
+                }
+            }
+            formControlsFollow(operation, axis: .row, on: sheetID)
+        }
+        func landed(_ row: Int) -> Int { FormulaReferenceShifter.row(row, insertingRowsBefore: rows) }
+        for table in tables.indices where tables[table].sheetID == sheetID {
+            let box = tables[table].range.normalized
+            tables[table].range = CellRange(
+                start: CellAddress(row: landed(box.start.row), column: box.start.column),
+                end: CellAddress(row: landed(box.end.row), column: box.end.column))
+        }
+        for defined in definedNames.indices {
+            let host = definedNames[defined].scope.flatMap { self[$0]?.name } ?? ""
+            definedNames[defined].formula = FormulaReferenceShifter.rewrite(
+                definedNames[defined].formula, insertingRowsBefore: rows,
+                scope: FormulaReferenceShifter.Scope(sheet: name, host: host))
+        }
+        return rows.count
+    }
+}
+
+extension Worksheet {
+    /// Adds the subtotal rows of `Workbook.addSubtotals` to this sheet alone,
+    /// and returns the rows each went in before, as they were numbered beforehand.
+    mutating func insertSubtotals(
         in range: CellRange, atEachChangeIn column: Int, function: SummaryFunction, columns: [Int],
         label: (String) -> String, grandTotalLabel: String
-    ) throws(SortFailure) -> Int {
+    ) throws(SortFailure) -> [Int] {
         let box = range.normalized
         let first = box.start.row + 1
         let columns = columns.filter { box.columnRange.contains($0) && $0 != column }
-        guard first <= box.end.row, box.columnRange.contains(column), !columns.isEmpty else { return 0 }
-        let body = CellRange(start: CellAddress(row: first, column: box.start.column), end: box.end)
+        guard first <= box.end.row, box.columnRange.contains(column), !columns.isEmpty else { return [] }
+        let whole = CellRange(start: CellAddress(row: first, column: box.start.column), end: box.end)
+        let last = trimmedToContent(whole).end.row
+        let body = CellRange(start: whole.start, end: CellAddress(row: last, column: box.end.column))
         guard !mergedRanges.contains(where: { $0.intersects(body) }) else { throw .mergedCells }
         guard !hasArrayFormula(reaching: body) else { throw .arrayFormula }
 
         var groups: [(rows: ClosedRange<Int>, name: String)] = []
-        for row in first...box.end.row {
+        for row in first...last {
             let name = CellFormatter.displayText(for: self[CellAddress(row: row, column: column)])
             if let last = groups.last, last.name.lowercased() == name.lowercased() {
                 groups[groups.count - 1].rows = last.rows.lowerBound...row
@@ -50,7 +101,7 @@ extension Worksheet {
                 groups.append((row...row, name))
             }
         }
-        guard rowCount + groups.count + 1 <= Worksheet.maximumRowCount else { return 0 }
+        guard rowCount + groups.count + 1 <= Worksheet.maximumRowCount else { return [] }
 
         func total(at row: Int, over rows: ClosedRange<Int>, named name: String) {
             var title = self[CellAddress(row: row, column: column)]
@@ -69,18 +120,18 @@ extension Worksheet {
                 self[CellAddress(row: row, column: target)] = cell
             }
         }
-        // From the bottom up, so the rows above keep their places.
-        for run in groups.reversed() {
-            let row = run.rows.upperBound + 1
-            insertRows(1, at: row)
-            total(at: row, over: run.rows, named: label(run.name))
-            group(run.rows, axis: .row)
+        let inserted = groups.map { $0.rows.upperBound + 1 } + [last + 1]
+        insertRows(before: inserted)
+        // Each run now sits below the totals of the runs above it.
+        for (offset, run) in groups.enumerated() {
+            let rows = (run.rows.lowerBound + offset)...(run.rows.upperBound + offset)
+            total(at: rows.upperBound + 1, over: rows, named: label(run.name))
+            group(rows, axis: .row)
         }
-        let end = box.end.row + groups.count
-        insertRows(1, at: end + 1)
+        let end = last + groups.count
         total(at: end + 1, over: first...end, named: grandTotalLabel)
         spills = [:]
-        return groups.count + 1
+        return inserted
     }
 }
 
@@ -103,7 +154,7 @@ extension Workbook {
 
         for source in sources {
             guard let sheet = self[source.sheetID] else { return false }
-            let box = source.range.normalized
+            let box = sheet.trimmedToContent(source.range)
             let firstRow = box.start.row + (usesTopRow ? 1 : 0)
             let firstColumn = box.start.column + (usesLeftColumn ? 1 : 0)
             guard firstRow <= box.end.row, firstColumn <= box.end.column else { continue }

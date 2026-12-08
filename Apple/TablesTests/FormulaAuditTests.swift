@@ -96,4 +96,24 @@ struct FormulaAuditTests {
         #expect(FormulaSteps.steps(for: "=1+", in: book, sheetIndex: 0, at: at("C1")) == nil)
         #expect(FormulaSteps.steps(for: "=5", in: book, sheetIndex: 0, at: at("C1")) == ["=5"])
     }
+
+    @Test("A formula that comes to a blank cell ends in 0")
+    func blankResult() {
+        let book = workbook(["A1": "2"])
+        #expect(FormulaSteps.steps(for: "=B9", in: book, sheetIndex: 0, at: at("C1")) == ["=B9", "0"])
+        #expect(FormulaSteps.steps(for: "=IF(A1>1,B9,1)", in: book, sheetIndex: 0, at: at("C1"))
+            == ["=IF(A1>1,B9,1)", "=IF(2>1,B9,1)", "=IF(TRUE,B9,1)", "0"])
+    }
+
+    @Test("A span of sheets with an apostrophe in a name is still worked out")
+    func quotedSheetSpan() throws {
+        var first = Worksheet(name: "Ann's")
+        first[at("A1")] = Cell(value: .number(1))
+        var last = Worksheet(name: "Bob's")
+        last[at("A1")] = Cell(value: .number(2))
+        var book = Workbook(sheets: [first, last, Worksheet(name: "Total")])
+        book.recalculate()
+        let steps = try #require(FormulaSteps.steps(for: "=SUM('Ann''s:Bob''s'!A1)+1", in: book, sheetIndex: 2, at: at("A1")))
+        #expect(steps == ["=SUM('Ann''s:Bob''s'!A1)+1", "=3+1", "4"])
+    }
 }

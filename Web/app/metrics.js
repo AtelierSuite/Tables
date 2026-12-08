@@ -129,3 +129,17 @@ export function columnName(index) {
   }
   return name;
 }
+
+/** The pane a screen point is in, of those a grid draws its sheet in. */
+export function paneAt(panes, point) {
+  return panes.find(({ screen }) => point.x >= screen.x && point.x < screen.x + screen.width
+    && point.y >= screen.y && point.y < screen.y + screen.height) ?? null;
+}
+
+/** A sheet rectangle where a pane shows it on screen, whether or not it reaches into the pane. */
+export function shownIn(pane, frame, zoom) {
+  return {
+    x: pane.screen.x + (frame.x - pane.sheetX) * zoom, y: pane.screen.y + (frame.y - pane.sheetY) * zoom,
+    width: frame.width * zoom, height: frame.height * zoom,
+  };
+}

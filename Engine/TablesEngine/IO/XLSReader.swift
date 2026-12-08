@@ -19,6 +19,10 @@ public enum XLSReader {
 
     public static func workbook(from data: Data) throws -> Workbook {
         guard let file = try? CompoundFile(data: data) else { throw Failure.notAWorkbook }
+        return try workbook(from: file)
+    }
+
+    public static func workbook(from file: CompoundFile) throws -> Workbook {
         guard let stream = file.root.stream(named: "Workbook") else {
             throw file.root.stream(named: "Book") != nil ? Failure.tooOld : Failure.notAWorkbook
         }
@@ -68,11 +72,17 @@ public enum XLSReader {
             var records: [Record] = []
             var offset = start
             var depth = 0
+            // Inside a substream of the one being read, such as a chart drawn on a sheet.
+            var isNested = false
             while offset >= 0, offset + 4 <= bytes.count {
                 let type = Int(bytes[offset]) | Int(bytes[offset + 1]) << 8
                 let length = Int(bytes[offset + 2]) | Int(bytes[offset + 3]) << 8
                 let end = min(bytes.count, offset + 4 + length)
-                if type == 0x3C, !records.isEmpty {
+                if type == 0x0809 { depth += 1 }
+                if type != 0x3C { isNested = depth > 1 }
+                if isNested {
+                    // Its records are its own, not the sheet's.
+                } else if type == 0x3C, !records.isEmpty {
                     // A continuation joins the record before it.
                     records[records.count - 1].breaks.append(records[records.count - 1].data.count)
                     records[records.count - 1].data += bytes[(offset + 4)..<end]
@@ -80,7 +90,6 @@ public enum XLSReader {
                     records.append(Record(type: type, data: Array(bytes[(offset + 4)..<end])))
                 }
                 offset = end
-                if type == 0x0809 { depth += 1 }
                 if type == 0x0A {
                     depth -= 1
                     if depth <= 0 { break }
@@ -143,7 +152,7 @@ public enum XLSReader {
                         books[books.count - 1].names.append(record.text(at: 7, length: record.byte(6)).text)
                     }
                 case 0x17:
-                    for index in 0..<record.word(0) {
+                    for index in 0..<min(record.word(0), max(0, record.count - 2) / 6) {
                         externSheets.append((record.word(2 + index * 6), record.word(4 + index * 6), record.word(6 + index * 6)))
                     }
                 case 0x18: nameRecords.append(record)
@@ -393,7 +402,7 @@ public enum XLSReader {
                         end: CellAddress(row: record.word(2), column: record.byte(5)))
                     shared.append((range, record, record.type == 0x221))
                 case 0xE5:
-                    for index in 0..<record.word(0) {
+                    for index in 0..<min(record.word(0), max(0, record.count - 2) / 8) {
                         let at = 2 + index * 8
                         sheet.mergedRanges.append(CellRange(
                             start: CellAddress(row: record.word(at), column: record.word(at + 4)),
@@ -455,13 +464,14 @@ public enum XLSReader {
                 }
             }
 
-            for merge in sheet.mergedRanges where merge.end.row < Worksheet.maximumRowCount {
+            for merge in sheet.mergedRanges
+            where merge.end.row < Worksheet.maximumRowCount && merge.end.column < Worksheet.maximumColumnCount {
                 lastRow = max(lastRow, merge.end.row)
                 lastColumn = max(lastColumn, merge.end.column)
             }
             // Columns sized far past the last cell are a file's default, not the sheet's extent.
-            sheet.rowCount = max(Worksheet.defaultRowCount, lastRow + 1)
-            sheet.columnCount = max(Worksheet.defaultColumnCount, lastColumn + 1)
+            sheet.rowCount = min(Worksheet.maximumRowCount, max(Worksheet.defaultRowCount, lastRow + 1))
+            sheet.columnCount = min(Worksheet.maximumColumnCount, max(Worksheet.defaultColumnCount, lastColumn + 1))
             sheet.columnWidths = sheet.columnWidths.filter { $0.key < sheet.columnCount }
             sheet.hiddenColumns = sheet.hiddenColumns.filter { $0 < sheet.columnCount }
             sheet.rowHeights = sheet.rowHeights.filter { $0.key < sheet.rowCount }
@@ -597,7 +607,8 @@ public enum XLSReader {
                         guard let function = XLSReader.functions[index], call(function.name, count) else { return nil }
                     }
                 case 0x23:
-                    let index = record.long(at)
+                    // The index is two bytes; the two after it are unused.
+                    let index = record.word(at)
                     at += 4
                     guard index >= 1, index <= names.count, !names[index - 1].isEmpty else { return nil }
                     stack.append(names[index - 1])

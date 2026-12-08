@@ -130,16 +130,17 @@ public enum ClipboardHTML {
             guard digits.allSatisfy(\.isHexDigit) else { return nil }
             if digits.count == 3 { return "FF" + digits.map { "\($0)\($0)" }.joined() }
             if digits.count == 6 { return "FF" + digits }
-            if digits.count == 8 { return "FF" + digits.prefix(6) }
+            if digits.count == 8 { return digits.hasSuffix("00") ? nil : "FF" + digits.prefix(6) }
             return nil
         }
-        if whole.hasPrefix("rgb"), let open = whole.firstIndex(of: "("), let close = whole.firstIndex(of: ")") {
+        if whole.hasPrefix("rgb"), let open = whole.firstIndex(of: "("), let close = whole[open...].firstIndex(of: ")") {
             let numbers = whole[whole.index(after: open)..<close]
                 .split(whereSeparator: { ", /".contains($0) })
                 .map { $0.trimmingCharacters(in: .whitespaces) }
             guard numbers.count >= 3 else { return nil }
             if numbers.count >= 4, let alpha = Double(numbers[3]), alpha == 0 { return nil }
-            let channels = numbers.prefix(3).compactMap { Double($0) }.map { min(max(Int($0.rounded()), 0), 255) }
+            let channels = numbers.prefix(3).compactMap { Double($0) }.filter { !$0.isNaN }
+                .map { Int(min(max($0.rounded(), 0), 255)) }
             guard channels.count == 3 else { return nil }
             return "FF" + channels.map { String(format: "%02X", $0) }.joined()
         }

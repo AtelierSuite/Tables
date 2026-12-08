@@ -13,6 +13,15 @@ private func columnTitle(_ column: Int, headerRow: Int?, in sheet: Worksheet) ->
     return String(format: String(localized: "Sort.ColumnName"), CellAddress.columnName(column))
 }
 
+extension [SortKey] {
+    /// The level at `index`, or a plain one in place of a level just removed:
+    /// its row is still on screen, and still asks, until the list is redrawn.
+    subscript(level index: Int) -> SortKey {
+        get { indices.contains(index) ? self[index] : SortKey(column: 0) }
+        set { if indices.contains(index) { self[index] = newValue } }
+    }
+}
+
 /// Sorts the data around the selection by one or more of its columns, or
 /// its columns by one or more of its rows.
 struct SortPanel: View {
@@ -60,7 +69,7 @@ struct SortPanel: View {
                     orderControls(index)
                     if levels.count > 1 {
                         Button("Sort.RemoveLevel", role: .destructive) {
-                            levels.remove(at: index)
+                            if levels.indices.contains(index) { levels.remove(at: index) }
                             listTexts = [:]
                         }
                     }
@@ -98,34 +107,34 @@ struct SortPanel: View {
     private func colors(_ index: Int, text: Bool) -> [String?] {
         var body = range.normalized
         if hasHeader, !isLeftToRight, body.start.row < body.end.row { body.start.row += 1 }
-        return sheet.sortColors(ofLine: levels[index].column, in: body, isLeftToRight: isLeftToRight, text: text)
+        return sheet.sortColors(ofLine: levels[level: index].column, in: body, isLeftToRight: isLeftToRight, text: text)
     }
 
     /// The row or column a level goes by; a colour chosen in the last one is not carried to the next.
     private func line(_ index: Int) -> Binding<Int> {
         Binding {
-            levels[index].column
+            levels[level: index].column
         } set: { line in
-            levels[index].column = line
-            let kind = SortOnKind(levels[index].order)
+            levels[level: index].column = line
+            let kind = SortOnKind(levels[level: index].order)
             if kind == .cellColor || kind == .fontColor {
-                levels[index].order = kind.order(colors: colors(index, text: kind == .fontColor))
+                levels[level: index].order = kind.order(colors: colors(index, text: kind == .fontColor))
             }
         }
     }
 
     private func sortOn(_ index: Int) -> Binding<SortOnKind> {
         Binding {
-            SortOnKind(levels[index].order)
+            SortOnKind(levels[level: index].order)
         } set: { kind in
-            levels[index].order = kind.order(colors: colors(index, text: kind == .fontColor))
+            levels[level: index].order = kind.order(colors: colors(index, text: kind == .fontColor))
             listTexts[index] = nil
         }
     }
 
     @ViewBuilder
     private func orderControls(_ index: Int) -> some View {
-        switch levels[index].order {
+        switch levels[level: index].order {
         case .value:
             directionPicker(index, first: "Sort.Order.Ascending", second: "Sort.Order.Descending")
         case .customList(let list):
@@ -134,7 +143,7 @@ struct SortPanel: View {
             Menu("Sort.List.Presets") {
                 ForEach(SortKey.presetLists, id: \.self) { preset in
                     Button(preset.prefix(3).joined(separator: ", ") + "…") {
-                        levels[index].order = .customList(preset)
+                        levels[level: index].order = .customList(preset)
                         listTexts[index] = nil
                     }
                 }
@@ -148,7 +157,11 @@ struct SortPanel: View {
     }
 
     private func directionPicker(_ index: Int, first: LocalizedStringKey, second: LocalizedStringKey) -> some View {
-        Picker("Sort.Order", selection: $levels[index].isAscending) {
+        Picker("Sort.Order", selection: Binding {
+            levels[level: index].isAscending
+        } set: { isAscending in
+            levels[level: index].isAscending = isAscending
+        }) {
             Text(first).tag(true)
             Text(second).tag(false)
         }
@@ -160,7 +173,7 @@ struct SortPanel: View {
             listTexts[index] ?? list.joined(separator: ", ")
         } set: { text in
             listTexts[index] = text
-            levels[index].order = .customList(SortKey.listItems(from: text))
+            levels[level: index].order = .customList(SortKey.listItems(from: text))
         }
     }
 
@@ -169,7 +182,7 @@ struct SortPanel: View {
         Picker("Sort.Color", selection: Binding {
             selected?.uppercased()
         } set: { color in
-            levels[index].order = text ? .fontColor(color) : .cellColor(color)
+            levels[level: index].order = text ? .fontColor(color) : .cellColor(color)
         }) {
             ForEach(colors(index, text: text), id: \.self) { color in
                 if let color, let swatch = Color(argbHex: color) {

@@ -34,8 +34,8 @@ struct SubtotalsTests {
     @Test("A total goes under each run of a value, and a grand total under all")
     func subtotals() throws {
         var book = workbook(Self.sales)
-        let added = try book.sheets[0].addSubtotals(
-            in: range("A1:B4"), atEachChangeIn: 0, function: .sum, columns: [1],
+        let added = try book.addSubtotals(
+            in: range("A1:B4"), on: book.sheets[0].id, atEachChangeIn: 0, function: .sum, columns: [1],
             label: { "\($0) Total" }, grandTotalLabel: "Grand Total")
         book.recalculate()
         #expect(added == 3)
@@ -48,11 +48,58 @@ struct SubtotalsTests {
         #expect(book.sheets[0].rowOutline.level(of: 3) == 0)
     }
 
+    @Test("What reads the rows below a total follows them down")
+    func referencesFollow() throws {
+        var book = workbook(Self.sales.merging(["D1": "=B4", "A6": "after"]) { $1 }, second: ["A1": "=Sheet1!B4+Sheet1!B2", "A2": "=SUM(Sheet1!B2:B4)"])
+        book.tables = [TableDefinition(
+            name: "After", sheetID: book.sheets[0].id, range: range("A6:B7"),
+            headerRowCount: 1, totalsRowCount: 0, columns: ["A", "B"])]
+        book.definedNames = [DefinedName(name: "Tokyo", formula: "Sheet1!$B$4", scope: nil)]
+        try book.addSubtotals(
+            in: range("A1:B4"), on: book.sheets[0].id, atEachChangeIn: 0, function: .sum, columns: [1],
+            label: { "\($0) Total" }, grandTotalLabel: "Grand Total")
+        book.recalculate()
+        #expect(book.sheets[0][address("D1")].formula == "B5")
+        #expect(book.sheets[1][address("A1")].formula == "Sheet1!B5+Sheet1!B2")
+        #expect(book.sheets[1][address("A2")].formula == "SUM(Sheet1!B2:B5)")
+        #expect(book.sheets[1][address("A1")].value == .number(15))
+        #expect(book.sheets[0][address("A9")].value == .text("after"))
+        #expect(book.tables[0].range == range("A9:B10"))
+        #expect(book.definedNames[0].formula == "Sheet1!$B$5")
+    }
+
+    @Test("Many runs get their totals in one pass, each formatted like the row above")
+    func manyRuns() throws {
+        var entries = ["A1": "City", "B1": "Amount"]
+        for row in 2...401 {
+            entries["A\(row)"] = "City \(row)"
+            entries["B\(row)"] = "\(row)"
+        }
+        var book = workbook(entries)
+        book.sheets[0].rowCount = 401
+        var italic = CellStyle.default
+        italic.isItalic = true
+        book.sheets[0][address("C401")] = Cell(style: italic)
+        let added = try book.addSubtotals(
+            in: range("A1:B401"), on: book.sheets[0].id, atEachChangeIn: 0, function: .sum, columns: [1],
+            label: { "\($0) Total" }, grandTotalLabel: "Grand Total")
+        book.recalculate()
+        #expect(added == 401)
+        #expect(book.sheets[0].rowCount == 802)
+        #expect(book.sheets[0][address("A3")].value == .text("City 2 Total"))
+        #expect(book.sheets[0][address("B801")].formula == "SUBTOTAL(9,B800:B800)")
+        #expect(book.sheets[0][address("B802")].formula == "SUBTOTAL(9,B2:B801)")
+        #expect(book.sheets[0][address("B802")].value == .number(Double((2...401).reduce(0, +))))
+        #expect(book.sheets[0][address("C801")].style.isItalic)
+        #expect(book.sheets[0][address("C802")].style.isItalic)
+        #expect(book.sheets[0][address("A802")].style.isBold)
+    }
+
     @Test("Other functions total the same rows")
     func average() throws {
         var book = workbook(Self.sales)
-        try book.sheets[0].addSubtotals(
-            in: range("A1:B4"), atEachChangeIn: 0, function: .average, columns: [1],
+        try book.addSubtotals(
+            in: range("A1:B4"), on: book.sheets[0].id, atEachChangeIn: 0, function: .average, columns: [1],
             label: { $0 }, grandTotalLabel: "All")
         book.recalculate()
         #expect(column("B", rows: 4...4, in: book.sheets[0]) == ["15"])

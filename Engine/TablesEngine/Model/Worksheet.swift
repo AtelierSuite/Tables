@@ -431,6 +431,27 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
         return cells.keys.filter { box.contains($0) }
     }
 
+    /// `range` cut back to the last row and column that hold a cell, a note
+    /// or a link, so that whole rows and columns are walked only as far as
+    /// they are filled. Its first cell alone when it holds nothing.
+    public func trimmedToContent(_ range: CellRange) -> CellRange {
+        let box = range.normalized
+        var end = box.start
+        func take(_ address: CellAddress) {
+            end = CellAddress(row: max(end.row, address.row), column: max(end.column, address.column))
+        }
+        if box.cellCount < cells.count + comments.count + hyperlinks.count {
+            box.forEachAddress { address in
+                if cells[address] != nil || comments[address] != nil || hyperlinks[address] != nil { take(address) }
+            }
+        } else {
+            for address in cells.keys where box.contains(address) { take(address) }
+            for address in comments.keys where box.contains(address) { take(address) }
+            for address in hyperlinks.keys where box.contains(address) { take(address) }
+        }
+        return CellRange(start: box.start, end: end)
+    }
+
     // MARK: - Merged regions
 
     /// The merge covering an address, if any.
@@ -596,12 +617,44 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
     }
 
     public mutating func insertRows(_ count: Int, at index: Int) {
+        insertRows(count, at: index, movingCells: true)
+    }
+
+    /// Inserts a row before each of `rows`, which are ascending and numbered
+    /// as they are beforehand, going over the cells once however many there are.
+    mutating func insertRows(before rows: [Int]) {
+        guard !rows.isEmpty, rowCount + rows.count <= Self.maximumRowCount else { return }
+        for row in rows.reversed() { insertRows(1, at: row, movingCells: false) }
+        FormulaReferenceShifter.apply(insertingRowsBefore: rows, to: &cells, scope: ownScope)
+        remapCells {
+            CellAddress(row: FormulaReferenceShifter.row($0.row, insertingRowsBefore: rows), column: $0.column)
+        }
+        let added = rows.enumerated().map { $1 + $0 }
+        let body = bodyRows
+        let sources = Set(added.map { $0 - 1 })
+        var styles: [Int: [(column: Int, style: CellStyle)]] = [:]
+        for (address, cell) in cells where sources.contains(address.row) {
+            styles[address.row, default: []].append((address.column, cell.style))
+        }
+        for row in added where body.contains(row - 1) {
+            for (column, style) in styles[row - 1] ?? [] {
+                var style = style
+                style.showsCheckbox = false
+                self[CellAddress(row: row, column: column)] = Cell(style: style)
+                styles[row, default: []].append((column, style))
+            }
+        }
+    }
+
+    private mutating func insertRows(_ count: Int, at index: Int, movingCells: Bool) {
         let count = max(1, count)
         guard rowCount + count <= Self.maximumRowCount else { return }
         let body = bodyRows
         let source = body.contains(index - 1) ? index - 1 : origins != nil && body.contains(index) ? index : nil
-        FormulaReferenceShifter.apply(.insert(index: index, count: count), axis: .row, to: &cells, scope: ownScope)
-        remapCells { $0.row >= index ? CellAddress(row: $0.row + count, column: $0.column) : $0 }
+        if movingCells {
+            FormulaReferenceShifter.apply(.insert(index: index, count: count), axis: .row, to: &cells, scope: ownScope)
+            remapCells { $0.row >= index ? CellAddress(row: $0.row + count, column: $0.column) : $0 }
+        }
         rowHeights = Self.shift(rowHeights, from: index, by: count)
         fittedRows = Self.shift(fittedRows, from: index, by: count)
         hiddenRows = Self.shift(hiddenRows, from: index, by: count)
@@ -618,7 +671,10 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
         rowCount += count
         // Rows inserted among the frozen ones join them, as in Excel.
         if index < frozenRows { frozenRows += count }
-        if let source { copyFormatting(ofRow: source < index ? source : source + count, to: index..<(index + count)) }
+        if let source {
+            copyFormatting(
+                ofRow: source < index ? source : source + count, to: index..<(index + count), withCells: movingCells)
+        }
     }
 
     /// The rows whose formatting a row added beside them takes: all of a
@@ -629,7 +685,7 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
     }
 
     /// Gives `rows` the styles and highlighting of the row at `source`.
-    private mutating func copyFormatting(ofRow source: Int, to rows: Range<Int>) {
+    private mutating func copyFormatting(ofRow source: Int, to rows: Range<Int>, withCells: Bool = true) {
         // A Numbers table keeps formatting only in its cells.
         if origins == nil {
             for row in rows {
@@ -637,7 +693,7 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
                 if !fittedRows.contains(source) { rowHeights[row] = rowHeights[source] }
             }
         }
-        for column in 0..<columnCount {
+        for column in 0..<(withCells ? columnCount : 0) {
             guard var style = cells[CellAddress(row: source, column: column)]?.style else { continue }
             style.showsCheckbox = false
             for row in rows {

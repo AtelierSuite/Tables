@@ -77,4 +77,55 @@ struct DataTableTests {
         let done3 = book.addDataTable(over: range("A1:C3"), rowInput: nil, columnInput: nil, on: id)
         #expect(!done3)
     }
+
+    @Test("Sorting and removing duplicates elsewhere leave a data table alone")
+    func survivesEditsElsewhere() throws {
+        var book = workbook([
+            "D1": "1", "B2": "=D1*10", "A3": "1", "A4": "2",
+            "F1": "c", "F2": "a", "F3": "a", "F4": "b",
+        ])
+        let step1 = book.addDataTable(over: range("A2:B4"), rowInput: nil, columnInput: address("D1"), on: book.sheets[0].id)
+        #expect(step1)
+        try book.sheets[0].sortRows(in: range("F1:F4"), by: [SortKey(column: 5)], hasHeader: false)
+        #expect(book.sheets[0].whatIfTables.count == 1)
+        try book.sheets[0].removeDuplicates(in: range("F1:F4"), comparing: [5], hasHeader: false)
+        #expect(book.sheets[0].whatIfTables.count == 1)
+        try book.sheets[0].sortRows(in: range("A3:B4"), by: [SortKey(column: 0, isAscending: false)], hasHeader: false)
+        #expect(book.sheets[0].whatIfTables.isEmpty)
+    }
+
+    @Test("Cells can't be pushed through a data table, and one elsewhere keeps its input")
+    func cellShifts() {
+        var book = workbook(["D1": "1", "B2": "=D1*10", "A3": "1", "A4": "2", "D5": "x"])
+        book.sheets[0].rowCount = 12
+        book.sheets[0].columnCount = 8
+        let id = book.sheets[0].id
+        let step2 = book.addDataTable(over: range("A2:B4"), rowInput: nil, columnInput: address("D1"), on: id)
+        #expect(step2)
+        let step3 = book.insertCells(at: range("A1"), on: id, shifting: .vertical)
+        #expect(!step3)
+        let step4 = book.deleteCells(in: range("B3"), on: id, shifting: .horizontal)
+        #expect(!step4)
+        let step5 = book.insertCells(at: range("F1"), on: id, shifting: .vertical)
+        #expect(step5)
+        #expect(book.sheets[0].whatIfTables.first?.columnInput == address("D1"))
+        let step6 = book.insertCells(at: range("D1"), on: id, shifting: .vertical)
+        #expect(step6)
+        #expect(book.sheets[0].whatIfTables.first?.columnInput == address("D2"))
+        #expect(numbers(["B3", "B4"], in: book) == [10, 20])
+        let step7 = book.deleteCells(in: range("D2"), on: id, shifting: .vertical)
+        #expect(step7)
+        #expect(book.sheets[0].whatIfTables.isEmpty)
+    }
+
+    @Test("A two-input table with no formula in its corner keeps the results it has")
+    func blankCorner() {
+        var book = workbook(["D1": "1", "D2": "2", "B2": "5", "C2": "6", "A3": "1", "A4": "2", "B3": "9"])
+        var table = WhatIfTable(attributes: ["ref": "B3:C4", "r1": "D1", "r2": "D2", "dt2D": "1"])!
+        table.rowInput = address("D1")
+        book.sheets[0].dataTables[address("B3")] = table.attributes
+        let step8 = book.recalculateDataTables()
+        #expect(!step8)
+        #expect(numbers(["B3", "C4"], in: book) == [9, nil])
+    }
 }

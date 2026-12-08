@@ -129,7 +129,7 @@ final class SheetPrintView: NSView {
                 areas: areas, metrics: metrics, pageSize: content.size, titles: setup.titles,
                 wide: setup.page.fitWide, tall: setup.page.fitTall)
         } else {
-            scale = CGFloat(setup.page.scale) / 100
+            scale = CGFloat(setup.page.printScale)
         }
         // Excel leaves manual breaks out when fitting to pages.
         let breaks = setup.page.fitsToPages ? (rows: Set<Int>(), columns: Set<Int>()) : sheet.manualPageBreaks

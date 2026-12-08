@@ -15,7 +15,11 @@ public enum OfficeEncryption {
     /// Whether the compound file is a locked package rather than a legacy workbook.
     public static func isEncrypted(_ data: Data) -> Bool {
         guard let file = try? CompoundFile(data: data) else { return false }
-        return file.root.stream(named: "EncryptedPackage") != nil && file.root.stream(named: "EncryptionInfo") != nil
+        return isEncrypted(file)
+    }
+
+    public static func isEncrypted(_ file: CompoundFile) -> Bool {
+        file.root.stream(named: "EncryptedPackage") != nil && file.root.stream(named: "EncryptionInfo") != nil
     }
 
     private struct Key {
@@ -31,10 +35,10 @@ public enum OfficeEncryption {
         init?(_ element: XMLElement) {
             guard element.attribute("cipherAlgorithm") == "AES",
                   element.attribute("cipherChaining") == "ChainingModeCBC",
-                  let name = element.attribute("hashAlgorithm"), Self.hash(named: name) != nil,
+                  let name = element.attribute("hashAlgorithm"), let digest = Self.digestSize(named: name),
                   let bits = element.attribute("keyBits").flatMap(Int.init), [128, 192, 256].contains(bits),
                   let block = element.attribute("blockSize").flatMap(Int.init), block == 16,
-                  let size = element.attribute("hashSize").flatMap(Int.init), size > 0, size <= 64,
+                  let size = element.attribute("hashSize").flatMap(Int.init), size == digest,
                   let salt = element.attribute("saltValue").flatMap({ Data(base64Encoded: $0) }) else { return nil }
             keyBits = bits
             blockSize = block
@@ -43,6 +47,20 @@ public enum OfficeEncryption {
             saltSize = salt.count
             self.salt = [UInt8](salt)
         }
+
+        /// How many bytes a hash comes to, which is what a file must say it keeps of one.
+        static func digestSize(named name: String) -> Int? {
+            switch name {
+            case "SHA1": return 20
+            case "SHA256": return 32
+            case "SHA384": return 48
+            case "SHA512": return 64
+            default: return nil
+            }
+        }
+
+        /// The block a hash works through at a time, which its keyed form pads keys to.
+        var hashBlockSize: Int { hashName == "SHA384" || hashName == "SHA512" ? 128 : 64 }
 
         static func hash(named name: String) -> (([UInt8]) -> [UInt8])? {
             switch name {
@@ -69,6 +87,9 @@ public enum OfficeEncryption {
             """
         }
     }
+
+    /// The most rounds of hashing a file may ask for: ten times what Excel writes.
+    static let maximumSpinCount = 1_000_000
 
     private static let verifierInputBlock: [UInt8] = [0xFE, 0xA7, 0xD2, 0x76, 0x3B, 0x4B, 0x9E, 0x79]
     private static let verifierValueBlock: [UInt8] = [0xD7, 0xAA, 0x0F, 0x6D, 0x30, 0x61, 0x34, 0x4E]
@@ -101,7 +122,12 @@ public enum OfficeEncryption {
 
     /// The package inside a locked compound file.
     public static func package(from data: Data, password: String?) throws -> Data {
-        guard let file = try? CompoundFile(data: data), let info = file.root.stream(named: "EncryptionInfo"),
+        guard let file = try? CompoundFile(data: data) else { throw Failure.damaged }
+        return try package(from: file, password: password)
+    }
+
+    public static func package(from file: CompoundFile, password: String?) throws -> Data {
+        guard let info = file.root.stream(named: "EncryptionInfo"),
               let locked = file.root.stream(named: "EncryptedPackage") else {
             throw Failure.damaged
         }
@@ -112,7 +138,7 @@ public enum OfficeEncryption {
               let entry = root.firstChild(named: "keyEncryptors")?.children.lazy
                 .compactMap({ $0.firstChild(named: "encryptedKey") }).first,
               let passwordKey = Key(entry),
-              let spinCount = entry.attribute("spinCount").flatMap(Int.init), spinCount >= 0, spinCount <= 10_000_000
+              let spinCount = entry.attribute("spinCount").flatMap(Int.init), spinCount >= 0, spinCount <= maximumSpinCount
         else { throw Failure.unsupported }
         func bytes(_ name: String) -> [UInt8]? {
             entry.attribute(name).flatMap { Data(base64Encoded: $0) }.map { [UInt8]($0) }
@@ -132,9 +158,23 @@ public enum OfficeEncryption {
             throw Failure.wrongPassword
         }
         let secret = Array(keyCipher.decrypted(lockedKey, iv: iv).prefix(dataKey.keyBits / 8))
-        guard let cipher = AESCipher(key: secret), locked.count >= 8 else { throw Failure.damaged }
+        guard let cipher = AESCipher(key: secret), locked.count >= 8, (locked.count - 8) % 16 == 0 else {
+            throw Failure.damaged
+        }
 
         let body = [UInt8](locked)
+        // The keyed hash of the locked bytes, which shows whether they are the ones that were written.
+        func integrity(_ name: String, _ block: [UInt8]) -> [UInt8]? {
+            guard let sealed = root.firstChild(named: "dataIntegrity")?.attribute(name)
+                .flatMap({ Data(base64Encoded: $0) }), !sealed.isEmpty, sealed.count % 16 == 0 else { return nil }
+            let iv = dataKey.fitted(dataKey.hash(dataKey.salt + block), to: 16)
+            let opened = cipher.decrypted([UInt8](sealed), iv: iv)
+            return opened.count >= dataKey.hashSize ? Array(opened.prefix(dataKey.hashSize)) : nil
+        }
+        guard let integrityKey = integrity("encryptedHmacKey", integrityKeyBlock),
+              let expected = integrity("encryptedHmacValue", integrityValueBlock),
+              authentication(of: body, key: integrityKey, with: dataKey) == expected else { throw Failure.damaged }
+
         var length: UInt64 = 0
         for index in (0..<8).reversed() { length = length << 8 | UInt64(body[index]) }
         guard length <= UInt64(body.count - 8) else { throw Failure.damaged }
@@ -147,13 +187,14 @@ public enum OfficeEncryption {
             out += cipher.decrypted(Array(body[start..<min(body.count, start + 4096)]), iv: iv)
             segment += 1
         }
+        guard out.count >= size else { throw Failure.damaged }
         return Data(out.prefix(size))
     }
 
     // MARK: - Locking
 
     /// The package locked with a password, as a compound file Excel opens.
-    public static func locked(_ package: Data, password: String) -> Data {
+    public static func locked(_ package: Data, password: String) throws -> Data {
         var generator = SystemRandomNumberGenerator()
         func random(_ count: Int) -> [UInt8] { (0..<count).map { _ in UInt8.random(in: 0...255, using: &generator) } }
         var dataKey = Key()
@@ -197,7 +238,7 @@ public enum OfficeEncryption {
             xmlns:c="http://schemas.microsoft.com/office/2006/keyEncryptor/certificate">\
             <keyData \(dataKey.attributes)/>\
             <dataIntegrity encryptedHmacKey="\(integrity(integrityKey, integrityKeyBlock))" \
-            encryptedHmacValue="\(integrity(authentication(of: body, key: integrityKey), integrityValueBlock))"/>\
+            encryptedHmacValue="\(integrity(authentication(of: body, key: integrityKey, with: dataKey), integrityValueBlock))"/>\
             <keyEncryptors><keyEncryptor uri="http://schemas.microsoft.com/office/2006/keyEncryptor/password">\
             <p:encryptedKey spinCount="\(spinCount)" \(passwordKey.attributes) \
             encryptedVerifierHashInput="\(sealed(input, verifierInputBlock))" \
@@ -233,16 +274,16 @@ public enum OfficeEncryption {
             stream("EncryptionInfo", [4, 0, 4, 0, 0x40, 0, 0, 0] + Array(xml.utf8)),
             stream("EncryptedPackage", body),
         ]
-        // Writing only fails on a tree it can't lay out, which this one isn't.
-        return (try? CompoundFile(root: root).data()) ?? Data()
+        return try CompoundFile(root: root).data()
     }
 
-    /// The keyed hash Excel checks a locked package against before opening it.
-    private static func authentication(of message: [UInt8], key: [UInt8]) -> [UInt8] {
-        let block = 128
-        var key = key.count > block ? SHA512Digest.hash(key) : key
+    /// The keyed hash Excel checks a locked package against before opening
+    /// it, made with the hash the package's own key names.
+    private static func authentication(of message: [UInt8], key: [UInt8], with dataKey: Key) -> [UInt8] {
+        let block = dataKey.hashBlockSize
+        var key = key.count > block ? dataKey.hash(key) : key
         key += [UInt8](repeating: 0, count: block - key.count)
-        let inner = SHA512Digest.hash(key.map { $0 ^ 0x36 } + message)
-        return SHA512Digest.hash(key.map { $0 ^ 0x5C } + inner)
+        let inner = dataKey.hash(key.map { $0 ^ 0x36 } + message)
+        return dataKey.hash(key.map { $0 ^ 0x5C } + inner)
     }
 }

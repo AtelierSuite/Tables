@@ -17,8 +17,10 @@ public enum FormulaCallContext {
         guard characters.first == "=" else { return nil }
         var open: [Call] = []
         var word = ""
-        var inString = false, inQuote = false
+        var inString = false, inQuote = false, isEscaped = false
         var braces = 0
+        // Inside the square brackets of a table reference, where a comma separates its parts.
+        var brackets = 0
         for character in characters[1..<max(1, end)] {
             if inString {
                 if character == "\"" { inString = false }
@@ -28,7 +30,22 @@ public enum FormulaCallContext {
                 if character == "'" { inQuote = false }
                 continue
             }
+            if brackets > 0 {
+                // An apostrophe makes the character after it part of a column's name.
+                if isEscaped {
+                    isEscaped = false
+                } else if character == "'" {
+                    isEscaped = true
+                } else if character == "[" {
+                    brackets += 1
+                } else if character == "]" {
+                    brackets -= 1
+                }
+                word = ""
+                continue
+            }
             switch character {
+            case "[": brackets = 1
             case "\"": inString = true
             case "'": inQuote = true
             case "{": braces += 1

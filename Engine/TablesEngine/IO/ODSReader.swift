@@ -18,7 +18,7 @@ public enum ODSReader {
         try workbook(from: try ZipArchive.entries(in: data))
     }
 
-    static func workbook(from entries: [String: Data]) throws -> Workbook {
+    static func workbook(from entries: [String: Data], repeatedCellLimit: Int = repeatedCellLimit) throws -> Workbook {
         guard let content = entries["content.xml"], let root = try? XMLLite.parse(content),
               let spreadsheet = root.firstChild(named: "body")?.firstChild(named: "spreadsheet") else {
             throw Failure()
@@ -29,10 +29,12 @@ public enum ODSReader {
             styles.read(common.firstChild(named: "automatic-styles"))
         }
         styles.read(root.firstChild(named: "automatic-styles"))
+        styles.resolve()
 
         var sheets: [Worksheet] = []
+        var budget = repeatedCellLimit
         for table in spreadsheet.children(named: "table") {
-            sheets.append(sheet(from: table, styles: styles, position: sheets.count + 1))
+            sheets.append(sheet(from: table, styles: styles, position: sheets.count + 1, budget: &budget))
         }
         guard !sheets.isEmpty else { throw Failure() }
         var seen = Set<String>()
@@ -51,6 +53,10 @@ public enum ODSReader {
         return workbook
     }
 
+    /// The most cells a workbook is given by repeating the ones a file
+    /// writes out, which a few bytes can ask for by the billion.
+    static let repeatedCellLimit = 2_000_000
+
     // MARK: - Styles
 
     private struct Styles {
@@ -61,6 +67,8 @@ public enum ODSReader {
         var formats: [String: String] = [:]
         private var parents: [String: String] = [:]
         private var dataStyles: [String: String] = [:]
+        /// Cell styles as the file wrote them, until every one a style may inherit from is read.
+        private var pending: [String: XMLElement] = [:]
 
         mutating func read(_ container: XMLElement?) {
             guard let container else { return }
@@ -91,40 +99,63 @@ public enum ODSReader {
                     rowHeights[name] = height
                 }
             case "table-cell":
-                var style = element.attribute("parent-style-name").flatMap { cells[$0] } ?? CellStyle.default
                 if let parent = element.attribute("parent-style-name") { parents[name] = parent }
                 if let data = element.attribute("data-style-name") { dataStyles[name] = data }
-                if let text = element.firstChild(named: "text-properties") {
-                    if let weight = text.attribute("font-weight") { style.isBold = weight == "bold" || (Int(weight) ?? 0) >= 600 }
-                    if let slant = text.attribute("font-style") { style.isItalic = slant != "normal" }
-                    if let underline = text.attribute("text-underline-style") { style.isUnderlined = underline != "none" }
-                    if let strike = text.attribute("text-line-through-style") { style.isStruckThrough = strike != "none" }
-                    if let size = text.attribute("font-size").flatMap(ODSReader.points), size > 0 { style.fontSize = size }
-                    if let color = text.attribute("color").flatMap(ODSReader.color) { style.textColorHex = color }
-                }
-                if let cell = element.firstChild(named: "table-cell-properties") {
-                    if let fill = cell.attribute("background-color") { style.fillColorHex = ODSReader.color(fill) }
-                    if cell.attribute("wrap-option") == "wrap" { style.wrapsText = true }
-                    switch cell.attribute("vertical-align") {
-                    case "top": style.verticalAlignment = .top
-                    case "bottom": style.verticalAlignment = .bottom
-                    case "middle": style.verticalAlignment = .middle
-                    default: break
-                    }
-                }
-                switch element.firstChild(named: "paragraph-properties")?.attribute("text-align") {
-                case "start", "left": style.horizontalAlignment = .leading
-                case "center": style.horizontalAlignment = .center
-                case "end", "right": style.horizontalAlignment = .trailing
-                default: break
-                }
-                cells[name] = style
+                pending[name] = element
+                cells[name] = nil
             default:
                 break
             }
         }
 
+        /// Works out every cell style from the one it inherits, wherever in the file that one was.
+        mutating func resolve() {
+            for name in pending.keys.sorted() { _ = resolved(name, depth: 0) }
+            pending = [:]
+        }
+
+        private mutating func resolved(_ name: String, depth: Int) -> CellStyle? {
+            if let style = cells[name] { return style }
+            guard let element = pending[name], depth < 32 else { return nil }
+            // Out of the way first, so that styles inheriting in a circle end.
+            pending[name] = nil
+            var style = element.attribute("parent-style-name").flatMap { resolved($0, depth: depth + 1) } ?? CellStyle.default
+            if let text = element.firstChild(named: "text-properties") {
+                if let weight = text.attribute("font-weight") { style.isBold = weight == "bold" || (Int(weight) ?? 0) >= 600 }
+                if let slant = text.attribute("font-style") { style.isItalic = slant != "normal" }
+                if let underline = text.attribute("text-underline-style") { style.isUnderlined = underline != "none" }
+                if let strike = text.attribute("text-line-through-style") { style.isStruckThrough = strike != "none" }
+                if let size = text.attribute("font-size").flatMap(ODSReader.points), size > 0 { style.fontSize = size }
+                if let color = text.attribute("color").flatMap(ODSReader.color) { style.textColorHex = color }
+            }
+            if let cell = element.firstChild(named: "table-cell-properties") {
+                if let fill = cell.attribute("background-color") { style.fillColorHex = ODSReader.color(fill) }
+                if cell.attribute("wrap-option") == "wrap" { style.wrapsText = true }
+                switch cell.attribute("vertical-align") {
+                case "top": style.verticalAlignment = .top
+                case "bottom": style.verticalAlignment = .bottom
+                case "middle": style.verticalAlignment = .middle
+                default: break
+                }
+            }
+            switch element.firstChild(named: "paragraph-properties")?.attribute("text-align") {
+            case "start", "left": style.horizontalAlignment = .leading
+            case "center": style.horizontalAlignment = .center
+            case "end", "right": style.horizontalAlignment = .trailing
+            default: break
+            }
+            cells[name] = style
+            return style
+        }
+
         /// The number format a cell style shows its value in, its own or the one it inherits.
+        /// A cell style with the number format it shows values in.
+        func style(ofCellsStyled name: String) -> CellStyle? {
+            guard var style = cells[name] else { return nil }
+            if let format = format(ofCellStyle: name) { style.numberFormat = format }
+            return style
+        }
+
         func format(ofCellStyle name: String) -> String? {
             var current: String? = name
             var steps = 0
@@ -186,7 +217,7 @@ public enum ODSReader {
             case "hours": code += part.attribute("style") == "long" ? "hh" : "h"
             case "minutes": code += part.attribute("style") == "long" ? "mm" : "m"
             case "seconds":
-                let places = part.attribute("decimal-places").flatMap(Int.init) ?? 0
+                let places = count(part.attribute("decimal-places"), atLeast: 0, atMost: 30)
                 code += (part.attribute("style") == "long" ? "ss" : "s") + (places > 0 ? "." + String(repeating: "0", count: places) : "")
             case "am-pm": code += "AM/PM"
             default: break
@@ -197,7 +228,7 @@ public enum ODSReader {
 
     // MARK: - Sheets
 
-    private static func sheet(from table: XMLElement, styles: Styles, position: Int) -> Worksheet {
+    private static func sheet(from table: XMLElement, styles: Styles, position: Int, budget: inout Int) -> Worksheet {
         var sheet = Worksheet(name: table.attribute("name") ?? Workbook.defaultSheetName(position))
         var columns: [(start: Int, count: Int, style: String?, hidden: Bool, cellStyle: String?)] = []
         var rows: [XMLElement] = []
@@ -224,6 +255,11 @@ public enum ODSReader {
             }
         }
         gather(table)
+        // The style a cell with none of its own takes from its column.
+        var defaults = [String?](repeating: nil, count: columnIndex)
+        for column in columns where column.cellStyle != nil {
+            for index in column.start..<min(column.start + column.count, columnIndex) { defaults[index] = column.cellStyle }
+        }
 
         var lastRow = -1
         var lastColumn = -1
@@ -231,7 +267,7 @@ public enum ODSReader {
         for row in rows {
             let repeats = count(row.attribute("number-rows-repeated"), atMost: Worksheet.maximumRowCount)
             guard rowIndex < Worksheet.maximumRowCount else { break }
-            let cells = self.cells(in: row, styles: styles)
+            let cells = self.cells(in: row, styles: styles, defaults: defaults, budget: &budget)
             let height = row.attribute("style-name").flatMap { styles.rowHeights[$0] }
             let hidden = row.attribute("visibility").map { $0 != "visible" } ?? false
             // A run of identical rows is written once. One with nothing in it
@@ -239,8 +275,12 @@ public enum ODSReader {
             // but formatting, which is how a file paints down to its last row.
             let holdsContent = cells.contains { !$0.cell.value.isEmpty || $0.cell.formula != nil }
             let isFormatted = !cells.isEmpty || height != nil || hidden
-            let filled = holdsContent ? min(repeats, Worksheet.maximumRowCount - rowIndex)
+            var filled = holdsContent ? min(repeats, Worksheet.maximumRowCount - rowIndex)
                 : isFormatted && repeats <= 4_096 ? min(repeats, Worksheet.maximumRowCount - rowIndex) : 0
+            if filled > 1, !cells.isEmpty {
+                filled = 1 + min(filled - 1, budget / cells.count)
+                budget -= (filled - 1) * cells.count
+            }
             for offset in 0..<filled {
                 let at = rowIndex + offset
                 for entry in cells where entry.column < Worksheet.maximumColumnCount {
@@ -265,10 +305,12 @@ public enum ODSReader {
         sheet.columnCount = min(Worksheet.maximumColumnCount, max(Worksheet.defaultColumnCount, lastColumn + 1))
         for column in columns {
             let width = column.style.flatMap { styles.columnWidths[$0] }
-            guard width != nil || column.hidden else { continue }
+            let look = column.cellStyle.flatMap { styles.style(ofCellsStyled: $0) }.flatMap { $0 == .default ? nil : $0 }
+            guard width != nil || column.hidden || look != nil else { continue }
             for index in column.start..<min(column.start + column.count, sheet.columnCount) {
                 if let width { sheet.columnWidths[index] = width }
                 if column.hidden { sheet.hiddenColumns.insert(index) }
+                if let look { sheet.columnStyles[index] = look }
             }
         }
         return sheet
@@ -282,29 +324,43 @@ public enum ODSReader {
     }
 
     /// A row's cells that hold or show something, with repeats written out.
-    private static func cells(in row: XMLElement, styles: Styles) -> [Entry] {
+    private static func cells(in row: XMLElement, styles: Styles, defaults: [String?], budget: inout Int) -> [Entry] {
         var entries: [Entry] = []
         var column = 0
         for element in row.children {
             guard element.name == "table-cell" || element.name == "covered-table-cell" else { continue }
             let repeats = count(element.attribute("number-columns-repeated"), atMost: Worksheet.maximumColumnCount)
             defer { column = min(Worksheet.maximumColumnCount, column + repeats) }
-            guard element.name == "table-cell", column < Worksheet.maximumColumnCount,
-                  let cell = cell(from: element, styles: styles) else { continue }
+            guard element.name == "table-cell", column < Worksheet.maximumColumnCount else { continue }
+            let own = element.attribute("style-name")
+            let holdsContent = cell(from: element, styleName: nil, inherited: nil, styles: styles) != nil
             // A long run of cells alike in nothing but a fill is a painted row, kept to what a sheet shows.
-            let count = min(repeats, cell.value.isEmpty && cell.formula == nil ? 1_024 : Worksheet.maximumColumnCount - column)
+            let count = min(repeats, holdsContent ? Worksheet.maximumColumnCount - column : 1_024)
             let columnSpan = Self.count(element.attribute("number-columns-spanned"), atMost: Worksheet.maximumColumnCount)
             let rowSpan = Self.count(element.attribute("number-rows-spanned"), atMost: Worksheet.maximumRowCount)
+            // Cells of a run differ only in the style their columns lend them.
+            var made: [String: Cell?] = [:]
             for offset in 0..<count {
+                let inherited = column + offset < defaults.count ? defaults[column + offset] : nil
+                let key = inherited ?? ""
+                if made[key] == nil {
+                    made[key] = .some(cell(from: element, styleName: own ?? inherited, inherited: inherited, styles: styles))
+                }
+                guard let cell = made[key] ?? nil else { continue }
+                if offset > 0 {
+                    guard budget > 0 else { break }
+                    budget -= 1
+                }
                 entries.append(Entry(column: column + offset, cell: cell, columnSpan: columnSpan, rowSpan: rowSpan))
             }
         }
         return entries
     }
 
-    private static func cell(from element: XMLElement, styles: Styles) -> Cell? {
+    /// The cell an element stands for under the style named, or nil for one
+    /// that neither holds anything nor looks unlike an empty cell of its column.
+    private static func cell(from element: XMLElement, styleName: String?, inherited: String?, styles: Styles) -> Cell? {
         var cell = Cell()
-        let styleName = element.attribute("style-name")
         if let styleName, let style = styles.cells[styleName] { cell.style = style }
         let format = styleName.flatMap(styles.format(ofCellStyle:))
 
@@ -339,22 +395,27 @@ public enum ODSReader {
         if let formula = element.attribute("formula").flatMap(translated) {
             cell.formula = formula
         }
-        guard !cell.value.isEmpty || cell.formula != nil || cell.style.fillColorHex != nil else { return nil }
+        if !cell.value.isEmpty || cell.formula != nil { return cell }
+        // An empty cell is kept for its fill, or for looking unlike the column it is in.
+        let column = inherited.flatMap { styles.style(ofCellsStyled: $0) } ?? .default
+        guard cell.style.fillColorHex != nil ? cell.style != column : column.fillColorHex != nil else { return nil }
         return cell
     }
 
     /// A cell's paragraphs, one to a line, without the note that may sit beside them.
     private static func text(of element: XMLElement) -> String {
         func flatten(_ node: XMLElement) -> String {
-            // XMLLite keeps an element's text apart from its children, so mixed
-            // content is read as the text followed by what the children hold.
-            var out = node.text
-            for child in node.children {
-                switch child.name {
-                case "s": out += String(repeating: " ", count: count(child.attribute("c"), atMost: 32_767))
-                case "tab": out += "\t"
-                case "line-break": out += "\n"
-                default: out += flatten(child)
+            var out = ""
+            for piece in node.pieces {
+                switch piece {
+                case .text(let text): out += text
+                case .element(let child):
+                    switch child.name {
+                    case "s": out += String(repeating: " ", count: count(child.attribute("c"), atMost: 32_767))
+                    case "tab": out += "\t"
+                    case "line-break": out += "\n"
+                    default: out += flatten(child)
+                    }
                 }
             }
             return out
@@ -365,7 +426,8 @@ public enum ODSReader {
     /// `2024-01-15` or `2024-01-15T18:30:00` as a serial, and whether it names a time.
     private static func serial(ofDate text: String) -> (Double, Bool)? {
         let parts = text.split(separator: "T", maxSplits: 1)
-        let day = parts[0].split(separator: "-").compactMap { Int($0) }
+        guard let date = parts.first else { return nil }
+        let day = date.split(separator: "-").compactMap { Int($0) }
         guard day.count == 3 else { return nil }
         var serial = FormulaDates.serial(year: day[0], month: day[1], day: day[2])
         guard parts.count > 1 else { return (serial, false) }
@@ -375,20 +437,30 @@ public enum ODSReader {
         return (serial, true)
     }
 
-    /// `PT12H30M15S` as a fraction of a day.
-    private static func fraction(ofDuration text: String) -> Double? {
-        guard text.hasPrefix("PT") else { return nil }
+    /// `PT12H30M15S`, `P1DT2H` or `-PT1H30M` as a fraction of a day.
+    static func fraction(ofDuration text: String) -> Double? {
+        var body = Substring(text)
+        let isNegative = body.hasPrefix("-")
+        if isNegative { body = body.dropFirst() }
+        guard body.hasPrefix("P") else { return nil }
         var seconds = 0.0
         var number = ""
-        for character in text.dropFirst(2) {
+        var isTime = false
+        for character in body.dropFirst() {
+            let amount = Double(number) ?? 0
             switch character {
-            case "H": seconds += (Double(number) ?? 0) * 3_600; number = ""
-            case "M": seconds += (Double(number) ?? 0) * 60; number = ""
-            case "S": seconds += Double(number) ?? 0; number = ""
+            case "T": isTime = true; number = ""
+            case "D" where !isTime: seconds += amount * 86_400; number = ""
+            case "W" where !isTime: seconds += amount * 604_800; number = ""
+            case "H" where isTime: seconds += amount * 3_600; number = ""
+            case "M" where isTime: seconds += amount * 60; number = ""
+            case "S" where isTime: seconds += amount; number = ""
+            // Months and years have no fixed length.
+            case "Y", "M": return nil
             default: number.append(character == "," ? "." : character)
             }
         }
-        return seconds / 86_400
+        return (isNegative ? -seconds : seconds) / 86_400
     }
 
     // MARK: - Formulas
@@ -427,10 +499,26 @@ public enum ODSReader {
                 index = stop
                 continue
             case "[":
-                guard let close = body[index...].firstIndex(of: "]") else { return nil }
+                // A bracket inside a quoted sheet name is part of the name.
+                var close = body.index(after: index)
+                var quoted = false
+                while close < body.endIndex, quoted || body[close] != "]" {
+                    if body[close] == "'" { quoted.toggle() }
+                    close = body.index(after: close)
+                }
+                guard close < body.endIndex else { return nil }
                 out += reference(String(body[body.index(after: index)..<close]))
                 index = body.index(after: close)
                 continue
+            case "C", "O":
+                // Functions newer than the format are spelled with their maker's name in front.
+                let rest = body[index...]
+                let isWord = out.last.map { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." } ?? false
+                if !isWord, let maker = ["COM.MICROSOFT.", "ORG.OPENOFFICE."].first(where: rest.hasPrefix) {
+                    index = body.index(index, offsetBy: maker.count)
+                    continue
+                }
+                out.append(character)
             case "{":
                 braces += 1
                 out.append(character)
@@ -446,8 +534,7 @@ public enum ODSReader {
             }
             index = body.index(after: index)
         }
-        // Functions newer than the format are spelled with their maker's name in front.
-        return out.replacingOccurrences(of: "COM.MICROSOFT.", with: "").replacingOccurrences(of: "ORG.OPENOFFICE.", with: "")
+        return out
     }
 
     /// `.A1`, `.A1:.B2`, `$Sheet1.A1` or `$'My Sheet'.A1:.B2` as Tables writes them.

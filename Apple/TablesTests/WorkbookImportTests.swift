@@ -38,7 +38,7 @@ struct WorkbookImportTests {
 
     @Test("A locked workbook opens with its password and is locked again on save")
     func locked() throws {
-        let locked = OfficeEncryption.locked(try plain(), password: "open sesame")
+        let locked = try OfficeEncryption.locked(try plain(), password: "open sesame")
         #expect(WorkbookImport.isLocked(locked))
         #expect(!WorkbookImport.isLocked(try plain()))
         #expect(throws: WorkbookImport.Failure.passwordNeeded) { try WorkbookImport.open(locked) }
@@ -55,7 +55,7 @@ struct WorkbookImportTests {
 
     @Test("A locked file waits for its password, and is left alone until it has it")
     func lockedFile() throws {
-        let locked = OfficeEncryption.locked(try plain(), password: "pw")
+        let locked = try OfficeEncryption.locked(try plain(), password: "pw")
         var file = try WorkbookFile(file: wrapper(locked, named: "Book.xlsx"), contentType: .openXMLWorkbook)
         #expect(file.isLocked)
         let untouched = try file.fileWrapper(contentType: .openXMLWorkbook, existing: nil, exportSheetIndex: 0)
@@ -77,7 +77,7 @@ struct WorkbookImportTests {
 
     @Test("Asked for a password, a file opens once the right one is given")
     func asking() throws {
-        let locked = OfficeEncryption.locked(try plain(), password: "pw")
+        let locked = try OfficeEncryption.locked(try plain(), password: "pw")
         var answers = ["wrong", "pw"]
         var wrongs: [Bool] = []
         let file = try WorkbookFile(file: wrapper(locked, named: "Book.xlsx"), contentType: .openXMLWorkbook) { wasWrong in

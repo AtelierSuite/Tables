@@ -118,8 +118,8 @@ public sealed class FormulaAssist
         if (!text.StartsWith('=')) return false;
         var caret = Math.Min(box.SelectionStart + box.SelectionLength, text.Length);
         var touching = reference.Matches(text)
-            .Where(match => match.Index <= caret && caret <= match.Index + match.Length && !InsideText(text, match.Index)
-                && text.Take(match.Index).Count(character => character == '\'') % 2 == 0).ToList();
+            .Where(match => match.Index <= caret && caret <= match.Index + match.Length
+                && Quoted(text, match.Index) is (false, false)).ToList();
         var found = touching.LastOrDefault(match => match.Index + match.Length == caret) ?? touching.FirstOrDefault();
         if (found == null) return true;
         var first = corner.Match(found.Value);
@@ -184,7 +184,21 @@ public sealed class FormulaAssist
         }
     }
 
-    static bool InsideText(string text, int caret) => text.Take(caret).Count(character => character == '"') % 2 == 1;
+    static bool InsideText(string text, int caret) => Quoted(text, caret).Text;
+
+    /// Whether a place in a formula stands inside a text literal, or inside a quoted sheet name.
+    /// An apostrophe in text opens no name, and a quotation mark in a name opens no text.
+    static (bool Text, bool Name) Quoted(string text, int index)
+    {
+        var inText = false;
+        var inName = false;
+        for (var at = 0; at < index && at < text.Length; at++)
+        {
+            if (text[at] == '"' && !inName) inText = !inText;
+            else if (text[at] == '\'' && !inText) inName = !inName;
+        }
+        return (inText, inName);
+    }
 
     /// The name of the innermost call the caret stands inside.
     static string? Call(string text, int caret)

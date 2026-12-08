@@ -68,7 +68,8 @@ extension Workbook {
               isInserting || !sheet.mergedRanges.contains(where: { $0.intersects(box) && !box.contains($0) }),
               !sheet.hasArrayFormula(reaching: reach),
               !tables.contains(where: { $0.sheetID == sheetID && $0.range.intersects(reach) }),
-              !(sheet.autoFilter.map { $0.range.intersects(reach) } ?? false) else { return false }
+              !(sheet.autoFilter.map { $0.range.intersects(reach) } ?? false),
+              !sheet.whatIfTables.contains(where: { $0.block.intersects(reach) }) else { return false }
         let stored = sheet.storedAddresses(in: reach)
 
         // Room for what is pushed past the edge.
@@ -114,7 +115,17 @@ extension Workbook {
             return CellRange(start: shifted(merged.start), end: shifted(merged.end))
         }
         sheets[index].spills = [:]
-        sheets[index].dataTables = [:]
+        for var table in sheets[index].whatIfTables {
+            let inputs = [table.rowInput, table.columnInput].compactMap { $0 }
+            guard inputs.contains(where: isAffected) else { continue }
+            if !isInserting, inputs.contains(where: box.contains) {
+                sheets[index].dataTables.removeValue(forKey: table.results.start)
+                continue
+            }
+            table.rowInput = table.rowInput.map { isMoved($0) ? shifted($0) : $0 }
+            table.columnInput = table.columnInput.map { isMoved($0) ? shifted($0) : $0 }
+            sheets[index].dataTables[table.results.start]?.merge(table.attributes) { _, moved in moved }
+        }
         recalculate()
         return true
     }

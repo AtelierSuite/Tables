@@ -38,11 +38,21 @@ export function wordBefore(text, caret) {
 export function callAround(text, caret) {
   if (!text.startsWith("=")) return null;
   const open = [];
-  let word = "", quoted = false, named = false, braces = 0;
+  let word = "", quoted = false, named = false, braces = 0, brackets = 0, escaped = false;
   for (const character of text.slice(1, caret)) {
     if (quoted) { if (character === '"') quoted = false; continue; }
     if (named) { if (character === "'") named = false; continue; }
-    if (character === '"') quoted = true;
+    // A table reference's square brackets, where a comma separates its parts.
+    if (brackets > 0) {
+      if (escaped) escaped = false;
+      else if (character === "'") escaped = true;
+      else if (character === "[") brackets++;
+      else if (character === "]") brackets--;
+      word = "";
+      continue;
+    }
+    if (character === "[") brackets = 1;
+    else if (character === '"') quoted = true;
     else if (character === "'") named = true;
     else if (character === "{") braces++;
     else if (character === "}") braces = Math.max(0, braces - 1);

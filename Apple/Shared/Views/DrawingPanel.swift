@@ -15,14 +15,51 @@ struct DrawingEdit {
     init(_ anchor: PreservedDrawingAnchor) {
         shape = anchor.shape
         if let picture = anchor.picture {
-            cropLeft = max(0, picture.cropLeft)
-            cropTop = max(0, picture.cropTop)
-            cropRight = max(0, picture.cropRight)
-            cropBottom = max(0, picture.cropBottom)
+            cropLeft = Self.crop(picture.cropLeft)
+            cropTop = Self.crop(picture.cropTop)
+            cropRight = Self.crop(picture.cropRight)
+            cropBottom = Self.crop(picture.cropBottom)
         }
-        rotation = min(359, anchor.rotation.rounded())
+        rotation = Self.turn(anchor.rotation)
         altText = anchor.altText
         anchoring = anchor.anchoring
+    }
+}
+
+extension DrawingEdit {
+    /// The most of a picture an edge's slider crops away.
+    static let cropLimit = 0.45
+
+    /// A crop as its slider can show it.
+    static func crop(_ amount: Double) -> Double {
+        amount.isFinite ? min(max(0, amount), cropLimit) : 0
+    }
+
+    /// A turn as its slider can show it: whole degrees from 0 to 359, a turn the other way counted round.
+    static func turn(_ degrees: Double) -> Double {
+        guard degrees.isFinite else { return 0 }
+        let wrapped = degrees.rounded().truncatingRemainder(dividingBy: 360)
+        return wrapped < 0 ? wrapped + 360 : wrapped
+    }
+
+    /// The edit to hand back for `anchor`: whatever its slider was left at
+    /// goes back as the object had it, not as the slider could show it.
+    func keepingUntouched(of anchor: PreservedDrawingAnchor) -> DrawingEdit {
+        let shown = DrawingEdit(anchor)
+        var result = self
+        if var shape = result.shape {
+            if shape.kind.isLine { shape.kind = shape.hasArrowAtStart || shape.hasArrowAtEnd ? .arrow : .line }
+            shape.rotation = rotation == shown.rotation ? anchor.shape?.rotation ?? rotation : rotation
+            result.shape = shape
+        }
+        if rotation == shown.rotation { result.rotation = anchor.rotation }
+        if let picture = anchor.picture {
+            if cropLeft == shown.cropLeft { result.cropLeft = picture.cropLeft }
+            if cropTop == shown.cropTop { result.cropTop = picture.cropTop }
+            if cropRight == shown.cropRight { result.cropRight = picture.cropRight }
+            if cropBottom == shown.cropBottom { result.cropBottom = picture.cropBottom }
+        }
+        return result
     }
 }
 
@@ -33,28 +70,17 @@ struct DrawingPanel: View {
     /// Called with the edit on Done, and with `nil` on Cancel.
     let finish: (DrawingEdit?) -> Void
     private let isPicture: Bool
-    /// The turn the object came with, kept exactly unless the slider moves.
-    private let turn: (shown: Double, shape: Double?, object: Double)
+    private let anchor: PreservedDrawingAnchor
     @State private var edit: DrawingEdit
 
     init(anchor: PreservedDrawingAnchor, finish: @escaping (DrawingEdit?) -> Void) {
         self.finish = finish
         isPicture = anchor.picture != nil
-        let edit = DrawingEdit(anchor)
-        turn = (edit.rotation, anchor.shape?.rotation, anchor.rotation)
-        _edit = State(initialValue: edit)
+        self.anchor = anchor
+        _edit = State(initialValue: DrawingEdit(anchor))
     }
 
-    private var result: DrawingEdit {
-        var result = edit
-        if var shape = result.shape {
-            if shape.kind.isLine { shape.kind = shape.hasArrowAtStart || shape.hasArrowAtEnd ? .arrow : .line }
-            shape.rotation = result.rotation == turn.shown ? turn.shape ?? result.rotation : result.rotation
-            result.shape = shape
-        }
-        if result.rotation == turn.shown { result.rotation = turn.object }
-        return result
-    }
+    private var result: DrawingEdit { edit.keepingUntouched(of: anchor) }
 
     var body: some View {
         #if os(macOS)
@@ -130,7 +156,7 @@ struct DrawingPanel: View {
     private func crop(_ label: LocalizedStringKey, _ edge: WritableKeyPath<DrawingEdit, Double>) -> some View {
         LabeledContent(label) {
             HStack {
-                Slider(value: Binding(get: { edit[keyPath: edge] }, set: { edit[keyPath: edge] = $0 }), in: 0...0.45)
+                Slider(value: Binding(get: { edit[keyPath: edge] }, set: { edit[keyPath: edge] = $0 }), in: 0...DrawingEdit.cropLimit)
                 Text(edit[keyPath: edge], format: .percent.precision(.fractionLength(0)))
                     .monospacedDigit().frame(width: 44, alignment: .trailing)
             }

@@ -60,6 +60,14 @@ struct GoalSeekTests {
         #expect(abs(result.input + 8) < 1e-5)
     }
 
+    @Test("A guess where the formula has no value is walked back to where it has one")
+    func undefinedGuess() throws {
+        var book = workbook(["A1": "1", "B1": "=LN(A1)"])
+        let result = try book.goalSeek(formula: address("B1"), target: -5, changing: address("A1"), onSheetAt: 0)
+        #expect(result.isFound)
+        #expect(abs(result.input - 0.006737946999085467) < 1e-8)
+    }
+
     @Test("A very shallow slope still gets there")
     func shallow() throws {
         var book = workbook(["A1": "1", "B1": "=A1*0.00000001"])
@@ -107,6 +115,13 @@ struct GoalSeekTests {
         }
         #expect(throws: GoalSeekFailure.noEffect) {
             try book.goalSeek(formula: address("B3"), target: 1, changing: address("A1"), onSheetAt: 0)
+        }
+        book.sheets[0][address("D1")] = CellInputParser.cell(from: "=SEQUENCE(2)", inheriting: .default)
+        book.sheets[0][address("E1")] = CellInputParser.cell(from: "=D2*2", inheriting: .default)
+        book.recalculate()
+        #expect(book.sheets[0][address("D2")].isSpilled)
+        #expect(throws: GoalSeekFailure.notAnInput) {
+            try book.goalSeek(formula: address("E1"), target: 10, changing: address("D2"), onSheetAt: 0)
         }
         #expect(number("A1", in: book) == 1)
     }

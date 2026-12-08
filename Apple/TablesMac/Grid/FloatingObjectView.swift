@@ -230,6 +230,8 @@ final class PictureContentView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         if let image {
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
             if rotation != 0 {
                 let turn = NSAffineTransform()
                 turn.translateX(by: bounds.midX, yBy: bounds.midY)

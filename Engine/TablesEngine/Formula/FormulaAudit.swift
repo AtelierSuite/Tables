@@ -166,7 +166,9 @@ public enum FormulaSteps {
             steps.append(shown)
         }
         if !isLiteral(node) {
-            steps.append("=" + text(of: literal(value(of: node)) ?? node))
+            let result = value(of: node)
+            // A formula that comes to a blank cell shows 0, as the cell itself does.
+            steps.append("=" + text(of: literal(result) ?? (result == .empty ? .number(0) : node)))
         }
         if let last = steps.last, steps.count > 1 { steps[steps.count - 1] = String(last.dropFirst()) }
         return steps
@@ -266,7 +268,8 @@ public enum FormulaSteps {
         case .reference(let sheet, let address): return quoted(sheet) + address.a1
         case .range(let sheet, let start, let end): return quoted(sheet) + start.a1 + ":" + end.a1
         case .sheetSpan(let first, let last, let start, let end):
-            return "'\(first):\(last)'!" + start.a1 + (start == end ? "" : ":" + end.a1)
+            let names = "\(first):\(last)".replacingOccurrences(of: "'", with: "''")
+            return "'\(names)'!" + start.a1 + (start == end ? "" : ":" + end.a1)
         case .unary(let symbol, let operand):
             if case .binary = operand { return symbol + "(" + text(of: operand) + ")" }
             return symbol + text(of: operand)

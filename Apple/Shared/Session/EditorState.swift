@@ -26,6 +26,14 @@ enum EditorPanel: String, Identifiable, Hashable {
 
     var id: String { rawValue }
 
+    /// Whether what the panel does moves cells about, which not every table lets them be.
+    var movesCells: Bool {
+        switch self {
+        case .removeDuplicates, .textToColumns, .subtotals, .consolidate: return true
+        default: return false
+        }
+    }
+
     var title: String {
         switch self {
         case .format: return String(localized: "Panel.Format.Title")

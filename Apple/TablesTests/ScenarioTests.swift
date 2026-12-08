@@ -50,4 +50,17 @@ struct ScenarioTests {
         let done8 = book.sheets[0].saveScenario(named: " ", from: range("A1"))
         #expect(!done8)
     }
+
+    @Test("A scenario of the whole sheet is turned away rather than counted past what a number holds")
+    func wholeSheet() {
+        var book = workbook(["A1": "1"])
+        book.sheets[0].rowCount = Worksheet.maximumRowCount
+        book.sheets[0].columnCount = Worksheet.maximumColumnCount
+        let whole = CellRange(
+            start: address("A1"),
+            end: CellAddress(row: Worksheet.maximumRowCount - 1, column: Worksheet.maximumColumnCount - 1))
+        let saved = book.sheets[0].saveScenario(named: "All", from: whole)
+        #expect(!saved)
+        #expect(book.sheets[0].scenarios.isEmpty)
+    }
 }

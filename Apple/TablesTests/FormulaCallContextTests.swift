@@ -22,6 +22,9 @@ struct FormulaCallContextTests {
         #expect(call("=SUM('Q1, Q2'!A1, ") == .init(name: "SUM", argument: 1))
         #expect(call("=SUM({1,2,3}, ") == .init(name: "SUM", argument: 1))
         #expect(call("=SUM((A1+B1)*2, (") == .init(name: "SUM", argument: 1))
+        #expect(call("=SUM(Table1[[#Headers],[Col1]], ") == .init(name: "SUM", argument: 1))
+        #expect(call("=SUM(Table1[[#Headers],[Col1]], A1", caret: 22) == .init(name: "SUM", argument: 0))
+        #expect(call("=SUM(Table1[[a'],b],[c]], A1, ") == .init(name: "SUM", argument: 2))
     }
 
     @Test("Outside a call, or outside a formula, there is none")

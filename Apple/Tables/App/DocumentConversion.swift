@@ -71,18 +71,26 @@ enum DocumentConversion {
         return destination
     }
 
-    /// Writes `workbook` as an `.xlsx` beside the file, leaving the file as it
-    /// was, and returns where the copy went.
+    /// The kind a copy of `workbook` is saved as: one that keeps its macros, when it has any.
+    static func copyTarget(for workbook: Workbook) -> Target {
+        workbook.hasMacros ? .macroEnabledWorkbook : .workbook
+    }
+
+    /// Writes `workbook` as an `.xlsx`, or an `.xlsm` when it has macros,
+    /// beside the file, leaving the file as it was, and returns where the
+    /// copy went.
     ///
     /// For documents Tables reads but cannot write, such as Numbers ones:
     /// converting those in place would throw away everything Tables did not
     /// read from them, so the copy is where changes are kept instead.
     @concurrent
     static func saveCopy(of workbook: Workbook, besideFileAt url: URL, password: String? = nil) async throws -> URL {
-        let data = try WorkbookImport.data(from: workbook, macroEnabled: false, password: password)
+        let target = copyTarget(for: workbook)
+        let data = try WorkbookImport.data(
+            from: workbook, macroEnabled: target == .macroEnabledWorkbook, password: password)
         let destination = availableURL(
             for: url.deletingPathExtension().lastPathComponent,
-            extension: Target.workbook.pathExtension,
+            extension: target.pathExtension,
             in: url.deletingLastPathComponent()
         )
 

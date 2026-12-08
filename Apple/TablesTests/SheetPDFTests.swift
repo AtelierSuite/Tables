@@ -69,5 +69,17 @@ struct SheetPDFTests {
         let box = try #require(document.page(at: 0)?.bounds(for: .mediaBox))
         #expect(box.width == 842 && box.height == 595)
     }
+
+    @Test("A footer margin taller than the paper still prints the sheet")
+    func tallFooterMargin() throws {
+        var book = workbook()
+        var setup = book.printSetup(of: book.sheets[1].id)
+        setup.page.footer = HeaderFooterText(center: "Page &P")
+        setup.page.margins.footer = 100
+        book.setPrintSetup(setup, of: book.sheets[1].id)
+        let document = try #require(PDFDocument(data: SheetPDF.data(for: .sheet, of: book.sheets[1], in: book, fileName: "Notes")))
+        #expect(document.pageCount == 1)
+        #expect(document.page(at: 0)?.string?.contains("Remember") == true)
+    }
 }
 #endif

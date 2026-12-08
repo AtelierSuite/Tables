@@ -43,10 +43,11 @@ public enum WorkbookImport {
 
     public static func open(_ data: Data, password: String? = nil) throws -> Opened {
         guard data.starts(with: compoundSignature) else { return try package(data, password: nil) }
-        if OfficeEncryption.isEncrypted(data) {
+        guard let file = try? CompoundFile(data: data) else { throw Failure.unreadable }
+        if OfficeEncryption.isEncrypted(file) {
             let inner: Data
             do {
-                inner = try OfficeEncryption.package(from: data, password: password)
+                inner = try OfficeEncryption.package(from: file, password: password)
             } catch OfficeEncryption.Failure.passwordNeeded {
                 throw Failure.passwordNeeded
             } catch OfficeEncryption.Failure.wrongPassword {
@@ -59,7 +60,7 @@ public enum WorkbookImport {
             return try package(inner, password: password)
         }
         do {
-            return Opened(workbook: try XLSReader.workbook(from: data), origin: .legacyWorkbook, password: nil)
+            return Opened(workbook: try XLSReader.workbook(from: file), origin: .legacyWorkbook, password: nil)
         } catch XLSReader.Failure.encrypted {
             throw Failure.unsupportedLock
         } catch XLSReader.Failure.tooOld {
@@ -82,6 +83,6 @@ public enum WorkbookImport {
     public static func data(from workbook: Workbook, macroEnabled: Bool = false, password: String?) throws -> Data {
         let package = try XLSXWriter.data(from: workbook, macroEnabled: macroEnabled)
         guard let password, !password.isEmpty else { return package }
-        return OfficeEncryption.locked(package, password: password)
+        return try OfficeEncryption.locked(package, password: password)
     }
 }

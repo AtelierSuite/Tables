@@ -67,6 +67,10 @@ struct OpenDocumentTests {
         #expect(ODSReader.translated("of:=SUM({1;2|3;4})") == "SUM({1,2;3,4})")
         #expect(ODSReader.translated("of:=COM.MICROSOFT.IFS([.A1]>1;1)") == "IFS(A1>1,1)")
         #expect(ODSReader.translated("plain text") == nil)
+        // A maker's prefix inside text is text, and a bracket inside a quoted sheet name is part of the name.
+        #expect(ODSReader.translated("of:=IF([.A1]=\"COM.MICROSOFT.X\";1;2)") == "IF(A1=\"COM.MICROSOFT.X\",1,2)")
+        #expect(ODSReader.translated("of:=ORG.OPENOFFICE.ERRORTYPE([.A1])+COM.MICROSOFT.XOR(1;0)") == "ERRORTYPE(A1)+XOR(1,0)")
+        #expect(ODSReader.translated("of:=SUM([$'a]b'.A1:.B2])") == "SUM('a]b'!A1:B2)")
 
         let data = try package("""
         <table:table table:name="One"><table:table-row>\
@@ -140,5 +144,123 @@ struct OpenDocumentTests {
         #expect(throws: ODSReader.Failure.self) { try ODSReader.workbook(from: empty) }
         #expect(ODSReader.isSpreadsheet(["mimetype": Data("application/vnd.oasis.opendocument.spreadsheet".utf8)]))
         #expect(!ODSReader.isSpreadsheet(["[Content_Types].xml": Data(), "content.xml": Data()]))
+    }
+
+    @Test("Text between spans keeps its place")
+    func mixedText() throws {
+        let data = try package("""
+        <table:table table:name="T"><table:table-row>\
+        <table:table-cell office:value-type="string"><text:p>a<text:span>b</text:span>c<text:s text:c="2"/>d\
+        <text:span>e<text:line-break/>f</text:span></text:p></table:table-cell>\
+        <table:table-cell office:value-type="string" office:date-value=""><text:p><text:span>x</text:span>y</text:p></table:table-cell>\
+        <table:table-cell office:value-type="date" office:date-value=""/>\
+        </table:table-row></table:table>
+        """)
+        let sheet = try ODSReader.workbook(from: data).sheets[0]
+        #expect(sheet[at("A1")].value == .text("abc  de\nf"))
+        #expect(sheet[at("B1")].value == .text("xy"))
+        #expect(sheet.cells[at("C1")] == nil)
+    }
+
+    @Test("A time's decimal places are kept to what a format holds")
+    func secondPlaces() throws {
+        let styles = """
+        <number:time-style style:name="T1"><number:minutes/><number:text>:</number:text>\
+        <number:seconds number:style="long" number:decimal-places="2000000000"/></number:time-style>\
+        <style:style style:name="ce1" style:family="table-cell" style:data-style-name="T1"/>
+        """
+        let data = try package("""
+        <table:table table:name="T"><table:table-row>\
+        <table:table-cell table:style-name="ce1" office:value-type="time" office:time-value="PT1M2.5S"/>\
+        </table:table-row></table:table>
+        """, styles: styles)
+        let sheet = try ODSReader.workbook(from: data).sheets[0]
+        #expect(sheet[at("A1")].style.numberFormat == "m:ss." + String(repeating: "0", count: 30))
+    }
+
+    @Test("Durations may be negative or run past a day")
+    func durations() {
+        #expect(ODSReader.fraction(ofDuration: "PT06H30M00S") == 6.5 / 24)
+        #expect(ODSReader.fraction(ofDuration: "-PT1H30M0S") == -1.5 / 24)
+        #expect(ODSReader.fraction(ofDuration: "P1DT2H") == 26.0 / 24)
+        #expect(ODSReader.fraction(ofDuration: "PT0,5S") == 0.5 / 86_400)
+        #expect(ODSReader.fraction(ofDuration: "P1M") == nil)
+        #expect(ODSReader.fraction(ofDuration: "1:30") == nil)
+    }
+
+    @Test("Styles inherit from ones the file writes later, and a circle of them ends")
+    func laterParents() throws {
+        let styles = """
+        <style:style style:name="ce2" style:family="table-cell" style:parent-style-name="ce9">\
+        <style:text-properties fo:font-style="italic"/></style:style>\
+        <style:style style:name="ce9" style:family="table-cell" style:parent-style-name="ce8">\
+        <style:table-cell-properties fo:background-color="#ffcc00"/></style:style>\
+        <style:style style:name="ce8" style:family="table-cell"><style:text-properties fo:font-weight="bold"/></style:style>\
+        <style:style style:name="loop1" style:family="table-cell" style:parent-style-name="loop2">\
+        <style:text-properties fo:font-weight="bold"/></style:style>\
+        <style:style style:name="loop2" style:family="table-cell" style:parent-style-name="loop1"/>
+        """
+        let data = try package("""
+        <table:table table:name="T"><table:table-row>\
+        <table:table-cell table:style-name="ce2" office:value-type="float" office:value="1"/>\
+        <table:table-cell table:style-name="loop1" office:value-type="float" office:value="3"/>\
+        </table:table-row></table:table>
+        """, styles: styles)
+        let sheet = try ODSReader.workbook(from: data).sheets[0]
+        let first = sheet[at("A1")].style
+        #expect(first.isItalic && first.isBold && first.fillColorHex == "FFFFCC00")
+        #expect(sheet[at("B1")].style.isBold)
+    }
+
+    @Test("Cells take their column's style where they have none of their own")
+    func columnStyles() throws {
+        let styles = """
+        <style:style style:name="ce2" style:family="table-cell">\
+        <style:table-cell-properties fo:background-color="#ffcc00"/>\
+        <style:text-properties fo:font-style="italic"/></style:style>\
+        <style:style style:name="ce8" style:family="table-cell"><style:text-properties fo:font-weight="bold"/></style:style>\
+        <style:style style:name="plain" style:family="table-cell"/>
+        """
+        let data = try package("""
+        <table:table table:name="T">\
+        <table:table-column table:default-cell-style-name="ce2"/>\
+        <table:table-column table:default-cell-style-name="ce8" table:number-columns-repeated="2"/>\
+        <table:table-row>\
+        <table:table-cell office:value-type="float" office:value="1"/>\
+        <table:table-cell office:value-type="float" office:value="2" table:number-columns-repeated="3"/>\
+        </table:table-row>\
+        <table:table-row>\
+        <table:table-cell table:style-name="plain"/><table:table-cell/>\
+        </table:table-row></table:table>
+        """, styles: styles)
+        let sheet = try ODSReader.workbook(from: data).sheets[0]
+        let first = sheet[at("A1")].style
+        #expect(first.isItalic && first.fillColorHex == "FFFFCC00")
+        #expect(sheet[at("B1")].style.isBold && !sheet[at("B1")].style.isItalic)
+        #expect(sheet[at("C1")].style.isBold)
+        #expect(!sheet[at("D1")].style.isBold)
+        // An empty cell shows its column's style, unless it has one of its own that differs.
+        #expect(sheet[at("A9")].style.fillColorHex == "FFFFCC00")
+        #expect(sheet[at("A2")].style.fillColorHex == nil)
+        #expect(sheet[at("B2")].style.isBold)
+        #expect(sheet.cells[at("B2")] == nil)
+    }
+
+    @Test("A few bytes asking for billions of cells get only as many as the limit allows")
+    func repeatLimit() throws {
+        let data = try package("""
+        <table:table table:name="Bomb">\
+        <table:table-row table:number-rows-repeated="1048576">\
+        <table:table-cell office:value-type="float" office:value="1" table:number-columns-repeated="16384"/>\
+        </table:table-row></table:table>\
+        <table:table table:name="After"><table:table-row>\
+        <table:table-cell office:value-type="float" office:value="2" table:number-columns-repeated="3"/>\
+        </table:table-row></table:table>
+        """)
+        let workbook = try ODSReader.workbook(from: try ZipArchive.entries(in: data), repeatedCellLimit: 1_000)
+        #expect(workbook.sheets[0].cells.count == 1_001)
+        #expect(workbook.sheets[0][at("A1")].value == .number(1))
+        // The limit is the workbook's, so a later sheet keeps only what its file wrote out.
+        #expect(workbook.sheets[1].cells.count == 1)
     }
 }

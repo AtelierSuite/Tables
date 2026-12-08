@@ -173,4 +173,37 @@ struct PasteSpecialTests {
         #expect(cells[0][0].style.horizontalAlignment == .center)
         #expect(cells[1][0].value == .text("two\nlines"))
     }
+
+    @Test("Values and formulas pasted onto spilled cells stay after a recalculation")
+    func pastesOntoSpill() {
+        for part in [PasteOptions.Part.values, .formulas] {
+            var sheet = Worksheet(name: "Sheet1")
+            sheet[at("A1")] = CellInputParser.cell(from: "=SEQUENCE(3)", inheriting: .default)
+            var book = Workbook(sheets: [sheet])
+            book.recalculate()
+            #expect(book.sheets[0][at("A3")].isSpilled)
+            var stale = book.sheets[0][at("A3")]
+            stale.savedResultInputs = 7
+            book.sheets[0].cells[at("A3")] = stale
+            book.sheets[0].paste([[Cell(value: .number(9))]], at: at("A3"), options: PasteOptions(part: part))
+            #expect(!book.sheets[0][at("A3")].isSpilled)
+            #expect(book.sheets[0][at("A3")].savedResultInputs == nil)
+            book.recalculate()
+            #expect(book.sheets[0][at("A3")].value == .number(9))
+            #expect(book.sheets[0][at("A1")].value == .error(.spill))
+        }
+    }
+
+    @Test("Colours that show nothing or make no sense are read as none rather than trapping")
+    func colours() {
+        #expect(ClipboardHTML.color("rgb)foo(") == nil)
+        #expect(ClipboardHTML.color("rgb(nan, 0, 0)") == nil)
+        #expect(ClipboardHTML.color("rgb(1e400, -5, 12.4)") == "FFFF000C")
+        #expect(ClipboardHTML.color("rgba(1, 2, 3, 0)") == nil)
+        #expect(ClipboardHTML.color("#11223300") == nil)
+        #expect(ClipboardHTML.color("#112233FF") == "FF112233")
+        #expect(ClipboardHTML.color("#abc") == "FFAABBCC")
+        let cells = ClipboardHTML.cells(from: "<table><tr><td style=\"color:rgb)foo(\">x</td></tr></table>") { _, _ in .default }
+        #expect(cells?.first?.first?.value == .text("x"))
+    }
 }

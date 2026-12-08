@@ -334,6 +334,18 @@ struct PageSetupTests {
         #expect(sheet.manualPageBreaks.columns == [2])
     }
 
+    @Test("A scale outside what a sheet can be printed at is held to it")
+    func printScale() {
+        var page = PageSetup()
+        #expect(page.printScale == 1)
+        page.scale = 0
+        #expect(page.printScale == 0.1)
+        page.scale = -50
+        #expect(page.printScale == 0.1)
+        page.scale = 100_000
+        #expect(page.printScale == 4)
+    }
+
     @Test("Fitting to pages finds the largest scale that takes no more pages than asked")
     func fittedScale() {
         let (metrics, range, width) = grid()
