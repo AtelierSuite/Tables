@@ -31,5 +31,6 @@ extension EditorState {
         } catch {
             errorMessage = (error as? PivotRefreshError)?.message ?? error.localizedDescription
         }
+        refreshMetrics(in: workbook)
     }
 }
