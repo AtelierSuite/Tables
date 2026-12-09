@@ -64,7 +64,8 @@ extension Bridge {
             var failure: Error?
             session.change(layout: true) {
                 do {
-                    try session.workbook.applyPivotTable(pivot, slicers: slicers)
+                    try session.workbook.applyPivotTable(
+                        pivot, slicers: slicers, newSlicerFields: Self.integers(r["newSlicers"]).filter(valid))
                 } catch {
                     failure = error
                 }
@@ -140,7 +141,7 @@ extension Bridge {
                  "share": data.share?.rawValue ?? ""] as [String: Any]
             },
             "rowTotals": pivot.showsRowGrandTotals, "columnTotals": pivot.showsColumnGrandTotals,
-            "slicers": slicers,
+            "slicers": slicers, "sliceable": workbook.pivotFieldsWithoutSlicer(of: pivot),
             "shares": PivotShare.allCases.map { ["id": $0.rawValue, "label": $0.label] },
         ]
     }
