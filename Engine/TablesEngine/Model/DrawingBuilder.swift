@@ -94,7 +94,7 @@ extension PreservedDrawingAnchor {
     static let imageRelationshipType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
 
     /// An anchor of `anchoring` around `object`, placed at `frame`.
-    fileprivate static func anchor(
+    static func anchor(
         _ object: String, anchoring: DrawingAnchoring, frame: CGRect, in sheet: Worksheet,
         clientData: String = "<xdr:clientData/>"
     ) -> (xml: String, placement: ChartPlacement)? {

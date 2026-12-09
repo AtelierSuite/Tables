@@ -146,4 +146,33 @@ struct PivotCreationTests {
         #expect(reopened.pivotTables.first?.dataFields.first?.share == .ofTotal)
         #expect(reopened.pivotTables.first.flatMap { reopened.pivotRefreshBlocker(for: $0) } == nil)
     }
+
+    @Test("A PivotTable made here can be given a slicer, which is still its slicer after a save")
+    func slicerOnNewPivotTable() throws {
+        var (workbook, id) = try pivoted()
+        let made = try #require(workbook.pivotTable(id))
+        let cache = try #require(workbook.pivotCache(made.cacheID))
+        try workbook.updatePivotTable(id) { pivot in
+            pivot.place(field: 0, in: .rows)
+            pivot.place(field: 2, in: .values, cache: cache)
+        }
+        let slicer = try workbook.addSlicer(to: id, field: 1)
+        try workbook.setSlicerSelection(slicer, selected: [1])
+        #expect(workbook.sheets[1][at("B6")].value == .number(20))
+
+        var again = try XLSXReader.workbook(from: try XLSXWriter.data(from: workbook))
+        let pivot = try #require(again.pivotTables.first)
+        let read = try #require(again.slicerCaches(for: pivot).first)
+        #expect(read.pivotCacheID == 1_000_000_001)
+        #expect(again.slicerItemLabels(of: read) == [0: "Apples", 1: "Pears"])
+        #expect(read.items.filter(\.isSelected).map(\.sharedIndex) == [1])
+        try again.refreshPivotTable(pivot.id)
+        try again.setSlicerSelection(read.id, selected: [0, 1])
+        #expect(again.sheets[1][at("B6")].value == .number(50))
+        let entries = try ZipArchive.entries(in: try XLSXWriter.data(from: again))
+        let part = try #require(entries["xl/pivotCache/pivotCacheDefinition1.xml"])
+        let definition = String(decoding: part, as: UTF8.self)
+        #expect(definition.contains("pivotCacheId=\"1000000001\"/></ext></extLst></pivotCacheDefinition>"), "\(definition)")
+        #expect(!definition.contains("xmlns=\"\""), "\(definition)")
+    }
 }

@@ -586,4 +586,78 @@ struct PivotTableTests {
         #expect(cache.contains("<i s=\"1\" x=\"0\"/><i s=\"1\" x=\"2\"/><i x=\"1\"/>"))
         #expect(try text(entries, "xl/pivotTables/pivotTable1.xml").contains("<item h=\"1\" x=\"1\"/>"))
     }
+
+    @Test("A new slicer filters its PivotTable, and is one after a save")
+    func addsSlicer() throws {
+        var workbook = try read(withSlicer: false)
+        let pivot = try #require(workbook.pivotTables.first)
+        #expect(workbook.pivotFieldsWithoutSlicer(of: pivot) == [0, 1, 2])
+        let id = try workbook.addSlicer(to: pivot.id, field: 0)
+        #expect(workbook.pivotFieldsWithoutSlicer(of: pivot) == [1, 2])
+        #expect(try workbook.addSlicer(to: pivot.id, field: 0) == id)
+        let made = try #require(workbook.slicerCaches(for: pivot).first)
+        #expect(made.name == "Slicer_Region" && made.captions == ["Region"])
+        #expect(Set(made.items.map(\.sharedIndex)) == [0, 1, 2] && made.items.allSatisfy(\.isSelected))
+        #expect(workbook.slicerItemLabels(of: made) == [0: "East", 1: "West", 2: "North"])
+        let grown = try #require(workbook.sheet(named: "Pivot"))
+        let placed = try #require(grown.preservedDrawingAnchors.last?.placement)
+        #expect(placed.from.column == 5 && placed.from.row == 2 && placed.to.column < grown.columnCount, "\(placed) \(grown.columnCount)")
+
+        let entries = try saved(workbook)
+        let cache = try text(entries, "xl/slicerCaches/slicerCache1.xml")
+        #expect(cache.contains("<pivotTable tabId=\"2\" name=\"PivotTable1\"/>"))
+        #expect(cache.contains("<tabular pivotCacheId=\"1\"><items count=\"3\">"))
+        #expect(try text(entries, "xl/slicers/slicer1.xml").contains("cache=\"Slicer_Region\""))
+        let workbookXML = try text(entries, "xl/workbook.xml")
+        let relationships = XLSXReader.PackagePreservation.relationships(in: entries["xl/_rels/workbook.xml.rels"])
+        let cacheID = try #require(relationships.first { $0.target == "slicerCaches/slicerCache1.xml" }?.id)
+        #expect(workbookXML.contains("<x14:slicerCache r:id=\"\(cacheID)\"/>"))
+        #expect(workbookXML.contains("<definedName name=\"Slicer_Region\">#N/A</definedName>"))
+        let sheetRelationships = XLSXReader.PackagePreservation.relationships(
+            in: entries["xl/worksheets/_rels/sheet2.xml.rels"])
+        let slicerID = try #require(sheetRelationships.first { $0.target == "../slicers/slicer1.xml" }?.id)
+        let sheet = try text(entries, "xl/worksheets/sheet2.xml")
+        #expect(sheet.contains("<x14:slicerList><x14:slicer ") && sheet.contains("r:id=\"\(slicerID)\""), "\(sheet)")
+        let drawing = try #require(sheetRelationships.first { $0.type == ChartWriter.drawingRelationshipType })
+        let frame = try text(entries, "xl/drawings/" + String(drawing.target.split(separator: "/").last ?? ""))
+        #expect(frame.contains("<xdr:twoCellAnchor editAs=\"oneCell\"") && frame.contains("name=\"Region\"/></a:graphicData>"))
+        let types = try text(entries, "[Content_Types].xml")
+        #expect(types.contains("/xl/slicerCaches/slicerCache1.xml") && types.contains("/xl/slicers/slicer1.xml"))
+        #expect(!sheet.contains("xmlns=\"\""), "\(sheet)")
+
+        var again = try XLSXReader.workbook(from: try XLSXWriter.data(from: workbook))
+        #expect(!again.unsupportedFeatures.lost.contains(.slicers))
+        let read = try #require(again.slicerCaches.first)
+        let reread = try #require(again.pivotTables.first)
+        #expect(read.captions == ["Region"] && again.slicerCaches(for: reread).count == 1)
+        try again.setSlicerSelection(read.id, selected: [0, 2])
+        let filtered = try grid(again, try #require(again.pivotTables.first).location)
+        #expect(filtered.last == values([["Grand Total", 17.0, 5.0, 22.0]])[0])
+        #expect(try saved(again)["xl/drawings/" + String(drawing.target.split(separator: "/").last ?? "")] != nil)
+    }
+
+    @Test("A slicer on a field the PivotTable does not show still filters it, and a second slicer sits beside the first")
+    func addsSlicerOnUnplacedField() throws {
+        var workbook = try read()
+        let pivot = try #require(workbook.pivotTables.first)
+        try workbook.updatePivotTable(pivot.id) { $0.remove(field: 1) }
+        let edited = try #require(workbook.pivotTable(pivot.id))
+        try workbook.applyPivotTable(edited, newSlicerFields: [1])
+        let slicers = workbook.slicerCaches(for: pivot)
+        #expect(slicers.map(\.name) == ["Slicer_Region", "Slicer_Product"])
+        let product = try #require(slicers.last)
+        #expect(workbook.slicerItemLabels(of: product) == [0: "Apples", 1: "Pears"])
+        try workbook.setSlicerSelection(product.id, selected: [1])
+        let sheet = try #require(workbook.sheet(named: "Pivot"))
+        let location = try #require(workbook.pivotTable(pivot.id)).location
+        #expect(sheet[CellAddress(row: location.end.row, column: location.end.column)].value == .number(12))
+
+        let entries = try saved(workbook)
+        #expect(try text(entries, "xl/pivotCache/pivotCacheDefinition1.xml").contains("pivotCacheId=\"1\""))
+        let sheetXML = try text(entries, "xl/worksheets/sheet2.xml")
+        #expect(sheetXML.components(separatedBy: "<x14:slicer ").count == 3, "\(sheetXML)")
+        #expect(!sheetXML.contains("xmlns=\"\""), "\(sheetXML)")
+        let again = try XLSXReader.workbook(from: try XLSXWriter.data(from: workbook))
+        #expect(again.slicerCaches.count == 2 && !again.unsupportedFeatures.lost.contains(.slicers))
+    }
 }

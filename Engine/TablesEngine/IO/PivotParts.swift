@@ -10,9 +10,9 @@ public enum PivotParts {
     public static let tableType = relationships + "/pivotTable"
     public static let cacheRecordsType = relationships + "/pivotCacheRecords"
     public static let slicerType = "http://schemas.microsoft.com/office/2007/relationships/slicer"
-    private static let declaration = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+    static let declaration = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
     static let mainNamespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-    private static let x14Namespace = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
+    static let x14Namespace = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
     private static let x15Namespace = "http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"
 
     private typealias Plan = XLSXReader.PackagePreservation
