@@ -21760,6 +21760,76 @@
           }
         }
       }
+    },
+    "Pivot.AddSlicer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Slicer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スライサーを追加"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "슬라이서 추가"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加切片器"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加入交叉分析篩選器"
+          }
+        }
+      }
+    },
+    "Pivot.AddSlicer.Footer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A slicer filters the PivotTable by a field’s items. New slicers are added when you choose OK."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スライサーは、フィールドの項目でピボットテーブルを絞り込みます。新しいスライサーは「OK」を選ぶと追加されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "슬라이서는 필드의 항목으로 피벗 테이블을 필터링합니다. 새 슬라이서는 확인을 선택하면 추가됩니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切片器按字段的项目筛选数据透视表。选取“好”后会添加新的切片器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交叉分析篩選器會依欄位的項目篩選樞紐分析表。選擇「好」後會加入新的交叉分析篩選器。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

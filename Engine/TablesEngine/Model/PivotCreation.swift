@@ -142,8 +142,11 @@ extension Workbook {
 
     /// Makes a PivotTable what an edited copy of it says: its areas, its
     /// value fields, its totals and which items it shows, and its slicers'
-    /// buttons. Nothing changes when it throws.
-    public mutating func applyPivotTable(_ edited: PivotTable, slicers: [SlicerCache.ID: Set<Int>] = [:]) throws {
+    /// buttons, with a new slicer for each of `newSlicerFields`. Nothing
+    /// changes when it throws.
+    public mutating func applyPivotTable(
+        _ edited: PivotTable, slicers: [SlicerCache.ID: Set<Int>] = [:], newSlicerFields: [Int] = []
+    ) throws {
         guard let current = pivotTable(edited.id) else { throw PivotRefreshError.missing }
         var copy = self
         var wanted = current
@@ -179,6 +182,7 @@ extension Workbook {
                   selected != Set(slicer.items.filter(\.isSelected).map(\.sharedIndex)) else { continue }
             try copy.setSlicerSelection(slicer.id, selected: selected)
         }
+        for field in newSlicerFields { try copy.addSlicer(to: edited.id, field: field) }
         self = copy
     }
 }

@@ -899,6 +899,11 @@ export async function showPivotTable(app) {
           <fieldset class="ds-group-box"><legend class="ds-group-box__title">${escapeHTML(t("Pivot.Slicer", slicer.caption))}</legend>
             <div class="app__tool-checks">${slicer.items.map((item) => html.check(`slicer${index}`, item.label, item.selected, `value="${item.index}"`)).join("")}</div>
           </fieldset>`).join("")}
+        ${(pivot.sliceable ?? []).length ? `
+          <fieldset class="ds-group-box"><legend class="ds-group-box__title">${escapeHTML(t("Pivot.AddSlicer"))}</legend>
+            <div class="app__tool-checks">${pivot.sliceable.map((index) => html.check("newSlicer", pivot.fields[index].name, false, `value="${index}"`)).join("")}</div>
+            <p class="ds-sheet__message">${escapeHTML(t("Pivot.AddSlicer.Footer"))}</p>
+          </fieldset>` : ""}
         <fieldset class="ds-group-box"><legend class="ds-group-box__title">${escapeHTML(t("Pivot.Totals"))}</legend>
           <div class="app__tool-checks">
             ${html.check("rowTotals", t("Pivot.Totals.Rows"), pivot.rowTotals)}
@@ -951,6 +956,7 @@ export async function showPivotTable(app) {
       id: pivot.id, rows: ordered("rows"), columns: ordered("columns"), filters: ordered("filters"),
       values: values.map((value) => ({ field: value.field, from: value.from ?? null, aggregation: value.aggregation || null, share: value.share || null })),
       rowTotals: field("rowTotals").checked, columnTotals: field("columnTotals").checked, hidden, slicers,
+      newSlicers: checked("newSlicer"),
     }).then(close, fail(app));
   });
   return null;

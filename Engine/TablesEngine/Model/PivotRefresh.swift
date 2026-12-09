@@ -623,7 +623,7 @@ extension Workbook {
     /// Keeps the captions the file's cells have — "Row Labels", "Grand
     /// Total" — when the definition does not say them, so a PivotTable made
     /// in another language keeps its words.
-    private mutating func adoptPivotCaptions(at index: Int) {
+    mutating func adoptPivotCaptions(at index: Int) {
         let pivot = pivotTables[index]
         guard let sheet = self[pivot.sheetID] else { return }
         let range = pivot.location
@@ -652,7 +652,7 @@ extension Workbook {
     /// Sees that the cache holds the values of every field the PivotTable
     /// places as shared items, and that the PivotTable's item lists name
     /// all of them.
-    private mutating func syncPivotItems(cacheAt at: Int, pivotAt index: Int, alsoFields: Set<Int> = []) {
+    mutating func syncPivotItems(cacheAt at: Int, pivotAt index: Int, alsoFields: Set<Int> = []) {
         let pivot = pivotTables[index]
         let placed = Set(pivot.rowFields + pivot.columnFields + pivot.filters.map(\.field)).union(alsoFields)
         for field in pivotCaches[at].fields.indices {

@@ -7,7 +7,7 @@ import TablesEngine
 /// one undo step.
 struct PivotTablePanel: View {
     enum Outcome {
-        case apply(PivotTable, slicers: [SlicerCache.ID: Set<Int>])
+        case apply(PivotTable, slicers: [SlicerCache.ID: Set<Int>], newSlicers: [Int])
         case refresh
     }
 
@@ -17,8 +17,10 @@ struct PivotTablePanel: View {
     private let itemLabels: [[String?]]
     private let slicers: [SlicerCache]
     private let slicerLabels: [SlicerCache.ID: [Int: String]]
+    private let sliceable: [Int]
     @State private var pivot: PivotTable
     @State private var selections: [SlicerCache.ID: Set<Int>]
+    @State private var newSlicers: [Int] = []
 
     private enum Placement: Hashable {
         case none, rows, columns, filters
@@ -30,6 +32,7 @@ struct PivotTablePanel: View {
         itemLabels = pivot.fields.indices.map { workbook.pivotItemLabels(of: pivot, field: $0) }
         slicers = workbook.slicerCaches(for: pivot)
         slicerLabels = Dictionary(uniqueKeysWithValues: slicers.map { ($0.id, workbook.slicerItemLabels(of: $0)) })
+        sliceable = workbook.pivotFieldsWithoutSlicer(of: pivot)
         _pivot = State(initialValue: pivot)
         _selections = State(initialValue: Dictionary(uniqueKeysWithValues: slicers.map { slicer in
             (slicer.id, Set(slicer.items.filter(\.isSelected).map(\.sharedIndex)))
@@ -47,7 +50,7 @@ struct PivotTablePanel: View {
                 Spacer()
                 Button("PageSetup.Cancel", role: .cancel) { finish(nil) }
                     .keyboardShortcut(.cancelAction)
-                Button("PageSetup.Done") { finish(.apply(pivot, slicers: selections)) }
+                Button("PageSetup.Done") { finish(.apply(pivot, slicers: selections, newSlicers: newSlicers)) }
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("pivotDone")
             }
@@ -64,7 +67,7 @@ struct PivotTablePanel: View {
                     Button(role: .cancel) { finish(nil) }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(role: .confirm) { finish(.apply(pivot, slicers: selections)) }
+                    Button(role: .confirm) { finish(.apply(pivot, slicers: selections, newSlicers: newSlicers)) }
                         .accessibilityIdentifier("pivotDone")
                 }
             }
@@ -135,6 +138,22 @@ struct PivotTablePanel: View {
                 } header: {
                     Text(String(
                         format: String(localized: "Pivot.Slicer"), slicer.captions.first ?? slicer.sourceName))
+                }
+            }
+
+            if !sliceable.isEmpty {
+                Section {
+                    ForEach(newSlicers, id: \.self) { field in
+                        Text(String(format: String(localized: "Pivot.Slicer"), pivot.fields[field].name))
+                    }
+                    Menu("Pivot.AddSlicer") {
+                        ForEach(sliceable, id: \.self) { field in
+                            Toggle(isOn: isNewSlicer(field)) { Text(verbatim: pivot.fields[field].name) }
+                        }
+                    }
+                    .accessibilityIdentifier("pivotAddSlicer")
+                } footer: {
+                    Text("Pivot.AddSlicer.Footer")
                 }
             }
 
@@ -251,6 +270,15 @@ struct PivotTablePanel: View {
                     pivot.filters[index].selectedItem = nil
                 }
                 pivot.fields[field].items[item].isHidden = !shown
+            })
+    }
+
+    private func isNewSlicer(_ field: Int) -> Binding<Bool> {
+        Binding(
+            get: { newSlicers.contains(field) },
+            set: { added in
+                newSlicers.removeAll { $0 == field }
+                if added { newSlicers.append(field) }
             })
     }
 
