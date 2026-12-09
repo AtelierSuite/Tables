@@ -171,6 +171,21 @@ enum MainMenu {
             functions.addItem(entry)
         }
         functions.addItem(.separator())
+        for category in FunctionReference.Category.allCases {
+            let entries = FunctionReference.entries(in: category, matching: "")
+            guard !entries.isEmpty else { continue }
+            let list = NSMenu(title: category.title)
+            for function in entries {
+                let entry = item(function.name, #selector(WorkbookViewController.startFunction(_:)))
+                entry.representedObject = function.name
+                entry.toolTip = function.syntax
+                list.addItem(entry)
+            }
+            let parent = submenu(list)
+            parent.image = NSImage(systemSymbolName: category.symbol, accessibilityDescription: nil)
+            functions.addItem(parent)
+        }
+        functions.addItem(.separator())
         functions.addItem(item(String(localized: "Mac.Menu.MoreFunctions"), #selector(AppDelegate.showFunctionReference(_:))))
         menu.addItem(submenu(functions))
         menu.addItem(item(String(localized: "Mac.Menu.ToggleAbsoluteReference"),
