@@ -24,7 +24,8 @@ extension EditorState {
         guard let outcome, let id = editingPivotTable else { return }
         do {
             switch outcome {
-            case .apply(let pivot, let slicers): try workbook.applyPivotTable(pivot, slicers: slicers)
+            case .apply(let pivot, let slicers, let newSlicers):
+                try workbook.applyPivotTable(pivot, slicers: slicers, newSlicerFields: newSlicers)
             case .refresh: try workbook.refreshPivotTable(id)
             }
         } catch {
