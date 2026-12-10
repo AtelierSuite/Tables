@@ -23221,31 +23221,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The name of the sheet to use. Leave empty to use the first sheet."
+            "value" : "The name of the sheet to use. Leave empty to use the sheet showing on screen, or the first sheet."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "使用するシートの名前。空のままにすると最初のシートを使います。"
+            "value" : "使用するシートの名前。空のままにすると、画面に表示中のシート、または最初のシートを使います。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "사용할 시트의 이름입니다. 비워 두면 첫 번째 시트를 사용합니다."
+            "value" : "사용할 시트의 이름입니다. 비워 두면 화면에 표시된 시트 또는 첫 번째 시트를 사용합니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "要使用的工作表名称。留空则使用第一个工作表。"
+            "value" : "要使用的工作表名称。留空则使用屏幕上显示的工作表或第一个工作表。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "要使用的工作表名稱。留空則使用第一個工作表。"
+            "value" : "要使用的工作表名稱。留空則使用螢幕上顯示的工作表或第一個工作表。"
           }
         }
       }

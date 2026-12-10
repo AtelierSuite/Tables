@@ -85,10 +85,13 @@ final class WorkbookWindowController: NSWindowController, NSWindowDelegate {
         guard let document = document as? WorkbookDocument, let url = document.fileURL,
               !document.file.isLocked else { return }
         window?.contentView?.appEntityIdentifier = SpreadsheetLibrary.entityIdentifier(for: url)
-        SpreadsheetLibrary.remember(document.workbook, at: url, isCurrent: isCurrent)
+        SpreadsheetLibrary.remember(document.workbook, at: url, isCurrent: isCurrent, showing: document.activeSheet.name)
     }
 
     private func refresh() {
+        if window?.isKeyWindow == true, let document = document as? WorkbookDocument, let url = document.fileURL {
+            SpreadsheetLibrary.show(document.activeSheet.name, in: url)
+        }
         workbookViewController.refresh()
         toolbarController?.refresh()
         hostedWorkbook?.refresh()

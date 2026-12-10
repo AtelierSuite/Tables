@@ -214,6 +214,7 @@ struct WorkbookView: View {
         .onDisappear { rememberSpreadsheet(isCurrent: false) }
         .onChange(of: document.workbook) { old, new in record(from: old, to: new) }
         .onChange(of: state.activeSheetID) { _, _ in
+            if let fileURL { SpreadsheetLibrary.show(state.activeSheet(in: document.workbook).name, in: fileURL) }
             // CSV holds one sheet; export whichever one the user is looking at.
             document.csvExport.sheetIndex = state.activeIndex(in: document.workbook)
             state.allowsInsertingAndDeleting = document.allowsMovingCells(in: state.activeSheetID)
@@ -481,7 +482,8 @@ struct WorkbookView: View {
     /// the document itself as it is.
     private func rememberSpreadsheet(isCurrent: Bool) {
         guard let fileURL, !document.isLocked else { return }
-        SpreadsheetLibrary.remember(document.workbook, at: fileURL, isCurrent: isCurrent)
+        SpreadsheetLibrary.remember(document.workbook, at: fileURL, isCurrent: isCurrent,
+                                    showing: state.activeSheet(in: document.workbook).name)
     }
 
     private func saveCopy(besideFileAt fileURL: URL) {

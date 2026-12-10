@@ -121,6 +121,7 @@ enum SpreadsheetLibrary {
 
     private static let recordsKey = "SpreadsheetLibrary.Records"
     private static let currentKey = "SpreadsheetLibrary.Current"
+    private static let currentSheetKey = "SpreadsheetLibrary.CurrentSheet"
     private static let limit = 40
     private static let headerLimit = 30
 
@@ -153,8 +154,8 @@ enum SpreadsheetLibrary {
     /// Notes a workbook that has been opened, saved or brought to the front,
     /// and hands it to Spotlight. The headings are read off the main thread,
     /// since a large sheet takes a moment to scan.
-    static func remember(_ workbook: Workbook, at url: URL, isCurrent: Bool) {
-        if isCurrent { makeCurrent(url) } else { resignCurrent(url) }
+    static func remember(_ workbook: Workbook, at url: URL, isCurrent: Bool, showing sheet: String? = nil) {
+        if isCurrent { makeCurrent(url, showing: sheet) } else { resignCurrent(url) }
         Task.detached(priority: .utility) {
             guard let record = record(for: workbook, at: url) else { return }
             store(record)
@@ -162,14 +163,32 @@ enum SpreadsheetLibrary {
         }
     }
 
-    static func makeCurrent(_ url: URL) {
+    static func makeCurrent(_ url: URL, showing sheet: String? = nil) {
         UserDefaults.standard.set(identifier(for: url), forKey: currentKey)
+        UserDefaults.standard.set(sheet, forKey: currentSheetKey)
+    }
+
+    /// Notes the sheet showing in a spreadsheet, if it is the one on screen.
+    static func show(_ sheet: String, in url: URL) {
+        guard UserDefaults.standard.string(forKey: currentKey) == identifier(for: url) else { return }
+        UserDefaults.standard.set(sheet, forKey: currentSheetKey)
+    }
+
+    /// The sheet an action names, or, in the spreadsheet on screen, the one
+    /// showing, if it is still there.
+    static func sheet(_ name: String?, in entity: SpreadsheetEntity, of workbook: Workbook) -> String? {
+        if let name, !name.trimmingCharacters(in: .whitespaces).isEmpty { return name }
+        guard UserDefaults.standard.string(forKey: currentKey) == entity.id,
+              let showing = UserDefaults.standard.string(forKey: currentSheetKey),
+              workbook.sheets.contains(where: { $0.name == showing }) else { return nil }
+        return showing
     }
 
     /// Notes that a spreadsheet has left the screen, unless another took its place.
     static func resignCurrent(_ url: URL) {
         guard UserDefaults.standard.string(forKey: currentKey) == identifier(for: url) else { return }
         UserDefaults.standard.removeObject(forKey: currentKey)
+        UserDefaults.standard.removeObject(forKey: currentSheetKey)
     }
 
     private static let lock = NSLock()
@@ -247,7 +266,7 @@ enum SpreadsheetLibrary {
                 var file = try WorkbookFile(file: FileWrapper(url: readURL), contentType: type)
                 guard !file.isLocked, !file.isImported else { throw Failure.readOnly(entity.name) }
                 let value = try change(&file.workbook)
-                let exportIndex = try WorkbookAutomation.sheetIndex(sheet, in: file.workbook)
+                let exportIndex = try WorkbookAutomation.sheetIndex(self.sheet(sheet, in: entity, of: file.workbook), in: file.workbook)
                 let existing = WorkbookFile.isNumbers(type) ? try? FileWrapper(url: readURL) : nil
                 let wrapper = try file.fileWrapper(contentType: type, existing: existing, exportSheetIndex: exportIndex)
                 try wrapper.write(to: writeURL, options: .atomic, originalContentsURL: readURL)

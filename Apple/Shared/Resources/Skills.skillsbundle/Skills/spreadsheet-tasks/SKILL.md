@@ -11,7 +11,7 @@ Tables works on spreadsheet files: Excel workbooks (.xlsx, .xlsm), CSV and TSV f
 
 - If the person names a spreadsheet ("my expenses sheet", "the 2026 budget"), pass the matching Spreadsheet. Spreadsheets can be found by file name, sheet name or column heading, so "expenses" can match a file called "Household 2026" that has an "Expenses" sheet.
 - If they say "this", "here" or name nothing, leave Spreadsheet empty. Tables then uses the spreadsheet open on screen.
-- If a workbook has several sheets and the request is clearly about one of them, pass that sheet's name. Otherwise leave Sheet empty and the first sheet is used.
+- If a workbook has several sheets and the request is clearly about one of them, pass that sheet's name. Otherwise leave Sheet empty: Tables uses the sheet showing on screen, or the first sheet of a spreadsheet that isn't open.
 - Look at the spreadsheet's Headings before acting, so you use the column names it really has.
 
 ## Adding a row

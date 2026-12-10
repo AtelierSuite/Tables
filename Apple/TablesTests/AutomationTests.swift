@@ -136,6 +136,28 @@ struct WorkbookAutomationTests {
         #expect(throws: Asked.self) { try SpreadsheetLibrary.target(nil, else: Asked()) }
     }
 
+    @Test("Here means the sheet showing in the spreadsheet on screen")
+    func showingSheet() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("Expenses.xlsx")
+        let workbook = try sample()
+        try XLSXWriter.data(from: workbook).write(to: url)
+        let entity = SpreadsheetEntity(try #require(SpreadsheetLibrary.record(for: workbook, at: url)))
+        defer { SpreadsheetLibrary.resignCurrent(url) }
+
+        SpreadsheetLibrary.makeCurrent(url, showing: "Sales")
+        SpreadsheetLibrary.show("Notes", in: url)
+        #expect(SpreadsheetLibrary.sheet(nil, in: entity, of: workbook) == "Notes")
+        #expect(SpreadsheetLibrary.sheet("Sales", in: entity, of: workbook) == "Sales")
+        SpreadsheetLibrary.show("Gone", in: url)
+        #expect(SpreadsheetLibrary.sheet(nil, in: entity, of: workbook) == nil)
+        SpreadsheetLibrary.resignCurrent(url)
+        SpreadsheetLibrary.show("Notes", in: url)
+        #expect(SpreadsheetLibrary.sheet(nil, in: entity, of: workbook) == nil)
+    }
+
     @Test("The last row counts values and formulas, not formatting, and is 0 when empty")
     func lastRow() throws {
         var workbook = try sample()
