@@ -326,6 +326,71 @@ enum WorkbookAutomation {
         return row + 1
     }
 
+    /// Adds a record to a sheet's list: above its totals row when it has
+    /// one, so the totals take it in, and inside a table that ends there.
+    /// Columns left empty whose row above holds a formula get that formula,
+    /// filled down. Returns the new row's one-based number.
+    static func addRecord(_ values: [String], sheet index: Int, in workbook: inout Workbook) throws -> Int {
+        let source = workbook.sheets[index]
+        let heading = headerRow(of: source)
+        let hasContent = source.cells.values.contains { !$0.isBlank }
+        let last = usedRange(of: source).end.row
+        var row = hasContent ? last + 1 : 0
+        if hasContent, let totals = totalsRow(in: source, last: last, below: heading) {
+            let snapshot = workbook
+            workbook.sheets[index].insertRows(1, at: totals)
+            workbook.chartsFollow(.insert(index: totals, count: 1), axis: .row, on: source.id, before: snapshot)
+            // Totals ending on the row above now end on the new one.
+            var moved = workbook.sheets[index].cells.filter { $0.key.row > totals && !($0.value.formula ?? "!").contains("!") }
+            FormulaReferenceShifter.apply(.insert(index: totals - 1, count: 1), axis: .row, to: &moved)
+            workbook.sheets[index].cells.merge(moved) { $1 }
+            row = totals
+        } else if hasContent {
+            try grow(&workbook.sheets[index], toReach: CellAddress(row: row, column: 0))
+            for table in workbook.sheets[index].tableFormats.indices
+            where workbook.sheets[index].tableFormats[table].range.end.row == last
+                && workbook.sheets[index].tableFormats[table].totalsRowCount == 0 {
+                workbook.sheets[index].tableFormats[table].range.end.row = row
+            }
+        }
+        let width = max(values.count, usedRange(of: workbook.sheets[index]).end.column + 1)
+        for column in 0..<width {
+            let address = CellAddress(row: row, column: column)
+            try grow(&workbook.sheets[index], toReach: address)
+            let existing = workbook.sheets[index][address]
+            let value = column < values.count ? values[column] : ""
+            if !value.isEmpty {
+                workbook.sheets[index][address] = CellInputParser.cell(from: value, replacing: existing)
+            } else if row - 1 > (heading ?? -1),
+                      let formula = workbook.sheets[index][CellAddress(row: row - 1, column: column)].formula {
+                var filled = existing
+                filled.formula = FormulaReferenceShifter.translated(formula, rowDelta: 1, columnDelta: 0)
+                filled.style = workbook.sheets[index][CellAddress(row: row - 1, column: column)].style
+                workbook.sheets[index][address] = filled
+            }
+        }
+        workbook.recalculate()
+        return row + 1
+    }
+
+    /// The row a list's totals sit on: a table's totals row, or a last row
+    /// that sums, counts or averages a range above it.
+    private static func totalsRow(in sheet: Worksheet, last: Int, below heading: Int?) -> Int? {
+        if let table = sheet.tableFormats.first(where: {
+            $0.totalsRowCount > 0 && $0.range.end.row == last && $0.range.start.row <= last
+        }) {
+            return table.range.end.row - table.totalsRowCount + 1
+        }
+        // With one record, a total over it would move rather than grow.
+        guard last - 2 > (heading ?? -1) else { return nil }
+        let aggregates = ["SUM(", "SUBTOTAL(", "AGGREGATE(", "AVERAGE(", "COUNT(", "COUNTA(", "MIN(", "MAX("]
+        let totals = sheet.cells.contains { address, cell in
+            guard address.row == last, let formula = cell.formula?.uppercased(), formula.contains(":") else { return false }
+            return aggregates.contains { formula.contains($0) }
+        }
+        return totals ? last : nil
+    }
+
     /// Empties a range's cells, keeping their formatting.
     static func clear(_ range: CellRange, sheet: Int, in workbook: inout Workbook) {
         for address in workbook.sheets[sheet].storedAddresses(in: range) {

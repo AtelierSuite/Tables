@@ -32,7 +32,7 @@ struct AddSpreadsheetRowIntent: AppIntent {
             let index = try WorkbookAutomation.sheetIndex(SpreadsheetLibrary.sheet(sheet, in: target, of: book), in: book)
             let headers = WorkbookAutomation.headers(of: book.sheets[index])
             let values = WorkbookAutomation.rowValues(for: entries, headers: headers)
-            let row = try WorkbookAutomation.appendRow(values, sheet: index, in: &book)
+            let row = try WorkbookAutomation.addRecord(values, sheet: index, in: &book)
             return (row, WorkbookAutomation.labelled([values], headers: headers).first ?? "")
         }
         return .result(value: line, dialog: "Intent.AddRow.Done \(row) \(target.name)")

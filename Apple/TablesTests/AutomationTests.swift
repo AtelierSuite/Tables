@@ -109,6 +109,34 @@ struct WorkbookAutomationTests {
         #expect(CellFormatter.displayText(for: workbook.sheets[0][CellAddress(row: taxi - 1, column: 2)]) == "¥2,400")
     }
 
+    @Test("A record goes above the totals and takes the formulas of the row above")
+    func addRecord() throws {
+        var sheet = Worksheet(name: "Expenses")
+        let rows: [[String]] = [["Item", "Amount", "Double"], ["Taxi", "100"], ["Lunch", "200"], ["Total"]]
+        for (row, line) in rows.enumerated() {
+            for (column, text) in line.enumerated() {
+                sheet[CellAddress(row: row, column: column)] = CellInputParser.cell(from: text, inheriting: .default)
+            }
+        }
+        sheet[CellAddress(a1: "C2")!] = Cell(value: .empty, formula: "B2*2")
+        sheet[CellAddress(a1: "C3")!] = Cell(value: .empty, formula: "B3*2")
+        sheet[CellAddress(a1: "B4")!] = Cell(value: .empty, formula: "SUM(B2:B3)")
+        var workbook = Workbook(sheets: [sheet])
+        workbook.recalculate()
+
+        #expect(try WorkbookAutomation.addRecord(["Bus", "50"], sheet: 0, in: &workbook) == 4)
+        let saved = workbook.sheets[0]
+        #expect(saved[CellAddress(a1: "A4")!].value == .text("Bus"))
+        #expect(saved[CellAddress(a1: "C4")!].formula == "B4*2")
+        #expect(saved[CellAddress(a1: "C4")!].value == .number(100))
+        #expect(saved[CellAddress(a1: "A5")!].value == .text("Total"))
+        #expect(saved[CellAddress(a1: "B5")!].formula == "SUM(B2:B4)")
+        #expect(saved[CellAddress(a1: "B5")!].value == .number(350))
+
+        var plain = try sample()
+        #expect(try WorkbookAutomation.addRecord(["Cap", "1", "9"], sheet: 0, in: &plain) == 5)
+    }
+
     @Test("A title above the headings isn't taken for them")
     func titledSheet() throws {
         var sheet = Worksheet(name: "Expenses")
