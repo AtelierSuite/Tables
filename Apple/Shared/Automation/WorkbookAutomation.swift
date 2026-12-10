@@ -179,15 +179,39 @@ enum WorkbookAutomation {
 
     /// Rows whose cell in `column` meets a `COUNTIF`-style condition such as
     /// `>100`, `apple*` or `<>done`.
-    static func findRows(where column: Int, matches condition: String, sheet: Int, in workbook: Workbook,
-                         skipping skipped: Int? = nil) -> [[String]] {
+    static func findRows(where column: Int, matches condition: String, sheet: Int, in workbook: Workbook)
+        -> [[String]] {
         let source = workbook.sheets[sheet]
         let used = usedRange(of: source)
         let criterion = FormulaCriterion(.text(condition))
         return used.rowRange.compactMap { row in
-            guard row != skipped, criterion.matches(source[CellAddress(row: row, column: column)].value) else { return nil }
+            guard criterion.matches(source[CellAddress(row: row, column: column)].value) else { return nil }
             return used.columnRange.map { displayText(of: source[CellAddress(row: row, column: $0)]) }
         }
+    }
+
+    /// The rows below the heading row whose cell in `column` meets a
+    /// `COUNTIF`-style condition, numbered from 0.
+    static func matchingRows(where column: Int, matches condition: String, in sheet: Worksheet, below heading: Int?)
+        -> [Int] {
+        let criterion = FormulaCriterion(.text(condition))
+        return usedRange(of: sheet).rowRange.filter { row in
+            row > (heading ?? -1) && criterion.matches(sheet[CellAddress(row: row, column: column)].value)
+        }
+    }
+
+    /// A row written out with its number and each value's heading and
+    /// column letter, so a cell in it can be addressed afterwards.
+    static func described(row: Int, in sheet: Worksheet, headers: [String]) -> String {
+        let used = usedRange(of: sheet)
+        let pairs = used.columnRange.compactMap { column -> String? in
+            let value = displayText(of: sheet[CellAddress(row: row, column: column)])
+            guard !value.isEmpty else { return nil }
+            let letter = CellAddress.columnName(column)
+            let heading = column < headers.count ? headers[column] : ""
+            return (heading.isEmpty ? letter : heading + " (" + letter + ")") + ": " + value
+        }
+        return String(localized: "Intent.FindInSpreadsheet.Row \(row + 1)") + " — " + pairs.joined(separator: ", ")
     }
 
     /// The row a sheet's headings are taken to be on: its first row holding

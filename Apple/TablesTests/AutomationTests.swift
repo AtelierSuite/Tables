@@ -93,10 +93,14 @@ struct WorkbookAutomationTests {
 
         try WorkbookAutomation.appendRow(
             WorkbookAutomation.rowValues(for: ["Price: 9", "Item: Cap"], headers: headers), sheet: 0, in: &workbook)
-        let found = WorkbookAutomation.findRows(
-            where: 0, matches: "<>Pen", sheet: 0, in: workbook, skipping: WorkbookAutomation.headerRow(of: workbook.sheets[0]))
-        #expect(WorkbookAutomation.labelled(found, headers: headers)
+        let sales = workbook.sheets[0]
+        let found = WorkbookAutomation.matchingRows(
+            where: 0, matches: "<>Pen", in: sales, below: WorkbookAutomation.headerRow(of: sales))
+        #expect(found == [2, 3, 4])
+        #expect(WorkbookAutomation.labelled(found.map { row in (0..<3).map {
+            WorkbookAutomation.displayText(of: sales[CellAddress(row: row, column: $0)]) } }, headers: headers)
                 == ["Item: Ink, Qty: 3, Price: 5", "Item: Pad, Qty: 7, Price: 4", "Item: Cap, Price: 9"])
+        #expect(WorkbookAutomation.described(row: 4, in: sales, headers: headers).hasSuffix("— Item (A): Cap, Price (C): 9"))
 
         let taxi = try WorkbookAutomation.appendRow(
             WorkbookAutomation.rowValues(for: ["Item: Taxi", "Price: ¥2,400"], headers: headers), sheet: 0, in: &workbook)

@@ -68,10 +68,10 @@ struct FindSpreadsheetRowsIntent: AppIntent {
         let index = try WorkbookAutomation.sheetIndex(SpreadsheetLibrary.sheet(sheet, in: target, of: book), in: book)
         let source = book.sheets[index]
         let headers = WorkbookAutomation.headers(of: source)
-        let rows = WorkbookAutomation.findRows(
-            where: try WorkbookAutomation.column(column, headers: headers), matches: condition, sheet: index, in: book,
-            skipping: WorkbookAutomation.headerRow(of: source))
-        return .result(value: WorkbookAutomation.labelled(rows, headers: headers))
+        let rows = WorkbookAutomation.matchingRows(
+            where: try WorkbookAutomation.column(column, headers: headers), matches: condition, in: source,
+            below: WorkbookAutomation.headerRow(of: source))
+        return .result(value: rows.map { WorkbookAutomation.described(row: $0, in: source, headers: headers) })
     }
 }
 

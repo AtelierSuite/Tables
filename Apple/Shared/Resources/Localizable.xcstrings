@@ -21226,31 +21226,66 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Finds the rows of a spreadsheet whose cell in a column meets a condition, and gives each as “Heading: value” pairs."
+            "value" : "Finds the rows of a spreadsheet whose cell in a column meets a condition, and gives each with its row number and its values as “Heading (column letter): value” pairs."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "列のセルが条件を満たす行を探し、各行を「見出し: 値」の組で返します。"
+            "value" : "列のセルが条件を満たす行を探し、各行を行番号と「見出し (列記号): 値」の組で返します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "열의 셀이 조건을 충족하는 행을 찾아 각 행을 “머리글: 값” 쌍으로 반환합니다."
+            "value" : "열의 셀이 조건을 만족하는 행을 찾아 각 행을 행 번호와 “머리글 (열 문자): 값” 쌍으로 반환합니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "查找某列单元格满足条件的行，并以“标题: 值”对的形式返回每一行。"
+            "value" : "查找某列单元格满足条件的行，并以行号和“标题 (列字母): 值”对的形式返回每一行。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "尋找某欄儲存格符合條件的列，並以「標題: 值」的形式傳回每一列。"
+            "value" : "尋找某欄儲存格符合條件的列，並以列號和「標題 (欄字母): 值」配對的形式傳回每一列。"
+          }
+        }
+      }
+    },
+    "Intent.FindInSpreadsheet.Row %lld" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Row %lld"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 行目"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld행"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第 %lld 行"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第 %lld 列"
           }
         }
       }

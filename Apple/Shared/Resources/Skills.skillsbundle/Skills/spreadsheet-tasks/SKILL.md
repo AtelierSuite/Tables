@@ -25,17 +25,17 @@ Use Add Row to Spreadsheet. Give each value as "Heading: value", using the sprea
 
 ## Finding and summarising
 
-1. Use Find Rows in Spreadsheet to pick out records. Column can be a heading ("Item"), a letter ("B") or a number. Condition works like COUNTIF: "Taxi", ">1000", "<>Paid", "Tax*". Each result comes back as "Heading: value" pairs.
+1. Use Find Rows in Spreadsheet to pick out records. Column can be a heading ("Item"), a letter ("B") or a number. Condition works like COUNTIF: "Taxi", ">1000", "<>Paid", "Tax*". Each result starts with its row number, followed by "Heading (column letter): value" pairs, for example "Row 5 — Item (B): Taxi, Amount (C): ¥2,400".
 2. For totals, averages and counts, use Calculate in Spreadsheet with a formula rather than adding numbers up yourself, for example `=SUMIF(B:B,"Taxi",C:C)`, `=AVERAGE(C:C)`, `=COUNTIFS(A:A,">="&DATE(2026,12,1),B:B,"Taxi")`. Look up which column holds which heading first.
 3. To answer a broad question ("how did I spend this month?"), use Get Spreadsheet Contents, then summarise in a few sentences: the main totals, the largest items and anything unusual. Contents stop at 500 rows; for a larger sheet, work from formulas or a narrower range.
 
 ## Changing cells
 
-Use Set Cell in Spreadsheet for a single cell, such as correcting an amount. Find the row first, then work out the cell address from the row number and the column's letter. Confirm with the person before overwriting a cell that already holds something, unless they asked for exactly that change.
+Use Set Cell in Spreadsheet for a single cell, such as correcting an amount. Find the row first, then join the column letter and the row number from the result: "Amount (C)" in "Row 5" is C5. Confirm with the person before overwriting a cell that already holds something, unless they asked for exactly that change.
 
 ## Sharing and charts
 
-- To send data to another app or person, use Export Spreadsheet. Pick CSV for a sheet or range another app will read, or an Excel workbook to keep formatting and every sheet. Pass a Range to share only part, such as the rows found earlier.
+- To send data to another app or person, use Export Spreadsheet. Pick CSV for a sheet or range another app will read, or an Excel workbook to keep formatting and every sheet. Pass a Range to share only part, such as "A1:D1" with the heading row, or "5:9" for rows found earlier.
 - Tables makes charts in the app. When the person asks for a chart, summarise the figures, then use Open Spreadsheet so they can add the chart there.
 
 ## Things to avoid
