@@ -9,6 +9,7 @@ import TablesEngine
 struct AddSpreadsheetRowIntent: AppIntent {
     static let title: LocalizedStringResource = "Intent.AddRow.Title"
     static let description = IntentDescription("Intent.AddRow.Description")
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
     @Parameter(title: "Intent.Parameter.Spreadsheet", description: "Intent.Parameter.Spreadsheet.Description")
     var spreadsheet: SpreadsheetEntity?
@@ -41,6 +42,7 @@ struct AddSpreadsheetRowIntent: AppIntent {
 struct FindSpreadsheetRowsIntent: AppIntent {
     static let title: LocalizedStringResource = "Intent.FindInSpreadsheet.Title"
     static let description = IntentDescription("Intent.FindInSpreadsheet.Description")
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "Intent.Parameter.Spreadsheet", description: "Intent.Parameter.Spreadsheet.Description")
     var spreadsheet: SpreadsheetEntity?
@@ -75,6 +77,7 @@ struct FindSpreadsheetRowsIntent: AppIntent {
 struct ReadSpreadsheetIntent: AppIntent {
     static let title: LocalizedStringResource = "Intent.ReadSpreadsheet.Title"
     static let description = IntentDescription("Intent.ReadSpreadsheet.Description")
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     static let rowLimit = 500
 
@@ -117,6 +120,7 @@ struct ReadSpreadsheetIntent: AppIntent {
 struct SetSpreadsheetCellIntent: AppIntent {
     static let title: LocalizedStringResource = "Intent.SetSpreadsheetCell.Title"
     static let description = IntentDescription("Intent.SetSpreadsheetCell.Description")
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
     @Parameter(title: "Intent.Parameter.Spreadsheet", description: "Intent.Parameter.Spreadsheet.Description")
     var spreadsheet: SpreadsheetEntity?
@@ -151,6 +155,7 @@ struct SetSpreadsheetCellIntent: AppIntent {
 struct CalculateInSpreadsheetIntent: AppIntent {
     static let title: LocalizedStringResource = "Intent.CalculateInSpreadsheet.Title"
     static let description = IntentDescription("Intent.CalculateInSpreadsheet.Description")
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "Intent.Parameter.Formula", description: "Intent.Parameter.Formula.Description")
     var formula: String
@@ -177,6 +182,7 @@ struct CalculateInSpreadsheetIntent: AppIntent {
 struct ExportSpreadsheetIntent: AppIntent {
     static let title: LocalizedStringResource = "Intent.ExportSpreadsheet.Title"
     static let description = IntentDescription("Intent.ExportSpreadsheet.Description")
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "Intent.Parameter.Spreadsheet", description: "Intent.Parameter.Spreadsheet.Description")
     var spreadsheet: SpreadsheetEntity?
@@ -229,6 +235,7 @@ struct ExportSpreadsheetIntent: AppIntent {
 struct OpenSpreadsheetIntent: OpenIntent {
     static let title: LocalizedStringResource = "Intent.OpenSpreadsheet.Title"
     static let description = IntentDescription("Intent.OpenSpreadsheet.Description")
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "Intent.Parameter.Spreadsheet", description: "Intent.Parameter.Spreadsheet.Description")
     var target: SpreadsheetEntity
