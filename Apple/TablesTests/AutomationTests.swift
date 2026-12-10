@@ -90,6 +90,18 @@ struct WorkbookAutomationTests {
         #expect(WorkbookAutomation.rowValues(for: ["a", "b"], headers: []) == ["a", "b"])
         #expect(WorkbookAutomation.rowValues(for: ["金額：2400円", "品目＝タクシー"], headers: ["品目", "金額"])
                 == ["タクシー", "2400円"])
+        let noted = ["Date", "Amount (¥)", "金額（税込）", "Category", "Cost centre"]
+        #expect(WorkbookAutomation.heading("amount", in: noted) == 1)
+        #expect(WorkbookAutomation.heading("ＡＭＯＵＮＴ (¥)", in: noted) == 1)
+        #expect(WorkbookAutomation.heading("金額", in: noted) == 2)
+        #expect(WorkbookAutomation.heading("Cat", in: noted) == 3)
+        #expect(WorkbookAutomation.heading("C", in: noted) == nil)
+        #expect(WorkbookAutomation.heading("Co", in: noted) == 4)
+        #expect(WorkbookAutomation.heading("Amount", in: noted, skipping: [1]) == nil)
+        #expect(try WorkbookAutomation.column("amount (¥)", headers: noted) == 1)
+        #expect(try WorkbookAutomation.column("Ca", headers: noted) == CellAddress.columnIndex("CA"))
+        #expect(WorkbookAutomation.rowValues(for: ["Amount: 2400", "Date: 2026-12-10"], headers: noted)
+                == ["2026-12-10", "2400"])
         #expect(try WorkbookAutomation.column("price", headers: headers) == 2)
         #expect(try WorkbookAutomation.column("B", headers: headers) == 1)
 

@@ -244,13 +244,12 @@ enum WorkbookAutomation {
     /// `Heading: value` (or `Heading = value`, either in full width) goes under
     /// the column with that heading; the rest fill the remaining columns from the left, in order.
     static func rowValues(for entries: [String], headers: [String]) -> [String] {
-        let keys = headers.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
         var placed: [Int: String] = [:]
         var loose: [String] = []
         for entry in entries {
             if let separator = entry.firstIndex(where: { ":=：＝".contains($0) }) {
-                let label = entry[..<separator].trimmingCharacters(in: .whitespaces).lowercased()
-                if !label.isEmpty, let column = keys.firstIndex(of: label), placed[column] == nil {
+                let label = String(entry[..<separator])
+                if let column = heading(label, in: headers, skipping: Set(placed.keys)) {
                     placed[column] = entry[entry.index(after: separator)...].trimmingCharacters(in: .whitespaces)
                     continue
                 }
@@ -274,11 +273,35 @@ enum WorkbookAutomation {
 
     /// A column given by its heading, letters or one-based number.
     static func column(_ text: String, headers: [String]) throws -> Int {
-        let key = text.trimmingCharacters(in: .whitespaces)
-        if let index = headers.firstIndex(where: {
-            $0.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(key) == .orderedSame
-        }) { return index }
-        return try column(key)
+        // No prefix match here, where `AB` could equally be a column's letters.
+        if let index = heading(text, in: headers, byPrefix: false) { return index }
+        return try column(text.trimmingCharacters(in: .whitespaces))
+    }
+
+    /// The column whose heading a label names: the same apart from case and
+    /// width, then apart from a bracketed note such as a unit, then the one
+    /// heading that starts with it.
+    static func heading(_ label: String, in headers: [String], skipping taken: Set<Int> = [], byPrefix: Bool = true)
+        -> Int? {
+        let key = headingKey(label)
+        guard !key.isEmpty else { return nil }
+        let open = headers.indices.filter { !taken.contains($0) }
+        let keys = Dictionary(uniqueKeysWithValues: open.map { ($0, headingKey(headers[$0])) })
+        if let exact = open.first(where: { keys[$0] == key }) { return exact }
+        let bare = headingKey(label, droppingNotes: true)
+        if let noted = open.first(where: { headingKey(headers[$0], droppingNotes: true) == bare && !bare.isEmpty }) {
+            return noted
+        }
+        let starting = open.filter { keys[$0]?.hasPrefix(key) == true }
+        return byPrefix && key.count >= 2 && starting.count == 1 ? starting[0] : nil
+    }
+
+    private static func headingKey(_ text: String, droppingNotes: Bool = false) -> String {
+        var folded = text.folding(options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive], locale: nil)
+        if droppingNotes {
+            folded = folded.replacingOccurrences(of: #"\s*[(\[][^)\]]*[)\]]"#, with: "", options: .regularExpression)
+        }
+        return folded.trimmingCharacters(in: .whitespaces)
     }
 
     /// Rows written out with their headings, as `Heading: value` pairs, so
