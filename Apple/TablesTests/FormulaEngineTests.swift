@@ -201,6 +201,12 @@ struct CellInputTests {
         #expect(CellInputParser.cell(from: "-¥500", inheriting: .default).value == .number(-500))
         #expect(CellFormatter.displayText(for: CellInputParser.cell(from: "€12.5", inheriting: .default)) == "€12.50")
         #expect(CellInputParser.cell(from: "JPY", inheriting: .default).value == .text("JPY"))
+        for input in ["¥2,400", "€12.5", "£3", "$4"] {
+            let format = CellInputParser.cell(from: input, inheriting: .default).style.numberFormat
+            #expect(NumberFormatPreset.preset(matching: format) == .currency, "\(input)")
+        }
+        #expect(NumberFormatPreset.preset(matching: "0.00") == .numberTwoPlaces)
+        #expect(NumberFormatPreset.preset(matching: "\"kg\"#,##0") == nil)
     }
 
     @Test("Conditions and formulas read yen as typed input does")

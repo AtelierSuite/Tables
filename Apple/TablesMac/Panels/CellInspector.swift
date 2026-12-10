@@ -311,7 +311,11 @@ struct NumberFormatInspector: View {
                         }
                         if NumberFormatPreset.preset(forCode: currentCode) == nil {
                             Divider()
-                            Text("Mac.Inspector.NumberFormat.Custom").tag(currentCode)
+                            if let preset = NumberFormatPreset.preset(matching: currentCode) {
+                                Text(preset.label).tag(currentCode)
+                            } else {
+                                Text("Mac.Inspector.NumberFormat.Custom").tag(currentCode)
+                            }
                         }
                     }
                 }

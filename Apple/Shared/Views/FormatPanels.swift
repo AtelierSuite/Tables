@@ -332,7 +332,7 @@ struct NumberFormatPanel: View {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            if currentCode == preset.code {
+                            if NumberFormatPreset.preset(matching: currentCode) == preset {
                                 Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
                             }
                         }
