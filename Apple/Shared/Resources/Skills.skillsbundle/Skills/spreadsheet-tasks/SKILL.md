@@ -1,6 +1,6 @@
 ---
 name: spreadsheet-tasks
-description: Use when the person asks to add to, look something up in, total, summarise, change or share a spreadsheet or workbook in Tables, such as an expenses list, budget, log or inventory, especially when it takes more than one step.
+description: Use when the person asks, in any language, to add to, look something up in, total, summarise, change or share a spreadsheet or workbook in Tables, such as an expenses list, household budget (家計簿), log or inventory, for example "add taxi, ¥2,400 to my expenses", "how much did I spend on taxis this month?", 「経費にタクシー2,400円を追加して」 or 「今月の食費の合計は？」. Covers choosing the spreadsheet, placing values under the right headings, and multi-step requests such as finding rows, then totalling or exporting them.
 ---
 
 # Working with spreadsheets in Tables
@@ -20,7 +20,8 @@ Use Add Row to Spreadsheet. Give each value as "Heading: value", using the sprea
 
 - "Add taxi, ¥2,400 to my expenses" with headings Date, Item, Amount → entries "Date: 2026-12-10" (today's date), "Item: Taxi", "Amount: ¥2,400".
 - Fill in a date column with today's date only if the sheet has one and the person didn't give another date. Write dates as year-month-day, such as "2026-12-10", whatever language the request is in.
-- Keep currency symbols, units and the person's own wording. Tables reads numbers, dates and currencies as it would if typed.
+- Keep currency symbols, units and the person's own wording. Tables reads numbers, dates and currencies as it would if typed, including Japanese amounts such as "2,400円" and "2万4千円".
+- Requests in Japanese work the same way: use the sheet's own headings, such as "日付: 2026-12-10", "品目: タクシー", "金額: 2,400円".
 - Don't invent values for columns the person said nothing about; leave them out.
 
 ## Finding and summarising
