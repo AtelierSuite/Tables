@@ -179,14 +179,81 @@ enum WorkbookAutomation {
 
     /// Rows whose cell in `column` meets a `COUNTIF`-style condition such as
     /// `>100`, `apple*` or `<>done`.
-    static func findRows(where column: Int, matches condition: String, sheet: Int, in workbook: Workbook)
-        -> [[String]] {
+    static func findRows(where column: Int, matches condition: String, sheet: Int, in workbook: Workbook,
+                         skipping skipped: Int? = nil) -> [[String]] {
         let source = workbook.sheets[sheet]
         let used = usedRange(of: source)
         let criterion = FormulaCriterion(.text(condition))
         return used.rowRange.compactMap { row in
-            guard criterion.matches(source[CellAddress(row: row, column: column)].value) else { return nil }
+            guard row != skipped, criterion.matches(source[CellAddress(row: row, column: column)].value) else { return nil }
             return used.columnRange.map { displayText(of: source[CellAddress(row: row, column: $0)]) }
+        }
+    }
+
+    /// The row a sheet's headings are taken to be on: its first row holding
+    /// anything. Nil for an empty sheet.
+    static func headerRow(of sheet: Worksheet) -> Int? {
+        sheet.cells.lazy.filter { !$0.value.isBlank }.map(\.key.row).min()
+    }
+
+    /// The headings of a sheet's columns, from its header row to the last
+    /// column in use.
+    static func headers(of sheet: Worksheet) -> [String] {
+        guard let row = headerRow(of: sheet) else { return [] }
+        let lastColumn = usedRange(of: sheet).end.column
+        return (0...lastColumn).map { displayText(of: sheet[CellAddress(row: row, column: $0)]) }
+    }
+
+    /// Lays out a row's values under a sheet's headings. An entry written as
+    /// `Heading: value` (or `Heading = value`) goes under the column with that
+    /// heading; the rest fill the remaining columns from the left, in order.
+    static func rowValues(for entries: [String], headers: [String]) -> [String] {
+        let keys = headers.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        var placed: [Int: String] = [:]
+        var loose: [String] = []
+        for entry in entries {
+            if let separator = entry.firstIndex(where: { $0 == ":" || $0 == "=" }) {
+                let label = entry[..<separator].trimmingCharacters(in: .whitespaces).lowercased()
+                if !label.isEmpty, let column = keys.firstIndex(of: label), placed[column] == nil {
+                    placed[column] = entry[entry.index(after: separator)...].trimmingCharacters(in: .whitespaces)
+                    continue
+                }
+            }
+            loose.append(entry.trimmingCharacters(in: .whitespaces))
+        }
+        var row: [String] = []
+        var column = 0
+        var remaining = loose[...]
+        while column < max(headers.count, placed.keys.max().map { $0 + 1 } ?? 0) || !remaining.isEmpty {
+            if let value = placed[column] {
+                row.append(value)
+            } else {
+                row.append(remaining.popFirst() ?? "")
+            }
+            column += 1
+        }
+        while row.last?.isEmpty == true { row.removeLast() }
+        return row
+    }
+
+    /// A column given by its heading, letters or one-based number.
+    static func column(_ text: String, headers: [String]) throws -> Int {
+        let key = text.trimmingCharacters(in: .whitespaces)
+        if let index = headers.firstIndex(where: {
+            $0.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(key) == .orderedSame
+        }) { return index }
+        return try column(key)
+    }
+
+    /// Rows written out with their headings, as `Heading: value` pairs, so
+    /// they read on their own.
+    static func labelled(_ rows: [[String]], headers: [String]) -> [String] {
+        rows.map { line in
+            line.enumerated().compactMap { column, value in
+                guard !value.isEmpty else { return nil }
+                let heading = column < headers.count ? headers[column] : ""
+                return heading.isEmpty ? CellAddress.columnName(column) + ": " + value : heading + ": " + value
+            }.joined(separator: ", ")
         }
     }
 

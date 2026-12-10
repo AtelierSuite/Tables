@@ -77,6 +77,28 @@ struct WorkbookAutomationTests {
         #expect(WorkbookAutomation.evaluate("SUM(1,2)", sheet: 0, in: workbook) == .number(3))
     }
 
+    @Test("Values said with their headings land under those columns")
+    func headings() throws {
+        var workbook = try sample()
+        let headers = WorkbookAutomation.headers(of: workbook.sheets[0])
+        #expect(headers == ["Item", "Qty", "Price"])
+        #expect(WorkbookAutomation.headerRow(of: workbook.sheets[1]) == nil)
+        #expect(WorkbookAutomation.rowValues(for: ["price: 9", "Item = Cap"], headers: headers) == ["Cap", "", "9"])
+        #expect(WorkbookAutomation.rowValues(for: ["Price: 9", "Cap", "1"], headers: headers) == ["Cap", "1", "9"])
+        // A colon in a value isn't a heading unless it names one.
+        #expect(WorkbookAutomation.rowValues(for: ["12:30", "Qty: 2"], headers: headers) == ["12:30", "2"])
+        #expect(WorkbookAutomation.rowValues(for: ["a", "b"], headers: []) == ["a", "b"])
+        #expect(try WorkbookAutomation.column("price", headers: headers) == 2)
+        #expect(try WorkbookAutomation.column("B", headers: headers) == 1)
+
+        try WorkbookAutomation.appendRow(
+            WorkbookAutomation.rowValues(for: ["Price: 9", "Item: Cap"], headers: headers), sheet: 0, in: &workbook)
+        let found = WorkbookAutomation.findRows(
+            where: 0, matches: "<>Pen", sheet: 0, in: workbook, skipping: WorkbookAutomation.headerRow(of: workbook.sheets[0]))
+        #expect(WorkbookAutomation.labelled(found, headers: headers)
+                == ["Item: Ink, Qty: 3, Price: 5", "Item: Pad, Qty: 7, Price: 4", "Item: Cap, Price: 9"])
+    }
+
     @Test("The last row counts values and formulas, not formatting, and is 0 when empty")
     func lastRow() throws {
         var workbook = try sample()
