@@ -403,6 +403,8 @@ struct NumbersDocumentBuilder {
         var fittedRowHeights: [Float]?
         /// The table's conditional highlighting.
         var ruleSets: [[HighlightRule]] = []
+        /// Number formats in the table's list of them, keyed from 1.
+        var formats: [ProtobufMessage]?
 
         init(name: String, rows: [[Cell]]) {
             self.name = name
@@ -609,6 +611,11 @@ struct NumbersDocumentBuilder {
                     .message(2, ProtobufWriter().fixed32(1, UInt32(range.columnRange.count << 16 | range.rowRange.count))))
             }
             store = store.message(13, Self.reference(add(type: 6144, map)))
+        }
+
+        if let formats = table.formats {
+            let entries = formats.map { ProtobufWriter().bytes(6, $0.encoded()) }
+            store = store.message(22, Self.reference(add(type: 6005, dataList(entries))))
         }
 
         if !table.ruleSets.isEmpty {

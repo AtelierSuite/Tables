@@ -78,6 +78,95 @@ enum NumbersFormats {
         }
     }
 
+    /// The Numbers format showing a number as `code` does, or nil for a code
+    /// no number, currency, percentage or scientific format reads as.
+    static func format(forCode code: String) -> ProtobufMessage? {
+        var format = ProtobufMessage()
+        if code == "General" || code == "#,##0.##########" {
+            format.set(Field.type, uint: FormatType.decimal)
+            format.set(Field.decimalPlaces, uint: automaticDecimalPlaces)
+            format.set(Field.showsThousandsSeparator, bool: code != "General")
+            return format
+        }
+        let sections = code.components(separatedBy: ";")
+        guard sections.count <= 2 else { return nil }
+        let body = sections[0]
+
+        if sections.count == 1, body.hasSuffix("%"), let (places, grouped) = parseDigits(body.dropLast()) {
+            format.set(Field.type, uint: FormatType.percentage)
+            format.set(Field.decimalPlaces, uint: UInt64(places))
+            format.set(Field.showsThousandsSeparator, bool: grouped)
+            return format
+        }
+        if sections.count == 1, body.hasSuffix("E+00"), let (places, grouped) = parseDigits(body.dropLast(4)), !grouped {
+            format.set(Field.type, uint: FormatType.scientific)
+            format.set(Field.decimalPlaces, uint: UInt64(places))
+            return format
+        }
+
+        var negativeStyle: UInt64 = 0
+        if sections.count == 2 {
+            switch sections[1] {
+            case "[Red]\(body)": negativeStyle = 1
+            case "(\(body))": negativeStyle = 2
+            case "[Red](\(body))": negativeStyle = 3
+            default: return nil
+            }
+        }
+
+        var rest = Substring(body)
+        var symbol: String?
+        if rest.hasPrefix("\"") {
+            let afterQuote = rest.dropFirst()
+            guard let close = afterQuote.firstIndex(of: "\"") else { return nil }
+            symbol = String(afterQuote[..<close])
+            rest = afterQuote[afterQuote.index(after: close)...]
+        } else if rest.hasPrefix("$") {
+            symbol = "$"
+            rest = rest.dropFirst()
+        }
+        let accounting = symbol != nil && rest.hasPrefix("* ")
+        if accounting { rest = rest.dropFirst(2) }
+        guard let (places, grouped) = parseDigits(rest) else { return nil }
+
+        if let symbol {
+            guard let currency = currencyCode(forSymbol: symbol) else { return nil }
+            format.set(Field.type, uint: FormatType.currency)
+            format.set(Field.currencyCode, bytes: Array(currency.utf8))
+            format.set(Field.usesAccountingStyle, bool: accounting)
+        } else {
+            format.set(Field.type, uint: FormatType.decimal)
+        }
+        format.set(Field.decimalPlaces, uint: UInt64(places))
+        format.set(Field.negativeStyle, uint: negativeStyle)
+        format.set(Field.showsThousandsSeparator, bool: grouped)
+        return format
+    }
+
+    /// The decimal places and grouping of `#,##0.00`-style digits.
+    private static func parseDigits(_ text: Substring) -> (places: Int, grouped: Bool)? {
+        let grouped = text.hasPrefix("#,##0")
+        guard grouped || text.hasPrefix("0") else { return nil }
+        let fraction = text.dropFirst(grouped ? 5 : 1)
+        if fraction.isEmpty { return (0, grouped) }
+        let zeros = fraction.dropFirst()
+        guard fraction.first == ".", !zeros.isEmpty, zeros.allSatisfy({ $0 == "0" }) else { return nil }
+        return (zeros.count, grouped)
+    }
+
+    private static let currencyCodesBySymbol: [String: String] = {
+        var codes: [String: String] = [:]
+        for code in Locale.commonISOCurrencyCodes.reversed() { codes[currencySymbol(code)] = code }
+        for code in ["CNY", "EUR", "GBP", "JPY", "USD"] { codes[currencySymbol(code)] = code }
+        return codes
+    }()
+
+    /// The currency `symbol` stands for, as `currencySymbol(_:)` writes it.
+    static func currencyCode(forSymbol symbol: String) -> String? {
+        if symbol.count == 3, Locale.commonISOCurrencyCodes.contains(symbol) { return symbol }
+        return currencyCodesBySymbol[symbol]
+    }
+
     private static func digits(decimals: Int, grouped: Bool) -> String {
         (grouped ? "#,##0" : "0") + (decimals > 0 ? "." + String(repeating: "0", count: decimals) : "")
     }
