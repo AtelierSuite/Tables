@@ -269,4 +269,3 @@ struct OpenSpreadsheetIntent: OpenIntent {
 @available(iOS 27.3, macOS 27.3, *) extension CalculateInSpreadsheetIntent: ToolIntent {}
 @available(iOS 27.3, macOS 27.3, *) extension ExportSpreadsheetIntent: ToolIntent {}
 @available(iOS 27.3, macOS 27.3, *) extension OpenSpreadsheetIntent: ToolIntent {}
-@available(iOS 27.3, macOS 27.3, *) extension EvaluateFormulaIntent: ToolIntent {}
