@@ -97,6 +97,10 @@ struct WorkbookAutomationTests {
             where: 0, matches: "<>Pen", sheet: 0, in: workbook, skipping: WorkbookAutomation.headerRow(of: workbook.sheets[0]))
         #expect(WorkbookAutomation.labelled(found, headers: headers)
                 == ["Item: Ink, Qty: 3, Price: 5", "Item: Pad, Qty: 7, Price: 4", "Item: Cap, Price: 9"])
+
+        let taxi = try WorkbookAutomation.appendRow(
+            WorkbookAutomation.rowValues(for: ["Item: Taxi", "Price: ¥2,400"], headers: headers), sheet: 0, in: &workbook)
+        #expect(CellFormatter.displayText(for: workbook.sheets[0][CellAddress(row: taxi - 1, column: 2)]) == "¥2,400")
     }
 
     @Test("A spreadsheet file is changed and saved in place")

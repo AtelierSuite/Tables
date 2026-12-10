@@ -191,6 +191,18 @@ struct CellInputTests {
         #expect(currency.style.numberFormat == NumberFormatPreset.currency.code)
     }
 
+    @Test("Yen amounts keep the yen symbol and no minor unit")
+    func yen() {
+        for input in ["¥2,400", "￥2,400", "2,400円", "JPY 2,400", "2400 JPY"] {
+            let cell = CellInputParser.cell(from: input, inheriting: .default)
+            #expect(cell.value == .number(2400), "\(input)")
+            #expect(CellFormatter.displayText(for: cell) == "¥2,400", "\(input)")
+        }
+        #expect(CellInputParser.cell(from: "-¥500", inheriting: .default).value == .number(-500))
+        #expect(CellFormatter.displayText(for: CellInputParser.cell(from: "€12.5", inheriting: .default)) == "€12.50")
+        #expect(CellInputParser.cell(from: "JPY", inheriting: .default).value == .text("JPY"))
+    }
+
     @Test("Text-formatted cells never coerce")
     func textFormatWins() {
         var style = CellStyle.default

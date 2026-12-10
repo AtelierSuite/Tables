@@ -1113,10 +1113,12 @@ public enum CellInputParser {
         if working.hasSuffix("%") {
             working = working.dropLast()
             impliedFormat = NumberFormatPreset.percent.code
-        } else if let first = working.first, "$€£¥".contains(first) {
-            // A leading currency symbol implies currency formatting.
+        } else if let yen = yenAmount(working) {
+            working = yen
+            impliedFormat = yenFormat
+        } else if let first = working.first, let format = currencyFormats[first] {
             working = working.dropFirst()
-            impliedFormat = NumberFormatPreset.currency.code
+            impliedFormat = format
         }
         let reading = plainDecimal(working, decimalComma: conventions.decimalComma)
             ?? (conventions.acceptsDecimalComma ? plainDecimal(working, decimalComma: true) : nil)
@@ -1127,6 +1129,27 @@ public enum CellInputParser {
         }
         if impliedFormat == nil, grouped { impliedFormat = NumberFormatPreset.thousands.code }
         return ParsedNumber(value: value, impliedFormat: impliedFormat)
+    }
+
+    private static let yenFormat = "\"¥\"#,##0"
+
+    private static let currencyFormats: [Character: String] = [
+        "$": NumberFormatPreset.currency.code,
+        "€": "\"€\"#,##0.00",
+        "£": "\"£\"#,##0.00",
+    ]
+
+    /// The digits of `¥2,400`, `￥2,400`, `2,400円`, `JPY 2,400` or `2,400 JPY`.
+    private static func yenAmount(_ text: Substring) -> Substring? {
+        if let first = text.first, first == "¥" || first == "￥" { return text.dropFirst() }
+        if text.hasSuffix("円") { return text.dropLast() }
+        if text.prefix(3).uppercased() == "JPY" {
+            return text.dropFirst(3).drop(while: \.isWhitespace)
+        }
+        if text.suffix(3).uppercased() == "JPY" {
+            return Substring(String(text.dropLast(3)).trimmingCharacters(in: .whitespaces))
+        }
+        return nil
     }
 
     /// Accepts only plain decimal notation, so `inf`, `nan` and `0x10` stay
