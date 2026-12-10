@@ -23950,6 +23950,41 @@
         }
       }
     },
+    "Intent.SetSpreadsheetCell.Confirm %@ %@ %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ holds “%2$@”. Replace it with “%3$@”?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ には「%2$@」が入っています。「%3$@」に置き換えますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@에 “%2$@”이(가) 있습니다. “%3$@”(으)로 바꾸시겠습니까?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 中已有“%2$@”。要替换为“%3$@”吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 中已有「%2$@」。要取代為「%3$@」嗎？"
+          }
+        }
+      }
+    },
     "Intent.SetSpreadsheetCell.Description" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -144,9 +144,17 @@ struct SetSpreadsheetCellIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         let target = try SpreadsheetLibrary.target(spreadsheet, else: $spreadsheet.needsValueError("Intent.Spreadsheet.Which"))
+        let address = try WorkbookAutomation.address(cell)
+        let current = try SpreadsheetLibrary.open(target).workbook
+        let existing = current.sheets[
+            try WorkbookAutomation.sheetIndex(SpreadsheetLibrary.sheet(sheet, in: target, of: current), in: current)][address]
+        if !existing.isBlank {
+            let before = existing.formula.map { "=" + $0 } ?? WorkbookAutomation.displayText(of: existing)
+            try await requestConfirmation(
+                actionName: .set, dialog: "Intent.SetSpreadsheetCell.Confirm \(address.a1) \(before) \(value)")
+        }
         let shown = try SpreadsheetLibrary.change(target, sheet: sheet) { book -> String in
             let index = try WorkbookAutomation.sheetIndex(SpreadsheetLibrary.sheet(sheet, in: target, of: book), in: book)
-            let address = try WorkbookAutomation.address(cell)
             try WorkbookAutomation.setCell(value, at: address, sheet: index, in: &book)
             return WorkbookAutomation.displayText(of: WorkbookAutomation.cell(at: address, sheet: index, in: book))
         }
