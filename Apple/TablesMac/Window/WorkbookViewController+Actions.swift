@@ -859,7 +859,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         case #selector(unhideColumns(_:)):
             return isCells && state.selectionHasHiddenLines(columns: true, in: document.workbook)
         case #selector(sortAscending(_:)), #selector(sortDescending(_:)), #selector(showSortPanel(_:)),
-             #selector(showGoalSeekPanel(_:)):
+             #selector(showGoalSeekPanel(_:)), #selector(startFunction(_:)):
             return isCells
         case #selector(toggleFilter(_:)), #selector(showFilterPanel(_:)):
             return isCells && state.allowsFiltering
