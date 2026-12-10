@@ -433,11 +433,13 @@ private struct TableWriter {
         guard var model = patch[table.modelIdentifier], var store = model.message(4) else { return }
         var strings = StringTable(reference: store.message(4), patch: patch)
         var formulas = FormulaTable(reference: store.message(6), patch: patch)
+        var numberFormats = NumberFormatTable(store: store, patch: patch)
         var formatting = TableFormatting(model: model, rowCount: sheet.rowCount, patch: patch)
 
         if sheet.origins?.hasMoved ?? false {
             return try writeMoved(
-                model: model, store: store, strings: &strings, formulas: &formulas, formatting: &formatting, patch: &patch
+                model: model, store: store, strings: &strings, formulas: &formulas, numberFormats: &numberFormats,
+                formatting: &formatting, patch: &patch
             )
         }
 
@@ -464,7 +466,7 @@ private struct TableWriter {
             guard Self.differs(cell, from: original) else { continue }
             let updated = try storage(
                 for: cell, at: address, was: original, stored: added.map(\.stored) ?? table.storage[address],
-                strings: &strings, formulas: &formulas, formatting: &formatting, patch: &patch
+                strings: &strings, formulas: &formulas, numberFormats: &numberFormats, formatting: &formatting, patch: &patch
             )
             changedCells.updateValue(updated, forKey: address)
         }
@@ -480,6 +482,7 @@ private struct TableWriter {
         )
         try strings.save(into: &patch)
         try formulas.save(into: &patch)
+        try numberFormats.save(into: &patch)
         try formatting.save(into: &patch)
         try addedRows.save(into: &patch)
         try writeRowHeaders(rowCount: rowCount, rowCellCounts: rowCellCounts, store: store, patch: &patch)
@@ -510,8 +513,8 @@ private struct TableWriter {
     /// the cell it was; nil where it is now empty.
     private func storage(
         for cell: Cell, at address: CellAddress, was original: Cell, stored: ArraySlice<UInt8>?,
-        strings: inout StringTable, formulas: inout FormulaTable, formatting: inout TableFormatting,
-        patch: inout Patch, keepingFormula: Bool = true
+        strings: inout StringTable, formulas: inout FormulaTable, numberFormats: inout NumberFormatTable,
+        formatting: inout TableFormatting, patch: inout Patch, keepingFormula: Bool = true
     ) throws -> [UInt8]? {
         let storage = stored.flatMap(NumbersCellStorage.init) ?? NumbersCellStorage(type: 0)
         var formulaKey: UInt32?
@@ -529,6 +532,14 @@ private struct TableWriter {
         }
         if (formulaKey != nil) != storage.hasFormula { patch.noteFormulaCountChange(formulaKey != nil ? 1 : -1) }
         var updated = storage.replacingValue(with: cell, formulaKey: formulaKey) { strings.key(for: $0) }
+        if case .number = cell.value, cell.style.numberFormat != original.style.numberFormat,
+           [NumbersCellStorage.CellType.number, NumbersCellStorage.CellType.currency].contains(updated.type),
+           let format = NumbersFormats.format(forCode: cell.style.numberFormat),
+           let key = numberFormats.key(for: format) {
+            let isCurrency = format.uint(NumbersFormats.Field.type) == NumbersFormats.FormatType.currency
+            updated.type = isCurrency ? NumbersCellStorage.CellType.currency : NumbersCellStorage.CellType.number
+            updated.setKey(key, of: isCurrency ? NumbersFormats.StorageField.currency : NumbersFormats.StorageField.number)
+        }
         try formatting.format(&updated, as: cell.style, was: original.style, at: address, patch: &patch)
         return updated.isBare ? nil : updated.encoded
     }
@@ -752,7 +763,7 @@ private extension TableWriter {
 
     func writeMoved(
         model: ProtobufMessage, store: ProtobufMessage, strings: inout StringTable, formulas: inout FormulaTable,
-        formatting: inout TableFormatting, patch: inout Patch
+        numberFormats: inout NumberFormatTable, formatting: inout TableFormatting, patch: inout Patch
     ) throws {
         var model = model, store = store
         let moves = Moves(sheet: sheet, table: table)
@@ -786,7 +797,8 @@ private extension TableWriter {
             guard cell.formula != nil || Self.differs(cell, from: original) else { continue }
             let updated = try storage(
                 for: cell, at: address, was: original, stored: cells[address],
-                strings: &strings, formulas: &formulas, formatting: &formatting, patch: &patch, keepingFormula: false
+                strings: &strings, formulas: &formulas, numberFormats: &numberFormats, formatting: &formatting,
+                patch: &patch, keepingFormula: false
             )
             cells[address] = updated.map { $0[...] }
         }
@@ -802,6 +814,7 @@ private extension TableWriter {
         try rewriteTiles(cellsByRow, moves: moves, store: &store, patch: &patch)
         try strings.save(into: &patch)
         try formulas.save(into: &patch)
+        try numberFormats.save(into: &patch)
         try formatting.save(into: &patch)
         try addedRows.save(into: &patch)
         if let bucket = store.message(1)?.messages(2).first?.uint(1) {
@@ -1367,6 +1380,66 @@ private struct StringTable {
     func save(into patch: inout Patch) throws {
         guard let identifier, !added.isEmpty else { return }
         var list = list
+        let entries = (list.messages(3) + newEntries).map { entry -> ProtobufMessage in
+            guard let key = entry.uint(1).map(UInt32.init(truncatingIfNeeded:)), let count = added[key] else { return entry }
+            var entry = entry
+            entry.set(2, uint: (entry.uint(2) ?? 0) + count)
+            return entry
+        }
+        list.set(3, messages: entries)
+        list.set(2, uint: UInt64(nextKey))
+        try patch.change(identifier, to: list)
+    }
+}
+
+/// A table's number formats, the `TST.TableDataList` a cell's format
+/// fields hold keys into. Numbers 10 and later keep them in a list of their
+/// own; older documents in the one before it.
+private struct NumberFormatTable {
+    private let identifier: UInt64?
+    private var keys: [String: UInt32] = [:]
+    private var nextKey: UInt32
+    private var added: [UInt32: UInt64] = [:]
+    private var newEntries: [ProtobufMessage] = []
+
+    init(store: ProtobufMessage, patch: Patch) {
+        identifier = (store.message(22) ?? store.message(11))?.uint(1)
+        let list = identifier.flatMap { patch[$0] } ?? ProtobufMessage()
+        var largest: UInt32 = 0
+        for entry in list.messages(3) {
+            guard let key = entry.uint(1).map(UInt32.init(truncatingIfNeeded:)) else { continue }
+            largest = max(largest, key)
+            if let code = entry.message(6).flatMap({ NumbersFormats.code(for: $0, language: nil) }), keys[code] == nil {
+                keys[code] = key
+            }
+        }
+        nextKey = max(UInt32(truncatingIfNeeded: list.uint(2) ?? 1), largest + 1)
+    }
+
+    /// The key for `format`, reusing one that reads the same; nil for a
+    /// table without a list to add it to.
+    mutating func key(for format: ProtobufMessage) -> UInt32? {
+        guard identifier != nil, let code = NumbersFormats.code(for: format, language: nil) else { return nil }
+        let key: UInt32
+        if let existing = keys[code] {
+            key = existing
+        } else {
+            key = nextKey
+            nextKey += 1
+            keys[code] = key
+            var entry = ProtobufMessage()
+            entry.set(1, uint: UInt64(key))
+            entry.set(2, uint: 0)
+            entry.set(6, message: format)
+            newEntries.append(entry)
+        }
+        added[key, default: 0] += 1
+        return key
+    }
+
+    /// Saved before the rows added share the list's keys, which read it back.
+    func save(into patch: inout Patch) throws {
+        guard let identifier, !added.isEmpty, var list = patch[identifier] else { return }
         let entries = (list.messages(3) + newEntries).map { entry -> ProtobufMessage in
             guard let key = entry.uint(1).map(UInt32.init(truncatingIfNeeded:)), let count = added[key] else { return entry }
             var entry = entry

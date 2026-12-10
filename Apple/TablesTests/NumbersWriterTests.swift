@@ -278,6 +278,39 @@ struct NumbersWriterTests {
         #expect(NumbersEditPolicy.reconcile(renamed, from: workbook, source: source).violation == .structure)
     }
 
+    @Test("A number format applied to a number is saved in the table's formats, reusing one that reads the same")
+    func numberFormats() throws {
+        var yen = ProtobufMessage()
+        yen.set(1, uint: NumbersFormats.FormatType.currency)
+        yen.set(2, uint: 0)
+        yen.set(3, bytes: Array("JPY".utf8))
+        yen.set(5, bool: true)
+        yen.set(6, bool: true)
+        var table = NumbersDocumentBuilder.Table(name: "Table 1", rows: [
+            [.number(1_200, exponent: 0), .number(3, exponent: 0), .number(5, exponent: 0)],
+        ])
+        table.formats = [yen]
+        var document = NumbersDocumentBuilder()
+        document.addSheet("Budget", tables: [table])
+        var (workbook, source) = try NumbersReader.document(from: document.singleFile())
+
+        let accounting = "\"¥\"* #,##0"
+        workbook.sheets[0][CellAddress(a1: "A1")!].style.numberFormat = accounting
+        workbook.sheets[0][CellAddress(a1: "B1")!].style.numberFormat = "0.00%"
+        workbook.sheets[0][CellAddress(a1: "C1")!].style.numberFormat = "#,##0.00;[Red]#,##0.00"
+        let saved = try save(workbook, source)
+
+        let sheet = try NumbersReader.workbook(from: saved).sheets[0]
+        #expect(sheet[CellAddress(a1: "A1")!].style.numberFormat == accounting)
+        #expect(sheet[CellAddress(a1: "A1")!].value == .number(1_200))
+        #expect(sheet[CellAddress(a1: "B1")!].style.numberFormat == "0.00%")
+        #expect(sheet[CellAddress(a1: "C1")!].style.numberFormat == "#,##0.00;[Red]#,##0.00")
+        let currency = try storage(at: "A1", in: saved)
+        #expect(currency.type == NumbersCellStorage.CellType.currency)
+        #expect(currency.key(of: NumbersFormats.StorageField.currency) == 1, "the yen format already in the table")
+        #expect(try [2, 3].contains(storage(at: "B1", in: saved).key(of: NumbersFormats.StorageField.number)))
+    }
+
     @Test("Changes Numbers can't keep are refused rather than saved")
     func refusesUnsupportedChanges() throws {
         let (workbook, source) = try NumbersReader.document(from: budget())

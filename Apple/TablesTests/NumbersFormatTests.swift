@@ -63,6 +63,21 @@ struct NumbersFormatTests {
         #expect(try shown(0.125, format(NumbersFormats.FormatType.percentage) { $0.set(2, uint: 1) }) == "12.5%")
     }
 
+    @Test("Number, currency, percentage and scientific codes become formats that read back the same", arguments: [
+        "General", "0", "0.00", "#,##0", "#,##0.##########", "$#,##0.00", "\"$\"#,##0.00", "\"¥\"* #,##0",
+        "\"€\"#,##0.00;[Red]\"€\"#,##0.00", "#,##0.00;(#,##0.00)", "0%", "0.00%", "0.00E+00",
+    ])
+    func codesBecomeFormats(_ code: String) throws {
+        let format = try #require(NumbersFormats.format(forCode: code))
+        let expected = code == "$#,##0.00" ? "\"$\"#,##0.00" : code
+        #expect(NumbersFormats.code(for: format, language: nil) == expected)
+    }
+
+    @Test("Codes no Numbers format reads as have none", arguments: ["0.0\"kg\"", "yyyy-mm-dd", "@", "#,##0;-#,##0", "\"?\"0"])
+    func codesWithoutFormats(_ code: String) {
+        #expect(NumbersFormats.format(forCode: code) == nil)
+    }
+
     @Test("A date pattern comes across in Excel's tokens, its months named in the document's language")
     func dates() throws {
         let pattern = format(NumbersFormats.FormatType.date) { $0.set(14, bytes: Array("yyyy年MMMM".utf8)) }
