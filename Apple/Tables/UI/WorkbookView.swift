@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import TablesEngine
 import TablesMacros
@@ -32,6 +33,7 @@ struct WorkbookView: View {
     /// written back in place of the change as made.
     @State private var pendingReconciliation: Workbook?
     @Environment(\.undoManager) private var undoManager
+    @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
@@ -200,8 +202,21 @@ struct WorkbookView: View {
             attachHistory()
         }
         .onChange(of: undoManager) { _, _ in attachHistory() }
+        // Siri takes the workbook in front as the one a request is about.
+        .appEntityIdentifier(fileURL.map(SpreadsheetLibrary.entityIdentifier(for:)))
+        .onAppear { rememberSpreadsheet(isCurrent: true) }
+        .onChange(of: scenePhase) { _, phase in
+            guard let fileURL else { return }
+            if phase == .active {
+                SpreadsheetLibrary.makeCurrent(fileURL, showing: state.activeSheet(in: document.workbook).name)
+            } else if phase == .background {
+                rememberSpreadsheet(isCurrent: false)
+            }
+        }
+        .onDisappear { rememberSpreadsheet(isCurrent: false) }
         .onChange(of: document.workbook) { old, new in record(from: old, to: new) }
         .onChange(of: state.activeSheetID) { _, _ in
+            if let fileURL { SpreadsheetLibrary.show(state.activeSheet(in: document.workbook).name, in: fileURL) }
             // CSV holds one sheet; export whichever one the user is looking at.
             document.csvExport.sheetIndex = state.activeIndex(in: document.workbook)
             state.allowsInsertingAndDeleting = document.allowsMovingCells(in: state.activeSheetID)
@@ -463,6 +478,14 @@ struct WorkbookView: View {
             state.allowsLayingOutTables = true
             state.isNumbersDocument = false
         }
+    }
+
+    /// Hands the workbook to Siri and Spotlight when it opens and as it goes
+    /// out of sight, so headings changed meanwhile are found.
+    private func rememberSpreadsheet(isCurrent: Bool) {
+        guard let fileURL, !document.isLocked else { return }
+        SpreadsheetLibrary.remember(document.workbook, at: fileURL, isCurrent: isCurrent,
+                                    showing: state.activeSheet(in: document.workbook).name)
     }
 
     /// Saves the workbook of a document Tables only reads beside it, leaving

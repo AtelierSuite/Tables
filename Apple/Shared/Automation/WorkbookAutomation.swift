@@ -190,6 +190,132 @@ enum WorkbookAutomation {
         }
     }
 
+    /// The rows below the heading row whose cell in `column` meets a
+    /// `COUNTIF`-style condition, numbered from 0.
+    static func matchingRows(where column: Int, matches condition: String, in sheet: Worksheet, below heading: Int?)
+        -> [Int] {
+        let criterion = FormulaCriterion(.text(condition))
+        return usedRange(of: sheet).rowRange.filter { row in
+            row > (heading ?? -1) && criterion.matches(sheet[CellAddress(row: row, column: column)].value)
+        }
+    }
+
+    /// A row written out with its number and each value's heading and
+    /// column letter, so a cell in it can be addressed afterwards.
+    static func described(row: Int, in sheet: Worksheet, headers: [String]) -> String {
+        let used = usedRange(of: sheet)
+        let pairs = used.columnRange.compactMap { column -> String? in
+            let value = displayText(of: sheet[CellAddress(row: row, column: column)])
+            guard !value.isEmpty else { return nil }
+            let letter = CellAddress.columnName(column)
+            let heading = column < headers.count ? headers[column] : ""
+            return (heading.isEmpty ? letter : heading + " (" + letter + ")") + ": " + value
+        }
+        return String(localized: "Intent.FindInSpreadsheet.Row \(row + 1)") + " — " + pairs.joined(separator: ", ")
+    }
+
+    /// The row a sheet's headings are taken to be on: among its first few
+    /// rows, the first with two or more cells all holding text and something
+    /// below it, so a title above the headings is passed over; otherwise its
+    /// first row holding anything. Nil for an empty sheet.
+    static func headerRow(of sheet: Worksheet) -> Int? {
+        var rows: [Int: [Cell]] = [:]
+        for (address, cell) in sheet.cells where !cell.isBlank { rows[address.row, default: []].append(cell) }
+        let ordered = rows.keys.sorted()
+        let headed = ordered.prefix(10).dropLast().first { row in
+            let cells = rows[row] ?? []
+            return cells.count >= 2 && cells.allSatisfy {
+                if case .text = $0.value { return $0.formula == nil }
+                return false
+            }
+        }
+        return headed ?? ordered.first
+    }
+
+    /// The headings of a sheet's columns, from its header row to the last
+    /// column in use.
+    static func headers(of sheet: Worksheet) -> [String] {
+        guard let row = headerRow(of: sheet) else { return [] }
+        let lastColumn = usedRange(of: sheet).end.column
+        return (0...lastColumn).map { displayText(of: sheet[CellAddress(row: row, column: $0)]) }
+    }
+
+    /// Lays out a row's values under a sheet's headings. An entry written as
+    /// `Heading: value` (or `Heading = value`, either in full width) goes under
+    /// the column with that heading; the rest fill the remaining columns from the left, in order.
+    static func rowValues(for entries: [String], headers: [String]) -> [String] {
+        var placed: [Int: String] = [:]
+        var loose: [String] = []
+        for entry in entries {
+            if let separator = entry.firstIndex(where: { ":=：＝".contains($0) }) {
+                let label = String(entry[..<separator])
+                if let column = heading(label, in: headers, skipping: Set(placed.keys)) {
+                    placed[column] = entry[entry.index(after: separator)...].trimmingCharacters(in: .whitespaces)
+                    continue
+                }
+            }
+            loose.append(entry.trimmingCharacters(in: .whitespaces))
+        }
+        var row: [String] = []
+        var column = 0
+        var remaining = loose[...]
+        while column < max(headers.count, placed.keys.max().map { $0 + 1 } ?? 0) || !remaining.isEmpty {
+            if let value = placed[column] {
+                row.append(value)
+            } else {
+                row.append(remaining.popFirst() ?? "")
+            }
+            column += 1
+        }
+        while row.last?.isEmpty == true { row.removeLast() }
+        return row
+    }
+
+    /// A column given by its heading, letters or one-based number.
+    static func column(_ text: String, headers: [String]) throws -> Int {
+        // No prefix match here, where `AB` could equally be a column's letters.
+        if let index = heading(text, in: headers, byPrefix: false) { return index }
+        return try column(text.trimmingCharacters(in: .whitespaces))
+    }
+
+    /// The column whose heading a label names: the same apart from case and
+    /// width, then apart from a bracketed note such as a unit, then the one
+    /// heading that starts with it.
+    static func heading(_ label: String, in headers: [String], skipping taken: Set<Int> = [], byPrefix: Bool = true)
+        -> Int? {
+        let key = headingKey(label)
+        guard !key.isEmpty else { return nil }
+        let open = headers.indices.filter { !taken.contains($0) }
+        let keys = Dictionary(uniqueKeysWithValues: open.map { ($0, headingKey(headers[$0])) })
+        if let exact = open.first(where: { keys[$0] == key }) { return exact }
+        let bare = headingKey(label, droppingNotes: true)
+        if let noted = open.first(where: { headingKey(headers[$0], droppingNotes: true) == bare && !bare.isEmpty }) {
+            return noted
+        }
+        let starting = open.filter { keys[$0]?.hasPrefix(key) == true }
+        return byPrefix && key.count >= 2 && starting.count == 1 ? starting[0] : nil
+    }
+
+    private static func headingKey(_ text: String, droppingNotes: Bool = false) -> String {
+        var folded = text.folding(options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive], locale: nil)
+        if droppingNotes {
+            folded = folded.replacingOccurrences(of: #"\s*[(\[][^)\]]*[)\]]"#, with: "", options: .regularExpression)
+        }
+        return folded.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Rows written out with their headings, as `Heading: value` pairs, so
+    /// they read on their own.
+    static func labelled(_ rows: [[String]], headers: [String]) -> [String] {
+        rows.map { line in
+            line.enumerated().compactMap { column, value in
+                guard !value.isEmpty else { return nil }
+                let heading = column < headers.count ? headers[column] : ""
+                return heading.isEmpty ? CellAddress.columnName(column) + ": " + value : heading + ": " + value
+            }.joined(separator: ", ")
+        }
+    }
+
     /// Works a formula out against a workbook without changing it.
     static func evaluate(_ formula: String, sheet: Int, in workbook: Workbook) -> CellValue {
         let body = formula.hasPrefix("=") ? String(formula.dropFirst()) : formula
@@ -221,6 +347,71 @@ enum WorkbookAutomation {
         }
         workbook.recalculate()
         return row + 1
+    }
+
+    /// Adds a record to a sheet's list: above its totals row when it has
+    /// one, so the totals take it in, and inside a table that ends there.
+    /// Columns left empty whose row above holds a formula get that formula,
+    /// filled down. Returns the new row's one-based number.
+    static func addRecord(_ values: [String], sheet index: Int, in workbook: inout Workbook) throws -> Int {
+        let source = workbook.sheets[index]
+        let heading = headerRow(of: source)
+        let hasContent = source.cells.values.contains { !$0.isBlank }
+        let last = usedRange(of: source).end.row
+        var row = hasContent ? last + 1 : 0
+        if hasContent, let totals = totalsRow(in: source, last: last, below: heading) {
+            let snapshot = workbook
+            workbook.sheets[index].insertRows(1, at: totals)
+            workbook.chartsFollow(.insert(index: totals, count: 1), axis: .row, on: source.id, before: snapshot)
+            // Totals ending on the row above now end on the new one.
+            var moved = workbook.sheets[index].cells.filter { $0.key.row > totals && !($0.value.formula ?? "!").contains("!") }
+            FormulaReferenceShifter.apply(.insert(index: totals - 1, count: 1), axis: .row, to: &moved)
+            workbook.sheets[index].cells.merge(moved) { $1 }
+            row = totals
+        } else if hasContent {
+            try grow(&workbook.sheets[index], toReach: CellAddress(row: row, column: 0))
+            for table in workbook.sheets[index].tableFormats.indices
+            where workbook.sheets[index].tableFormats[table].range.end.row == last
+                && workbook.sheets[index].tableFormats[table].totalsRowCount == 0 {
+                workbook.sheets[index].tableFormats[table].range.end.row = row
+            }
+        }
+        let width = max(values.count, usedRange(of: workbook.sheets[index]).end.column + 1)
+        for column in 0..<width {
+            let address = CellAddress(row: row, column: column)
+            try grow(&workbook.sheets[index], toReach: address)
+            let existing = workbook.sheets[index][address]
+            let value = column < values.count ? values[column] : ""
+            if !value.isEmpty {
+                workbook.sheets[index][address] = CellInputParser.cell(from: value, replacing: existing)
+            } else if row - 1 > (heading ?? -1),
+                      let formula = workbook.sheets[index][CellAddress(row: row - 1, column: column)].formula {
+                var filled = existing
+                filled.formula = FormulaReferenceShifter.translated(formula, rowDelta: 1, columnDelta: 0)
+                filled.style = workbook.sheets[index][CellAddress(row: row - 1, column: column)].style
+                workbook.sheets[index][address] = filled
+            }
+        }
+        workbook.recalculate()
+        return row + 1
+    }
+
+    /// The row a list's totals sit on: a table's totals row, or a last row
+    /// that sums, counts or averages a range above it.
+    private static func totalsRow(in sheet: Worksheet, last: Int, below heading: Int?) -> Int? {
+        if let table = sheet.tableFormats.first(where: {
+            $0.totalsRowCount > 0 && $0.range.end.row == last && $0.range.start.row <= last
+        }) {
+            return table.range.end.row - table.totalsRowCount + 1
+        }
+        // With one record, a total over it would move rather than grow.
+        guard last - 2 > (heading ?? -1) else { return nil }
+        let aggregates = ["SUM(", "SUBTOTAL(", "AGGREGATE(", "AVERAGE(", "COUNT(", "COUNTA(", "MIN(", "MAX("]
+        let totals = sheet.cells.contains { address, cell in
+            guard address.row == last, let formula = cell.formula?.uppercased(), formula.contains(":") else { return false }
+            return aggregates.contains { formula.contains($0) }
+        }
+        return totals ? last : nil
     }
 
     /// Empties a range's cells, keeping their formatting.

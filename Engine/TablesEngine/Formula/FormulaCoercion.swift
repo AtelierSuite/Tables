@@ -232,9 +232,12 @@ public enum FormulaValueParser {
             working.removeFirst()
         }
         working = working.trimmingCharacters(in: .whitespaces)
-        if let first = working.first, "$€£¥".contains(first) {
-            working.removeFirst()
-            working = working.trimmingCharacters(in: .whitespaces)
+        if let body = YenNotation.body(of: Substring(working)), let counted = YenNotation.counted(body) {
+            return negative ? -counted : counted
+        }
+        if let body = YenNotation.body(of: Substring(working))
+            ?? working.first.flatMap({ "$€£".contains($0) ? Substring(working).dropFirst() : nil }) {
+            working = String(body).trimmingCharacters(in: .whitespaces)
             if working.hasPrefix("-") {
                 negative.toggle()
                 working.removeFirst()
@@ -349,8 +352,12 @@ public enum FormulaValueParser {
         return (hours * 3600 + minutes * 60 + seconds) / 86_400
     }
 
-    /// `2024-01-15`, `1/15/2024`, `15-Jan-2024`, `Jan 15, 2024`, `15 January 2024`, `1/15`.
+    /// `2024-01-15`, `1/15/2024`, `15-Jan-2024`, `Jan 15, 2024`, `15 January 2024`, `1/15`,
+    /// `2024年1月15日`, `1月15日`.
     public static func date(from raw: String, conventions: InputConventions = .user) -> Double? {
+        if let written = japaneseDate(raw.trimmingCharacters(in: .whitespaces)) {
+            return date(from: written, conventions: conventions)
+        }
         let text = raw.trimmingCharacters(in: .whitespaces).lowercased()
             .replacingOccurrences(of: ",", with: " ")
         let tokens = text.split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "/" || $0 == "." })
@@ -402,6 +409,21 @@ public enum FormulaValueParser {
             return nil
         }
         return FormulaDates.serial(year: resolvedYear, month: month, day: day)
+    }
+
+    /// A date written with 年, 月 and 日, as `yyyy-m-d`.
+    private static func japaneseDate(_ text: String) -> String? {
+        guard text.hasSuffix("日"), text.contains("月") else { return nil }
+        var rest = text.dropLast()
+        var year = FormulaDates.components(fromSerial: FormulaDates.today()).year
+        if let mark = rest.firstIndex(of: "年") {
+            guard let written = Int(rest[..<mark]), written >= 0 else { return nil }
+            year = written < 100 ? written + (written < 30 ? 2000 : 1900) : written
+            rest = rest[rest.index(after: mark)...]
+        }
+        guard let mark = rest.firstIndex(of: "月"), let month = Int(rest[..<mark]),
+              let day = Int(rest[rest.index(after: mark)...]), (1000...9999).contains(year) else { return nil }
+        return "\(year)-\(month)-\(day)"
     }
 }
 
@@ -500,5 +522,58 @@ public enum FormulaDates {
         let d = doy - (153 * mp + 2) / 5 + 1
         let m = mp < 10 ? mp + 3 : mp - 9
         return (m <= 2 ? y + 1 : y, m, d)
+    }
+}
+
+/// Yen as people write it: `¥2,400`, `￥2,400`, `2,400円`, `2,400 円`, `JPY 2,400`
+/// or `2,400 JPY`, and with 万 and 千 as in `2万4千円`.
+enum YenNotation {
+    /// The amount without its yen sign, character or code.
+    static func body(of text: Substring) -> Substring? {
+        if let first = text.first, first == "¥" || first == "￥" { return text.dropFirst().drop(while: \.isWhitespace) }
+        if text.hasSuffix("円") { return Substring(String(text.dropLast()).trimmingCharacters(in: .whitespaces)) }
+        if text.prefix(3).uppercased() == "JPY" {
+            return text.dropFirst(3).drop(while: \.isWhitespace)
+        }
+        if text.suffix(3).uppercased() == "JPY" {
+            return Substring(String(text.dropLast(3)).trimmingCharacters(in: .whitespaces))
+        }
+        return nil
+    }
+
+    /// An amount counted in 億, 万, 千 and 百, such as `2万4千` or `2.4万`.
+    static func counted(_ text: Substring) -> Double? {
+        guard text.contains(where: { "億万千百".contains($0) }), text.contains(where: { $0.isASCII && $0.isNumber })
+        else { return nil }
+        var total = 0.0
+        var section = 0.0
+        var digits = ""
+        for character in text {
+            if character.isASCII, character.isNumber || character == "." || character == "," {
+                digits.append(character)
+                continue
+            }
+            let unit: Double
+            switch character {
+            case "億": unit = 100_000_000
+            case "万": unit = 10_000
+            case "千": unit = 1_000
+            case "百": unit = 100
+            default: return nil
+            }
+            let written = digits.replacingOccurrences(of: ",", with: "")
+            guard written.isEmpty || Double(written) != nil else { return nil }
+            digits = ""
+            if unit >= 10_000 {
+                let count = section + (Double(written) ?? (section == 0 ? 1 : 0))
+                total += count * unit
+                section = 0
+            } else {
+                section += (Double(written) ?? 1) * unit
+            }
+        }
+        let rest = digits.replacingOccurrences(of: ",", with: "")
+        guard rest.isEmpty || Double(rest) != nil else { return nil }
+        return total + section + (Double(rest) ?? 0)
     }
 }

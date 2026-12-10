@@ -77,6 +77,172 @@ struct WorkbookAutomationTests {
         #expect(WorkbookAutomation.evaluate("SUM(1,2)", sheet: 0, in: workbook) == .number(3))
     }
 
+    @Test("Values said with their headings land under those columns")
+    func headings() throws {
+        var workbook = try sample()
+        let headers = WorkbookAutomation.headers(of: workbook.sheets[0])
+        #expect(headers == ["Item", "Qty", "Price"])
+        #expect(WorkbookAutomation.headerRow(of: workbook.sheets[1]) == nil)
+        #expect(WorkbookAutomation.rowValues(for: ["price: 9", "Item = Cap"], headers: headers) == ["Cap", "", "9"])
+        #expect(WorkbookAutomation.rowValues(for: ["Price: 9", "Cap", "1"], headers: headers) == ["Cap", "1", "9"])
+        // A colon in a value isn't a heading unless it names one.
+        #expect(WorkbookAutomation.rowValues(for: ["12:30", "Qty: 2"], headers: headers) == ["12:30", "2"])
+        #expect(WorkbookAutomation.rowValues(for: ["a", "b"], headers: []) == ["a", "b"])
+        #expect(WorkbookAutomation.rowValues(for: ["金額：2400円", "品目＝タクシー"], headers: ["品目", "金額"])
+                == ["タクシー", "2400円"])
+        let noted = ["Date", "Amount (¥)", "金額（税込）", "Category", "Cost centre"]
+        #expect(WorkbookAutomation.heading("amount", in: noted) == 1)
+        #expect(WorkbookAutomation.heading("ＡＭＯＵＮＴ (¥)", in: noted) == 1)
+        #expect(WorkbookAutomation.heading("金額", in: noted) == 2)
+        #expect(WorkbookAutomation.heading("Cat", in: noted) == 3)
+        #expect(WorkbookAutomation.heading("C", in: noted) == nil)
+        #expect(WorkbookAutomation.heading("Co", in: noted) == 4)
+        #expect(WorkbookAutomation.heading("Amount", in: noted, skipping: [1]) == nil)
+        #expect(try WorkbookAutomation.column("amount (¥)", headers: noted) == 1)
+        #expect(try WorkbookAutomation.column("Ca", headers: noted) == CellAddress.columnIndex("CA"))
+        #expect(WorkbookAutomation.rowValues(for: ["Amount: 2400", "Date: 2026-12-10"], headers: noted)
+                == ["2026-12-10", "2400"])
+        #expect(try WorkbookAutomation.column("price", headers: headers) == 2)
+        #expect(try WorkbookAutomation.column("B", headers: headers) == 1)
+
+        try WorkbookAutomation.appendRow(
+            WorkbookAutomation.rowValues(for: ["Price: 9", "Item: Cap"], headers: headers), sheet: 0, in: &workbook)
+        let sales = workbook.sheets[0]
+        let found = WorkbookAutomation.matchingRows(
+            where: 0, matches: "<>Pen", in: sales, below: WorkbookAutomation.headerRow(of: sales))
+        #expect(found == [2, 3, 4])
+        #expect(WorkbookAutomation.labelled(found.map { row in (0..<3).map {
+            WorkbookAutomation.displayText(of: sales[CellAddress(row: row, column: $0)]) } }, headers: headers)
+                == ["Item: Ink, Qty: 3, Price: 5", "Item: Pad, Qty: 7, Price: 4", "Item: Cap, Price: 9"])
+        #expect(WorkbookAutomation.described(row: 4, in: sales, headers: headers).hasSuffix("— Item (A): Cap, Price (C): 9"))
+
+        let taxi = try WorkbookAutomation.appendRow(
+            WorkbookAutomation.rowValues(for: ["Item: Taxi", "Price: ¥2,400"], headers: headers), sheet: 0, in: &workbook)
+        #expect(CellFormatter.displayText(for: workbook.sheets[0][CellAddress(row: taxi - 1, column: 2)]) == "¥2,400")
+    }
+
+    @Test("A record goes above the totals and takes the formulas of the row above")
+    func addRecord() throws {
+        var sheet = Worksheet(name: "Expenses")
+        let rows: [[String]] = [["Item", "Amount", "Double"], ["Taxi", "100"], ["Lunch", "200"], ["Total"]]
+        for (row, line) in rows.enumerated() {
+            for (column, text) in line.enumerated() {
+                sheet[CellAddress(row: row, column: column)] = CellInputParser.cell(from: text, inheriting: .default)
+            }
+        }
+        sheet[CellAddress(a1: "C2")!] = Cell(value: .empty, formula: "B2*2")
+        sheet[CellAddress(a1: "C3")!] = Cell(value: .empty, formula: "B3*2")
+        sheet[CellAddress(a1: "B4")!] = Cell(value: .empty, formula: "SUM(B2:B3)")
+        var workbook = Workbook(sheets: [sheet])
+        workbook.recalculate()
+
+        #expect(try WorkbookAutomation.addRecord(["Bus", "50"], sheet: 0, in: &workbook) == 4)
+        let saved = workbook.sheets[0]
+        #expect(saved[CellAddress(a1: "A4")!].value == .text("Bus"))
+        #expect(saved[CellAddress(a1: "C4")!].formula == "B4*2")
+        #expect(saved[CellAddress(a1: "C4")!].value == .number(100))
+        #expect(saved[CellAddress(a1: "A5")!].value == .text("Total"))
+        #expect(saved[CellAddress(a1: "B5")!].formula == "SUM(B2:B4)")
+        #expect(saved[CellAddress(a1: "B5")!].value == .number(350))
+
+        var plain = try sample()
+        #expect(try WorkbookAutomation.addRecord(["Cap", "1", "9"], sheet: 0, in: &plain) == 5)
+    }
+
+    @Test("A title above the headings isn't taken for them")
+    func titledSheet() throws {
+        var sheet = Worksheet(name: "Expenses")
+        for (reference, text) in [("A1", "Expenses 2026"), ("A3", "Item"), ("B3", "Amount"), ("A4", "Taxi"), ("A5", "Lunch")] {
+            sheet[CellAddress(a1: reference)!] = Cell(value: .text(text))
+        }
+        sheet[CellAddress(a1: "B4")!] = Cell(value: .number(2400))
+        sheet[CellAddress(a1: "B5")!] = Cell(value: .number(900))
+        #expect(WorkbookAutomation.headerRow(of: sheet) == 2)
+        #expect(WorkbookAutomation.headers(of: sheet) == ["Item", "Amount"])
+        #expect(WorkbookAutomation.matchingRows(where: 1, matches: ">0", in: sheet, below: 2) == [3, 4])
+        var single = Worksheet(name: "List")
+        single[CellAddress(a1: "A1")!] = Cell(value: .text("Names"))
+        single[CellAddress(a1: "A2")!] = Cell(value: .text("Kei"))
+        #expect(WorkbookAutomation.headerRow(of: single) == 0)
+    }
+
+    @Test("A spreadsheet file is changed and saved in place")
+    func spreadsheetFile() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("Expenses.xlsx")
+        try XLSXWriter.data(from: try sample()).write(to: url)
+
+        let record = try #require(SpreadsheetLibrary.record(for: try sample(), at: url))
+        #expect(record.name == "Expenses")
+        #expect(record.sheets.first == SpreadsheetLibrary.Sheet(name: "Sales", headers: ["Item", "Qty", "Price"]))
+        let entity = SpreadsheetEntity(record)
+        #expect(entity.headers == ["Sales: Item, Qty, Price"])
+
+        let row = try SpreadsheetLibrary.change(entity) { book in
+            try WorkbookAutomation.appendRow(["Cap", "1", "9"], sheet: 0, in: &book)
+        }
+        #expect(row == 5)
+        let saved = try SpreadsheetLibrary.open(entity).workbook
+        #expect(saved.sheets[0][CellAddress(a1: "A5")!].value == .text("Cap"))
+        #expect(saved.sheets.map(\.name) == ["Sales", "Notes"])
+    }
+
+    @Test("A renamed spreadsheet keeps one record, and an unchanged one isn't stored again")
+    func renamedSpreadsheet() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("Budget.xlsx")
+        let workbook = try sample()
+        try XLSXWriter.data(from: workbook).write(to: url)
+        let record = try #require(SpreadsheetLibrary.record(for: workbook, at: url))
+        #expect(SpreadsheetLibrary.store(record))
+        #expect(!SpreadsheetLibrary.store(record))
+
+        let renamed = folder.appendingPathComponent("Budget 2026.xlsx")
+        try FileManager.default.moveItem(at: url, to: renamed)
+        let found = try #require(SpreadsheetLibrary.location(of: SpreadsheetEntity(record)))
+        let id = SpreadsheetLibrary.identifier(for: renamed)
+        #expect(SpreadsheetLibrary.identifier(for: found) == id)
+        let records = SpreadsheetLibrary.records
+        #expect(records.contains { $0.id == id && $0.name == "Budget 2026" })
+        #expect(!records.contains { $0.id == record.id })
+    }
+
+    @Test("With no spreadsheet on screen, an action asks which one to use")
+    func noFallback() throws {
+        struct Asked: Error {}
+        let url = URL(fileURLWithPath: "/tmp/Siri-\(UUID().uuidString).xlsx")
+        SpreadsheetLibrary.makeCurrent(url)
+        SpreadsheetLibrary.resignCurrent(url)
+        #expect(SpreadsheetLibrary.current == nil)
+        #expect(throws: Asked.self) { try SpreadsheetLibrary.target(nil, else: Asked()) }
+    }
+
+    @Test("Here means the sheet showing in the spreadsheet on screen")
+    func showingSheet() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("Expenses.xlsx")
+        let workbook = try sample()
+        try XLSXWriter.data(from: workbook).write(to: url)
+        let entity = SpreadsheetEntity(try #require(SpreadsheetLibrary.record(for: workbook, at: url)))
+        defer { SpreadsheetLibrary.resignCurrent(url) }
+
+        SpreadsheetLibrary.makeCurrent(url, showing: "Sales")
+        SpreadsheetLibrary.show("Notes", in: url)
+        #expect(SpreadsheetLibrary.sheet(nil, in: entity, of: workbook) == "Notes")
+        #expect(SpreadsheetLibrary.sheet("Sales", in: entity, of: workbook) == "Sales")
+        SpreadsheetLibrary.show("Gone", in: url)
+        #expect(SpreadsheetLibrary.sheet(nil, in: entity, of: workbook) == nil)
+        SpreadsheetLibrary.resignCurrent(url)
+        SpreadsheetLibrary.show("Notes", in: url)
+        #expect(SpreadsheetLibrary.sheet(nil, in: entity, of: workbook) == nil)
+    }
+
     @Test("The last row counts values and formulas, not formatting, and is 0 when empty")
     func lastRow() throws {
         var workbook = try sample()

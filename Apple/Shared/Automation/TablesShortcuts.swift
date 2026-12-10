@@ -5,6 +5,30 @@ import TablesEngine
 struct TablesShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
+            intent: AddSpreadsheetRowIntent(),
+            phrases: [
+                "Add a row to \(\.$spreadsheet) in \(.applicationName)",
+                "Add a row in \(.applicationName)",
+            ],
+            shortTitle: "Intent.AddRow.Title",
+            systemImageName: "text.append"
+        )
+        AppShortcut(
+            intent: FindSpreadsheetRowsIntent(),
+            phrases: [
+                "Find rows in \(\.$spreadsheet) with \(.applicationName)",
+                "Find rows in \(.applicationName)",
+            ],
+            shortTitle: "Intent.FindInSpreadsheet.Title",
+            systemImageName: "magnifyingglass"
+        )
+        AppShortcut(
+            intent: OpenSpreadsheetIntent(),
+            phrases: ["Open \(\.$target) in \(.applicationName)"],
+            shortTitle: "Intent.OpenSpreadsheet.Title",
+            systemImageName: "tablecells"
+        )
+        AppShortcut(
             intent: EvaluateFormulaIntent(),
             phrases: ["Calculate a formula with \(.applicationName)", "Work out a formula in \(.applicationName)"],
             shortTitle: "Intent.Evaluate.Title",

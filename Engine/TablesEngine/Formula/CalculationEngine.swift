@@ -1113,10 +1113,15 @@ public enum CellInputParser {
         if working.hasSuffix("%") {
             working = working.dropLast()
             impliedFormat = NumberFormatPreset.percent.code
-        } else if let first = working.first, "$€£¥".contains(first) {
-            // A leading currency symbol implies currency formatting.
+        } else if let yen = YenNotation.body(of: working) {
+            if let counted = YenNotation.counted(yen) {
+                return ParsedNumber(value: sign == "-" ? -counted : counted, impliedFormat: yenFormat)
+            }
+            working = yen
+            impliedFormat = yenFormat
+        } else if let first = working.first, let format = currencyFormats[first] {
             working = working.dropFirst()
-            impliedFormat = NumberFormatPreset.currency.code
+            impliedFormat = format
         }
         let reading = plainDecimal(working, decimalComma: conventions.decimalComma)
             ?? (conventions.acceptsDecimalComma ? plainDecimal(working, decimalComma: true) : nil)
@@ -1128,6 +1133,14 @@ public enum CellInputParser {
         if impliedFormat == nil, grouped { impliedFormat = NumberFormatPreset.thousands.code }
         return ParsedNumber(value: value, impliedFormat: impliedFormat)
     }
+
+    private static let yenFormat = "\"¥\"#,##0"
+
+    private static let currencyFormats: [Character: String] = [
+        "$": NumberFormatPreset.currency.code,
+        "€": "\"€\"#,##0.00",
+        "£": "\"£\"#,##0.00",
+    ]
 
     /// Accepts only plain decimal notation, so `inf`, `nan` and `0x10` stay
     /// text, and reads a group separator only between groups of three digits.

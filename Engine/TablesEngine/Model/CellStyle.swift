@@ -558,6 +558,16 @@ public enum NumberFormatPreset: String, CaseIterable, Identifiable, Sendable {
     public static func preset(forCode code: String) -> NumberFormatPreset? {
         allCases.first { $0.code == code }
     }
+
+    /// The preset a code is, counting currency in another symbol, such as
+    /// `"€"#,##0.00` or `"¥"#,##0`, as Currency.
+    public static func preset(matching code: String) -> NumberFormatPreset? {
+        if let exact = preset(forCode: code) { return exact }
+        let isCurrency = ["€", "£", "¥", "￥"].contains { symbol in
+            code == "\"\(symbol)\"#,##0" || code == "\"\(symbol)\"#,##0.00"
+        }
+        return isCurrency ? .currency : nil
+    }
 }
 
 extension Color {

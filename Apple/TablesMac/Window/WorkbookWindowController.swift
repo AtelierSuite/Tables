@@ -1,3 +1,4 @@
+import AppIntents
 import AppKit
 import SwiftUI
 import TablesEngine
@@ -20,6 +21,7 @@ final class WorkbookWindowController: NSWindowController, NSWindowDelegate {
     /// whole of it is one step on the document's stack.
     let textUndoManager = UndoManager()
     private var observer: NSObjectProtocol?
+    private var resignObserver: NSObjectProtocol?
 
     init() {
         let window = NSWindow(
@@ -57,6 +59,14 @@ final class WorkbookWindowController: NSWindowController, NSWindowDelegate {
             ) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refresh() }
             }
+            if resignObserver == nil {
+                resignObserver = NotificationCenter.default.addObserver(
+                    forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.rememberSpreadsheet(isCurrent: nil) }
+                }
+            }
+            rememberSpreadsheet(isCurrent: nil)
             refresh()
             window?.initialFirstResponder = workbookViewController.grid
             window?.makeFirstResponder(workbookViewController.grid)
@@ -65,11 +75,36 @@ final class WorkbookWindowController: NSWindowController, NSWindowDelegate {
 
     /// The sheet takes the keyboard whenever nothing else in the window has it.
     func windowDidBecomeKey(_ notification: Notification) {
+        if let document = document as? WorkbookDocument, let url = document.fileURL, !document.file.isLocked {
+            window?.contentView?.appEntityIdentifier = SpreadsheetLibrary.entityIdentifier(for: url)
+            SpreadsheetLibrary.makeCurrent(url, showing: document.activeSheet.name)
+        }
         guard let window, window.firstResponder === window else { return }
         window.makeFirstResponder(workbookViewController.grid)
     }
 
+    func windowWillClose(_ notification: Notification) {
+        rememberSpreadsheet(isCurrent: false)
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        if let url = (document as? NSDocument)?.fileURL { SpreadsheetLibrary.resignCurrent(url) }
+    }
+
+    /// Siri takes the workbook in front as the one a request is about, and
+    /// finds the others by name, sheet or heading. They're read when a
+    /// workbook opens, closes, or Tables goes to the background.
+    private func rememberSpreadsheet(isCurrent: Bool?) {
+        guard let document = document as? WorkbookDocument, let url = document.fileURL,
+              !document.file.isLocked else { return }
+        window?.contentView?.appEntityIdentifier = SpreadsheetLibrary.entityIdentifier(for: url)
+        SpreadsheetLibrary.remember(document.workbook, at: url, isCurrent: isCurrent, showing: document.activeSheet.name)
+    }
+
     private func refresh() {
+        if window?.isKeyWindow == true, let document = document as? WorkbookDocument, let url = document.fileURL {
+            SpreadsheetLibrary.show(document.activeSheet.name, in: url)
+        }
         workbookViewController.refresh()
         toolbarController?.refresh()
         hostedWorkbook?.refresh()

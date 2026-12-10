@@ -191,6 +191,50 @@ struct CellInputTests {
         #expect(currency.style.numberFormat == NumberFormatPreset.currency.code)
     }
 
+    @Test("Yen amounts keep the yen symbol and no minor unit")
+    func yen() {
+        for input in ["¥2,400", "￥2,400", "2,400円", "JPY 2,400", "2400 JPY", "2,400 円", "¥ 2,400", "2千4百円"] {
+            let cell = CellInputParser.cell(from: input, inheriting: .default)
+            #expect(cell.value == .number(2400), "\(input)")
+            #expect(CellFormatter.displayText(for: cell) == "¥2,400", "\(input)")
+        }
+        #expect(CellInputParser.cell(from: "-¥500", inheriting: .default).value == .number(-500))
+        #expect(CellFormatter.displayText(for: CellInputParser.cell(from: "€12.5", inheriting: .default)) == "€12.50")
+        #expect(CellInputParser.cell(from: "JPY", inheriting: .default).value == .text("JPY"))
+        for input in ["¥2,400", "€12.5", "£3", "$4"] {
+            let format = CellInputParser.cell(from: input, inheriting: .default).style.numberFormat
+            #expect(NumberFormatPreset.preset(matching: format) == .currency, "\(input)")
+        }
+        #expect(NumberFormatPreset.preset(matching: "0.00") == .numberTwoPlaces)
+        #expect(NumberFormatPreset.preset(matching: "\"kg\"#,##0") == nil)
+    }
+
+    @Test("Conditions and formulas read yen as typed input does")
+    func yenInCriteria() {
+        for text in ["¥2,400", "￥2,400", "2,400円", "JPY 2,400", "-¥2,400"] {
+            #expect(FormulaValueParser.number(from: text).map(abs) == 2400, "\(text)")
+        }
+        #expect(FormulaCriterion(.text(">2,000円")).matches(.number(2400)))
+        #expect(FormulaValueParser.number(from: "2万4千円") == 24_000)
+        #expect(FormulaValueParser.number(from: "1億2000万円") == 120_000_000)
+        #expect(CellInputParser.cell(from: "2.4万円", inheriting: .default).value == .number(24_000))
+        #expect(CellInputParser.cell(from: "万円", inheriting: .default).value == .text("万円"))
+        #expect(CellInputParser.cell(from: "2万4千", inheriting: .default).value == .text("2万4千"))
+        #expect(CellInputParser.cell(from: "万歳円", inheriting: .default).value == .text("万歳円"))
+        #expect(!FormulaCriterion(.text(">￥3,000")).matches(.number(2400)))
+    }
+
+    @Test("Dates written with 年, 月 and 日 are dates")
+    func japaneseDates() {
+        let full = CellInputParser.cell(from: "2026年12月10日", inheriting: .default)
+        #expect(full.value == .number(FormulaDates.serial(year: 2026, month: 12, day: 10)))
+        #expect(CellFormatter.isDateFormat(full.style.numberFormat))
+        let year = FormulaDates.components(fromSerial: FormulaDates.today()).year
+        #expect(CellInputParser.cell(from: "1月5日", inheriting: .default).value
+                == .number(FormulaDates.serial(year: year, month: 1, day: 5)))
+        #expect(CellInputParser.cell(from: "2026年2月30日", inheriting: .default).value == .text("2026年2月30日"))
+    }
+
     @Test("Text-formatted cells never coerce")
     func textFormatWins() {
         var style = CellStyle.default

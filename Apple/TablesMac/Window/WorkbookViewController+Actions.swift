@@ -799,7 +799,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         case #selector(alignVertically(_:)):
             menuItem.state = style.verticalAlignment.rawValue == representedString(menuItem) ? .on : .off
         case #selector(setNumberFormat(_:)):
-            let preset = NumberFormatPreset.preset(forCode: style.numberFormat)
+            let preset = NumberFormatPreset.preset(matching: style.numberFormat)
             menuItem.state = preset?.rawValue == representedString(menuItem) ? .on : .off
         case #selector(toggleSheetProtection(_:)):
             menuItem.title = String(localized: sheet.isProtected ? "Protection.UnprotectSheet" : "Protection.ProtectSheet")
