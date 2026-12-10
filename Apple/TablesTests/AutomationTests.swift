@@ -99,6 +99,29 @@ struct WorkbookAutomationTests {
                 == ["Item: Ink, Qty: 3, Price: 5", "Item: Pad, Qty: 7, Price: 4", "Item: Cap, Price: 9"])
     }
 
+    @Test("A spreadsheet file is changed and saved in place")
+    func spreadsheetFile() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("Expenses.xlsx")
+        try XLSXWriter.data(from: try sample()).write(to: url)
+
+        let record = try #require(SpreadsheetLibrary.record(for: try sample(), at: url))
+        #expect(record.name == "Expenses")
+        #expect(record.sheets.first == SpreadsheetLibrary.Sheet(name: "Sales", headers: ["Item", "Qty", "Price"]))
+        let entity = SpreadsheetEntity(record)
+        #expect(entity.headers == ["Sales: Item, Qty, Price"])
+
+        let row = try SpreadsheetLibrary.change(entity) { book in
+            try WorkbookAutomation.appendRow(["Cap", "1", "9"], sheet: 0, in: &book)
+        }
+        #expect(row == 5)
+        let saved = try SpreadsheetLibrary.open(entity).workbook
+        #expect(saved.sheets[0][CellAddress(a1: "A5")!].value == .text("Cap"))
+        #expect(saved.sheets.map(\.name) == ["Sales", "Notes"])
+    }
+
     @Test("The last row counts values and formulas, not formatting, and is 0 when empty")
     func lastRow() throws {
         var workbook = try sample()

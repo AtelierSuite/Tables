@@ -1,0 +1,242 @@
+import AppIntents
+import Foundation
+import TablesEngine
+
+// Actions on a spreadsheet file, for Siri and Spotlight: each reads the file,
+// saves any change straight back to it, and works on the spreadsheet on
+// screen when none is named.
+
+struct AddSpreadsheetRowIntent: AppIntent {
+    static let title: LocalizedStringResource = "Intent.AddRow.Title"
+    static let description = IntentDescription("Intent.AddRow.Description")
+
+    @Parameter(title: "Intent.Parameter.Spreadsheet", description: "Intent.Parameter.Spreadsheet.Description")
+    var spreadsheet: SpreadsheetEntity?
+
+    @Parameter(title: "Intent.Parameter.Values", description: "Intent.Parameter.Entries.Description")
+    var entries: [String]
+
+    @Parameter(title: "Intent.Parameter.Sheet", description: "Intent.Parameter.Sheet.Description")
+    var sheet: String?
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Intent.AddRow.Summary \(\.$entries) \(\.$spreadsheet)") {
+            \.$sheet
+        }
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        let target = try SpreadsheetLibrary.target(spreadsheet)
+        let (row, line) = try SpreadsheetLibrary.change(target, sheet: sheet) { book -> (Int, String) in
+            let index = try WorkbookAutomation.sheetIndex(sheet, in: book)
+            let headers = WorkbookAutomation.headers(of: book.sheets[index])
+            let values = WorkbookAutomation.rowValues(for: entries, headers: headers)
+            let row = try WorkbookAutomation.appendRow(values, sheet: index, in: &book)
+            return (row, WorkbookAutomation.labelled([values], headers: headers).first ?? "")
+        }
+        return .result(value: line, dialog: "Intent.AddRow.Done \(row) \(target.name)")
+    }
+}
+
+struct FindSpreadsheetRowsIntent: AppIntent {
+    static let title: LocalizedStringResource = "Intent.FindInSpreadsheet.Title"
+    static let description = IntentDescription("Intent.FindInSpreadsheet.Description")
+
+    @Parameter(title: "Intent.Parameter.Spreadsheet", description: "Intent.Parameter.Spreadsheet.Description")
+    var spreadsheet: SpreadsheetEntity?
+
+    @Parameter(title: "Intent.Parameter.Column", description: "Intent.Parameter.HeadingColumn.Description")
+    var column: String
+
+    @Parameter(title: "Intent.Parameter.Condition", description: "Intent.Parameter.Condition.Description")
+    var condition: String
+
+    @Parameter(title: "Intent.Parameter.Sheet", description: "Intent.Parameter.Sheet.Description")
+    var sheet: String?
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Intent.FindInSpreadsheet.Summary \(\.$column) \(\.$condition) \(\.$spreadsheet)") {
+            \.$sheet
+        }
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<[String]> {
+        let book = try SpreadsheetLibrary.open(try SpreadsheetLibrary.target(spreadsheet)).workbook
+        let index = try WorkbookAutomation.sheetIndex(sheet, in: book)
+        let source = book.sheets[index]
+        let headers = WorkbookAutomation.headers(of: source)
+        let rows = WorkbookAutomation.findRows(
+            where: try WorkbookAutomation.column(column, headers: headers), matches: condition, sheet: index, in: book,
+            skipping: WorkbookAutomation.headerRow(of: source))
+        return .result(value: WorkbookAutomation.labelled(rows, headers: headers))
+    }
+}
+
+struct ReadSpreadsheetIntent: AppIntent {
+    static let title: LocalizedStringResource = "Intent.ReadSpreadsheet.Title"
+    static let description = IntentDescription("Intent.ReadSpreadsheet.Description")
+
+    static let rowLimit = 500
+
+    @Parameter(title: "Intent.Parameter.Spreadsheet", description: "Intent.Parameter.Spreadsheet.Description")
+    var spreadsheet: SpreadsheetEntity?
+
+    @Parameter(title: "Intent.Parameter.Sheet", description: "Intent.Parameter.Sheet.Description")
+    var sheet: String?
+
+    @Parameter(title: "Intent.Parameter.Range", description: "Intent.Parameter.Range.Description")
+    var range: String?
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Intent.ReadSpreadsheet.Summary \(\.$spreadsheet)") {
+            \.$sheet
+            \.$range
+        }
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        let book = try SpreadsheetLibrary.open(try SpreadsheetLibrary.target(spreadsheet)).workbook
+        let index = try WorkbookAutomation.sheetIndex(sheet, in: book)
+        let source = book.sheets[index]
+        let trimmed = range?.trimmingCharacters(in: .whitespaces) ?? ""
+        var box = trimmed.isEmpty ? WorkbookAutomation.usedRange(of: source)
+            : try WorkbookAutomation.range(trimmed, in: source)
+        box.end.row = min(box.end.row, box.start.row + Self.rowLimit - 1)
+        var copy = Worksheet(name: source.name)
+        for (row, line) in WorkbookAutomation.rows(box, sheet: index, in: book).enumerated() {
+            for (column, text) in line.enumerated() where !text.isEmpty {
+                copy[CellAddress(row: row, column: column)] = Cell(value: .text(text))
+            }
+        }
+        copy.rowCount = box.rowRange.count
+        copy.columnCount = box.columnRange.count
+        return .result(value: CSVCodec.text(of: CSVCodec.data(from: copy)))
+    }
+}
+
+struct SetSpreadsheetCellIntent: AppIntent {
+    static let title: LocalizedStringResource = "Intent.SetSpreadsheetCell.Title"
+    static let description = IntentDescription("Intent.SetSpreadsheetCell.Description")
+
+    @Parameter(title: "Intent.Parameter.Spreadsheet", description: "Intent.Parameter.Spreadsheet.Description")
+    var spreadsheet: SpreadsheetEntity?
+
+    @Parameter(title: "Intent.Parameter.Cell", description: "Intent.Parameter.Cell.Description")
+    var cell: String
+
+    @Parameter(title: "Intent.Parameter.Value", description: "Intent.Parameter.Value.Description")
+    var value: String
+
+    @Parameter(title: "Intent.Parameter.Sheet", description: "Intent.Parameter.Sheet.Description")
+    var sheet: String?
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Intent.SetSpreadsheetCell.Summary \(\.$cell) \(\.$value) \(\.$spreadsheet)") {
+            \.$sheet
+        }
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        let target = try SpreadsheetLibrary.target(spreadsheet)
+        let shown = try SpreadsheetLibrary.change(target, sheet: sheet) { book -> String in
+            let index = try WorkbookAutomation.sheetIndex(sheet, in: book)
+            let address = try WorkbookAutomation.address(cell)
+            try WorkbookAutomation.setCell(value, at: address, sheet: index, in: &book)
+            return WorkbookAutomation.displayText(of: WorkbookAutomation.cell(at: address, sheet: index, in: book))
+        }
+        return .result(value: shown)
+    }
+}
+
+struct CalculateInSpreadsheetIntent: AppIntent {
+    static let title: LocalizedStringResource = "Intent.CalculateInSpreadsheet.Title"
+    static let description = IntentDescription("Intent.CalculateInSpreadsheet.Description")
+
+    @Parameter(title: "Intent.Parameter.Formula", description: "Intent.Parameter.Formula.Description")
+    var formula: String
+
+    @Parameter(title: "Intent.Parameter.Spreadsheet", description: "Intent.Parameter.Spreadsheet.Description")
+    var spreadsheet: SpreadsheetEntity?
+
+    @Parameter(title: "Intent.Parameter.Sheet", description: "Intent.Parameter.Sheet.Description")
+    var sheet: String?
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Intent.CalculateInSpreadsheet.Summary \(\.$formula) \(\.$spreadsheet)") {
+            \.$sheet
+        }
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        let book = try SpreadsheetLibrary.open(try SpreadsheetLibrary.target(spreadsheet)).workbook
+        let index = try WorkbookAutomation.sheetIndex(sheet, in: book)
+        return .result(value: WorkbookAutomation.evaluate(formula, sheet: index, in: book).stringValue)
+    }
+}
+
+struct ExportSpreadsheetIntent: AppIntent {
+    static let title: LocalizedStringResource = "Intent.ExportSpreadsheet.Title"
+    static let description = IntentDescription("Intent.ExportSpreadsheet.Description")
+
+    @Parameter(title: "Intent.Parameter.Spreadsheet", description: "Intent.Parameter.Spreadsheet.Description")
+    var spreadsheet: SpreadsheetEntity?
+
+    @Parameter(title: "Intent.Parameter.Format", description: "Intent.Parameter.Format.Description", default: .csv)
+    var format: WorkbookFileFormat
+
+    @Parameter(title: "Intent.Parameter.Sheet", description: "Intent.Parameter.Sheet.Description")
+    var sheet: String?
+
+    @Parameter(title: "Intent.Parameter.Range", description: "Intent.Parameter.Range.Description")
+    var range: String?
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Intent.ExportSpreadsheet.Summary \(\.$spreadsheet) \(\.$format)") {
+            \.$sheet
+            \.$range
+        }
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> {
+        let target = try SpreadsheetLibrary.target(spreadsheet)
+        var book = try SpreadsheetLibrary.open(target).workbook
+        let index = try WorkbookAutomation.sheetIndex(sheet, in: book)
+        let trimmed = range?.trimmingCharacters(in: .whitespaces) ?? ""
+        var name = target.name
+        if !trimmed.isEmpty {
+            // Just the range, as a sheet of its own.
+            let source = book.sheets[index]
+            let box = try WorkbookAutomation.range(trimmed, in: source)
+            var copy = Worksheet(name: source.name)
+            for row in box.rowRange {
+                for column in box.columnRange {
+                    copy[CellAddress(row: row - box.start.row, column: column - box.start.column)] =
+                        source[CellAddress(row: row, column: column)]
+                }
+            }
+            copy.rowCount = box.rowRange.count
+            copy.columnCount = box.columnRange.count
+            book = Workbook(sheets: [copy])
+            name += " " + box.a1
+        }
+        let sheetName = trimmed.isEmpty ? book.sheets[index].name : nil
+        let data = try WorkbookAutomation.write(book, as: format.format, sheet: sheetName)
+        return .result(value: IntentFile(data: data, filename: name + "." + format.format.fileExtension,
+                                         type: format.format.type))
+    }
+}
+
+struct OpenSpreadsheetIntent: OpenIntent {
+    static let title: LocalizedStringResource = "Intent.OpenSpreadsheet.Title"
+    static let description = IntentDescription("Intent.OpenSpreadsheet.Description")
+
+    @Parameter(title: "Intent.Parameter.Spreadsheet", description: "Intent.Parameter.Spreadsheet.Description")
+    var target: SpreadsheetEntity
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        guard let url = target.url else { throw SpreadsheetLibrary.Failure.unreachable(target.name) }
+        try await WorkbookOpener.open(url)
+        return .result()
+    }
+}

@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import TablesEngine
 import TablesMacros
@@ -32,6 +33,7 @@ struct WorkbookView: View {
     /// written back in place of the change as made.
     @State private var pendingReconciliation: Workbook?
     @Environment(\.undoManager) private var undoManager
+    @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
@@ -200,6 +202,12 @@ struct WorkbookView: View {
             attachHistory()
         }
         .onChange(of: undoManager) { _, _ in attachHistory() }
+        // Siri takes the workbook in front as the one a request is about.
+        .appEntityIdentifier(fileURL.map(SpreadsheetLibrary.entityIdentifier(for:)))
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { rememberSpreadsheet(isCurrent: true) }
+        }
+        .onDisappear { rememberSpreadsheet(isCurrent: false) }
         .onChange(of: document.workbook) { old, new in record(from: old, to: new) }
         .onChange(of: state.activeSheetID) { _, _ in
             // CSV holds one sheet; export whichever one the user is looking at.
@@ -467,6 +475,11 @@ struct WorkbookView: View {
 
     /// Saves the workbook of a document Tables only reads beside it, leaving
     /// the document itself as it is.
+    private func rememberSpreadsheet(isCurrent: Bool) {
+        guard let fileURL, !document.isLocked else { return }
+        SpreadsheetLibrary.remember(document.workbook, at: fileURL, isCurrent: isCurrent)
+    }
+
     private func saveCopy(besideFileAt fileURL: URL) {
         state.commitEditing(in: &document.workbook, then: nil)
         let workbook = document.workbook

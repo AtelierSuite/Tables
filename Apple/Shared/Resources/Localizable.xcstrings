@@ -957,6 +957,41 @@
         }
       }
     },
+    "Automation.Error.NoSpreadsheet" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No spreadsheet is open. Open one in Tables, or say which spreadsheet to use."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スプレッドシートが開いていません。Tables で開くか、使用するスプレッドシートを指定してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "열려 있는 스프레드시트가 없습니다. Tables에서 열거나 사용할 스프레드시트를 지정하십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有打开的电子表格。请在 Tables 中打开一个，或指定要使用的电子表格。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有開啟的試算表。請在 Tables 中開啟一個，或指定要使用的試算表。"
+          }
+        }
+      }
+    },
     "Automation.Error.NoWorkbooks" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1027,6 +1062,41 @@
         }
       }
     },
+    "Automation.Error.ReadOnly" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” can only be read. Open it in Tables and save it as a workbook to change it."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」は読み取り専用です。変更するには、Tables で開いてブックとして保存してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "'%@'은(는) 읽기만 가능합니다. 변경하려면 Tables에서 열어 통합 문서로 저장하십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”只能读取。如要更改，请在 Tables 中打开并存储为工作簿。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」只能讀取。如要變更，請在 Tables 中開啟並儲存為活頁簿。"
+          }
+        }
+      }
+    },
     "Automation.Error.SheetNotFound" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1058,6 +1128,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "沒有名為「%@」的工作表。"
+          }
+        }
+      }
+    },
+    "Automation.Error.Unreachable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” can't be reached. Open it in Tables once, then try again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」にアクセスできません。一度 Tables で開いてから、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "'%@'에 접근할 수 없습니다. Tables에서 한 번 연 다음 다시 시도하십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法访问“%@”。请先在 Tables 中打开一次，然后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法存取「%@」。請先在 Tables 中開啟一次，然後再試一次。"
           }
         }
       }
@@ -19610,6 +19715,146 @@
         }
       }
     },
+    "Intent.AddRow.Description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adds a row below the last one in a spreadsheet and saves it, placing each value under the column whose heading it names."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スプレッドシートの最後の行の下に行を追加して保存します。値は見出しで指定した列に入ります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스프레드시트의 마지막 행 아래에 행을 추가하고 저장합니다. 각 값은 지정한 머리글의 열에 들어갑니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在电子表格最后一行下方添加一行并保存，每个值放入其所指标题的列。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在試算表最後一列下方加入一列並儲存，每個值放入其所指標題的欄。"
+          }
+        }
+      }
+    },
+    "Intent.AddRow.Done %lld %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Added row %1$lld to %2$@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$@ に %1$lld 行目を追加しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$@에 %1$lld행을 추가했습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已将第 %1$lld 行添加到 %2$@。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已將第 %1$lld 列加入 %2$@。"
+          }
+        }
+      }
+    },
+    "Intent.AddRow.Summary ${entries} ${spreadsheet}" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add ${entries} as a row to ${spreadsheet}"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "${entries} を ${spreadsheet} に行として追加"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "${entries}을(를) ${spreadsheet}에 행으로 추가"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 ${entries} 作为一行添加到 ${spreadsheet}"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將 ${entries} 作為一列加入 ${spreadsheet}"
+          }
+        }
+      }
+    },
+    "Intent.AddRow.Title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Row to Spreadsheet"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スプレッドシートに行を追加"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스프레드시트에 행 추가"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向电子表格添加行"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在試算表中加入列"
+          }
+        }
+      }
+    },
     "Intent.AddSheet.Description" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -19816,6 +20061,111 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "附加列"
+          }
+        }
+      }
+    },
+    "Intent.CalculateInSpreadsheet.Description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Works out a formula against a spreadsheet's data without changing it, for totals, averages and counts."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スプレッドシートを変更せずに、そのデータに対して数式を計算します。合計、平均、件数などに使えます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스프레드시트를 변경하지 않고 데이터를 기준으로 수식을 계산합니다. 합계, 평균, 개수 등에 사용합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在不更改电子表格的情况下，针对其数据计算公式，用于求和、平均值和计数。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在不變更試算表的情況下，針對其資料計算公式，用於加總、平均值和計數。"
+          }
+        }
+      }
+    },
+    "Intent.CalculateInSpreadsheet.Summary ${formula} ${spreadsheet}" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calculate ${formula} in ${spreadsheet}"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "${spreadsheet} で ${formula} を計算"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "${spreadsheet}에서 ${formula} 계산"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 ${spreadsheet} 中计算 ${formula}"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 ${spreadsheet} 中計算 ${formula}"
+          }
+        }
+      }
+    },
+    "Intent.CalculateInSpreadsheet.Title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calculate in Spreadsheet"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スプレッドシートで計算"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스프레드시트에서 계산"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在电子表格中计算"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在試算表中計算"
           }
         }
       }
@@ -20555,6 +20905,111 @@
         }
       }
     },
+    "Intent.ExportSpreadsheet.Description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Makes a file from a spreadsheet, a sheet or a range of it, to share or hand to another app."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スプレッドシート、シート、または範囲からファイルを作成し、共有したりほかのアプリに渡したりできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스프레드시트, 시트 또는 범위로 파일을 만들어 공유하거나 다른 앱에 전달합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从电子表格、工作表或其区域生成文件，以便共享或交给其他 App。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從試算表、工作表或其範圍產生檔案，以便分享或交給其他 App。"
+          }
+        }
+      }
+    },
+    "Intent.ExportSpreadsheet.Summary ${spreadsheet} ${format}" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export ${spreadsheet} as ${format}"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "${spreadsheet} を ${format} として書き出す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "${spreadsheet}을(를) ${format}(으)로 내보내기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 ${spreadsheet} 导出为 ${format}"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將 ${spreadsheet} 輸出為 ${format}"
+          }
+        }
+      }
+    },
+    "Intent.ExportSpreadsheet.Title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export Spreadsheet"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スプレッドシートを書き出す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스프레드시트 내보내기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导出电子表格"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輸出試算表"
+          }
+        }
+      }
+    },
     "Intent.Fill.CellSummary ${range} ${content} ${sourceCell} ${workbook}" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -20796,6 +21251,111 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "值"
+          }
+        }
+      }
+    },
+    "Intent.FindInSpreadsheet.Description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finds the rows of a spreadsheet whose cell in a column meets a condition, and gives each as “Heading: value” pairs."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "列のセルが条件を満たす行を探し、各行を「見出し: 値」の組で返します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "열의 셀이 조건을 충족하는 행을 찾아 각 행을 “머리글: 값” 쌍으로 반환합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查找某列单元格满足条件的行，并以“标题: 值”对的形式返回每一行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尋找某欄儲存格符合條件的列，並以「標題: 值」的形式傳回每一列。"
+          }
+        }
+      }
+    },
+    "Intent.FindInSpreadsheet.Summary ${column} ${condition} ${spreadsheet}" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find rows where ${column} matches ${condition} in ${spreadsheet}"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "${spreadsheet} で ${column} が ${condition} の行を検索"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "${spreadsheet}에서 ${column}이(가) ${condition}인 행 찾기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 ${spreadsheet} 中查找 ${column} 满足 ${condition} 的行"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 ${spreadsheet} 中尋找 ${column} 符合 ${condition} 的列"
+          }
+        }
+      }
+    },
+    "Intent.FindInSpreadsheet.Title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find Rows in Spreadsheet"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スプレッドシートの行を検索"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스프레드시트에서 행 찾기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在电子表格中查找行"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在試算表中尋找列"
           }
         }
       }
@@ -21815,6 +22375,76 @@
         }
       }
     },
+    "Intent.OpenSpreadsheet.Description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens a spreadsheet in Tables."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スプレッドシートを Tables で開きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스프레드시트를 Tables에서 엽니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Tables 中打开电子表格。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Tables 中打開試算表。"
+          }
+        }
+      }
+    },
+    "Intent.OpenSpreadsheet.Title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Spreadsheet"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スプレッドシートを開く"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스프레드시트 열기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开电子表格"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打開試算表"
+          }
+        }
+      }
+    },
     "Intent.Parameter.Ascending" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -21881,6 +22511,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "儲存格"
+          }
+        }
+      }
+    },
+    "Intent.Parameter.Cell.Description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The cell's address, such as “B4”."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セルの番地（「B4」など）。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "셀 주소입니다(예: “B4”)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "单元格地址，如“B4”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲存格位址，如「B4」。"
           }
         }
       }
@@ -21955,6 +22620,41 @@
         }
       }
     },
+    "Intent.Parameter.Condition.Description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What the cell must match, written as in COUNTIF: a value (“Taxi”), a comparison (“>1000”, “<>Done”) or a wildcard pattern (“Tax*”)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セルが満たす条件。COUNTIF と同じ書き方で、値（「タクシー」）、比較（「>1000」「<>完了」）、ワイルドカード（「タク*」）を指定します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "셀이 일치해야 하는 조건으로, COUNTIF처럼 씁니다. 값(“택시”), 비교(“>1000”, “<>완료”) 또는 와일드카드(“택*”)를 지정합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "单元格须满足的条件，写法同 COUNTIF：一个值（“出租车”）、比较（“>1000”、“<>完成”）或通配符（“出租*”）。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲存格須符合的條件，寫法同 COUNTIF：一個值（「計程車」）、比較（「>1000」、「<>完成」）或萬用字元（「計程*」）。"
+          }
+        }
+      }
+    },
     "Intent.Parameter.Destination" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -21986,6 +22686,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "目的位置"
+          }
+        }
+      }
+    },
+    "Intent.Parameter.Entries.Description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The new row's values. Write each as “Heading: value” to put it under the column with that heading, for example “Item: Taxi” and “Amount: ¥2,400”. Values without a heading fill the remaining columns from the left."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しい行の値。「見出し: 値」の形で書くと、その見出しの列に入ります（例：「品目: タクシー」「金額: ¥2,400」）。見出しのない値は、残りの列に左から順に入ります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 행의 값입니다. “머리글: 값” 형식으로 쓰면 해당 머리글의 열에 들어갑니다(예: “항목: 택시”, “금액: ₩24,000”). 머리글이 없는 값은 남은 열에 왼쪽부터 차례로 들어갑니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新行的值。写成“标题: 值”即可放入该标题所在的列，例如“项目: 出租车”和“金额: ¥240”。没有标题的值从左起依次填入其余的列。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新列的值。寫成「標題: 值」即可放入該標題所在的欄，例如「項目: 計程車」和「金額: $500」。沒有標題的值會從左起依序填入其餘的欄。"
           }
         }
       }
@@ -22095,6 +22830,41 @@
         }
       }
     },
+    "Intent.Parameter.Format.Description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The kind of file to make: an Excel workbook, or comma or tab separated text."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作成するファイルの種類：Excel ブック、またはカンマ区切りかタブ区切りのテキスト。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "만들 파일 종류: Excel 통합 문서 또는 쉼표나 탭으로 구분된 텍스트입니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要生成的文件类型：Excel 工作簿，或逗号或制表符分隔的文本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要產生的檔案類型：Excel 活頁簿，或逗號或定位字元分隔的文字。"
+          }
+        }
+      }
+    },
     "Intent.Parameter.Formula" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -22130,6 +22900,41 @@
         }
       }
     },
+    "Intent.Parameter.Formula.Description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An Excel formula to work out against the spreadsheet, such as “=SUMIF(B:B,\"Taxi\",C:C)”."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スプレッドシートに対して計算する Excel の数式（「=SUMIF(B:B,\"タクシー\",C:C)」など）。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스프레드시트를 기준으로 계산할 Excel 수식입니다(예: “=SUMIF(B:B,\"택시\",C:C)”)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "针对电子表格计算的 Excel 公式，如“=SUMIF(B:B,\"出租车\",C:C)”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "針對試算表計算的 Excel 公式，如「=SUMIF(B:B,\"計程車\",C:C)」。"
+          }
+        }
+      }
+    },
     "Intent.Parameter.HasHeader" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -22161,6 +22966,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "包含標題列"
+          }
+        }
+      }
+    },
+    "Intent.Parameter.HeadingColumn.Description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The column to look in: its heading (such as “Amount”), its letter (such as “C”) or its number."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "検索する列。見出し（「金額」など）、列記号（「C」など）、または列番号で指定します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "검색할 열입니다. 머리글(예: “금액”), 열 문자(예: “C”) 또는 열 번호로 지정합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要查找的列：其标题（如“金额”）、列字母（如“C”）或列号。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要尋找的欄：其標題（如「金額」）、欄字母（如「C」）或欄號。"
           }
         }
       }
@@ -22340,6 +23180,41 @@
         }
       }
     },
+    "Intent.Parameter.Range.Description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A range such as “A1:D20”, whole columns such as “B:D”, or whole rows such as “2:10”. Leave empty for everything in the sheet."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「A1:D20」のような範囲、「B:D」のような列全体、「2:10」のような行全体。空のままにするとシートの内容すべてを使います。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“A1:D20” 같은 범위, “B:D” 같은 전체 열 또는 “2:10” 같은 전체 행입니다. 비워 두면 시트의 모든 내용을 사용합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如“A1:D20”的区域、如“B:D”的整列或如“2:10”的整行。留空则使用工作表中的全部内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如「A1:D20」的範圍、如「B:D」的整欄或如「2:10」的整列。留空則使用工作表中的全部內容。"
+          }
+        }
+      }
+    },
     "Intent.Parameter.Sheet" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -22371,6 +23246,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "工作表"
+          }
+        }
+      }
+    },
+    "Intent.Parameter.Sheet.Description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The name of the sheet to use. Leave empty to use the first sheet."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用するシートの名前。空のままにすると最初のシートを使います。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용할 시트의 이름입니다. 비워 두면 첫 번째 시트를 사용합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要使用的工作表名称。留空则使用第一个工作表。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要使用的工作表名稱。留空則使用第一個工作表。"
           }
         }
       }
@@ -22410,6 +23320,76 @@
         }
       }
     },
+    "Intent.Parameter.Spreadsheet" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spreadsheet"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スプレッドシート"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스프레드시트"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电子表格"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "試算表"
+          }
+        }
+      }
+    },
+    "Intent.Parameter.Spreadsheet.Description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The spreadsheet to use, found by its name, a sheet name or a column heading. Leave empty to use the spreadsheet open on screen."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用するスプレッドシート。名前、シート名、列の見出しで探せます。空のままにすると、画面に開いているスプレッドシートを使います。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용할 스프레드시트입니다. 이름, 시트 이름 또는 열 머리글로 찾을 수 있습니다. 비워 두면 화면에 열려 있는 스프레드시트를 사용합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要使用的电子表格，可按名称、工作表名称或列标题查找。留空则使用屏幕上打开的电子表格。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要使用的試算表，可依名稱、工作表名稱或欄標題尋找。留空則使用螢幕上開啟的試算表。"
+          }
+        }
+      }
+    },
     "Intent.Parameter.Value" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -22441,6 +23421,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "值"
+          }
+        }
+      }
+    },
+    "Intent.Parameter.Value.Description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What to enter, as if typed: a number, a date, text, or a formula starting with “=”."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "入力する内容。手入力と同じく、数値、日付、テキスト、または「=」で始まる数式を指定します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "입력할 내용으로, 직접 입력할 때처럼 숫자, 날짜, 텍스트 또는 “=”로 시작하는 수식을 지정합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要输入的内容，与手动输入相同：数字、日期、文本或以“=”开头的公式。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要輸入的內容，與手動輸入相同：數字、日期、文字或以「=」開頭的公式。"
           }
         }
       }
@@ -22546,6 +23561,111 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "活頁簿"
+          }
+        }
+      }
+    },
+    "Intent.ReadSpreadsheet.Description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gives a sheet's contents, or a range of it, as comma separated text with values as they're shown, headings first. Up to 500 rows."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "シートまたはその範囲の内容を、表示どおりの値のカンマ区切りテキストで返します。見出しが先頭に来ます。最大 500 行。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시트 또는 범위의 내용을 표시된 값 그대로 쉼표로 구분된 텍스트로 반환합니다. 머리글이 먼저 옵니다. 최대 500행."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以逗号分隔文本返回工作表或其区域的内容，值与显示一致，标题在前。最多 500 行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以逗號分隔文字傳回工作表或其範圍的內容，值與顯示一致，標題在前。最多 500 列。"
+          }
+        }
+      }
+    },
+    "Intent.ReadSpreadsheet.Summary ${spreadsheet}" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Get the contents of ${spreadsheet}"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "${spreadsheet} の内容を取得"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "${spreadsheet}의 내용 가져오기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "获取 ${spreadsheet} 的内容"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取得 ${spreadsheet} 的內容"
+          }
+        }
+      }
+    },
+    "Intent.ReadSpreadsheet.Title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Get Spreadsheet Contents"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スプレッドシートの内容を取得"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스프레드시트 내용 가져오기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "获取电子表格内容"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取得試算表內容"
           }
         }
       }
@@ -22865,6 +23985,111 @@
         }
       }
     },
+    "Intent.SetSpreadsheetCell.Description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enters a value or formula into one cell of a spreadsheet and saves it."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スプレッドシートのセルに値または数式を入力して保存します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스프레드시트의 셀 하나에 값이나 수식을 입력하고 저장합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在电子表格的一个单元格中输入值或公式并保存。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在試算表的一個儲存格中輸入值或公式並儲存。"
+          }
+        }
+      }
+    },
+    "Intent.SetSpreadsheetCell.Summary ${cell} ${value} ${spreadsheet}" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set ${cell} to ${value} in ${spreadsheet}"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "${spreadsheet} の ${cell} を ${value} に設定"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "${spreadsheet}의 ${cell}을(를) ${value}(으)로 설정"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 ${spreadsheet} 中的 ${cell} 设为 ${value}"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將 ${spreadsheet} 中的 ${cell} 設為 ${value}"
+          }
+        }
+      }
+    },
+    "Intent.SetSpreadsheetCell.Title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set Cell in Spreadsheet"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スプレッドシートのセルを設定"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스프레드시트의 셀 설정"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置电子表格中的单元格"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定試算表中的儲存格"
+          }
+        }
+      }
+    },
     "Intent.Sort.Description" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -22966,6 +24191,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "排序範圍"
+          }
+        }
+      }
+    },
+    "Intent.Spreadsheet.Headers" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Headings"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "見出し"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "머리글"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "标题"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標題"
+          }
+        }
+      }
+    },
+    "Intent.Spreadsheet.Type" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spreadsheet"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スプレッドシート"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스프레드시트"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电子表格"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "試算表"
           }
         }
       }
