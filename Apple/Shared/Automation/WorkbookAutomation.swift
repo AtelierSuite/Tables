@@ -214,10 +214,22 @@ enum WorkbookAutomation {
         return String(localized: "Intent.FindInSpreadsheet.Row \(row + 1)") + " — " + pairs.joined(separator: ", ")
     }
 
-    /// The row a sheet's headings are taken to be on: its first row holding
-    /// anything. Nil for an empty sheet.
+    /// The row a sheet's headings are taken to be on: among its first few
+    /// rows, the first with two or more cells all holding text and something
+    /// below it, so a title above the headings is passed over; otherwise its
+    /// first row holding anything. Nil for an empty sheet.
     static func headerRow(of sheet: Worksheet) -> Int? {
-        sheet.cells.lazy.filter { !$0.value.isBlank }.map(\.key.row).min()
+        var rows: [Int: [Cell]] = [:]
+        for (address, cell) in sheet.cells where !cell.isBlank { rows[address.row, default: []].append(cell) }
+        let ordered = rows.keys.sorted()
+        let headed = ordered.prefix(10).dropLast().first { row in
+            let cells = rows[row] ?? []
+            return cells.count >= 2 && cells.allSatisfy {
+                if case .text = $0.value { return $0.formula == nil }
+                return false
+            }
+        }
+        return headed ?? ordered.first
     }
 
     /// The headings of a sheet's columns, from its header row to the last

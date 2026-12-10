@@ -109,6 +109,23 @@ struct WorkbookAutomationTests {
         #expect(CellFormatter.displayText(for: workbook.sheets[0][CellAddress(row: taxi - 1, column: 2)]) == "¥2,400")
     }
 
+    @Test("A title above the headings isn't taken for them")
+    func titledSheet() throws {
+        var sheet = Worksheet(name: "Expenses")
+        for (reference, text) in [("A1", "Expenses 2026"), ("A3", "Item"), ("B3", "Amount"), ("A4", "Taxi"), ("A5", "Lunch")] {
+            sheet[CellAddress(a1: reference)!] = Cell(value: .text(text))
+        }
+        sheet[CellAddress(a1: "B4")!] = Cell(value: .number(2400))
+        sheet[CellAddress(a1: "B5")!] = Cell(value: .number(900))
+        #expect(WorkbookAutomation.headerRow(of: sheet) == 2)
+        #expect(WorkbookAutomation.headers(of: sheet) == ["Item", "Amount"])
+        #expect(WorkbookAutomation.matchingRows(where: 1, matches: ">0", in: sheet, below: 2) == [3, 4])
+        var single = Worksheet(name: "List")
+        single[CellAddress(a1: "A1")!] = Cell(value: .text("Names"))
+        single[CellAddress(a1: "A2")!] = Cell(value: .text("Kei"))
+        #expect(WorkbookAutomation.headerRow(of: single) == 0)
+    }
+
     @Test("A spreadsheet file is changed and saved in place")
     func spreadsheetFile() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
