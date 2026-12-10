@@ -244,7 +244,7 @@ struct ExportSpreadsheetIntent: AppIntent {
             copy.rowCount = box.rowRange.count
             copy.columnCount = box.columnRange.count
             book = Workbook(sheets: [copy])
-            name += " " + box.a1
+            name += " " + box.a1.replacingOccurrences(of: ":", with: "-")
         }
         let sheetName = trimmed.isEmpty ? book.sheets[index].name : nil
         let data = try WorkbookAutomation.write(book, as: format.format, sheet: sheetName)
