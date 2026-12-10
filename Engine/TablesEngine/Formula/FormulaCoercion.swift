@@ -232,9 +232,9 @@ public enum FormulaValueParser {
             working.removeFirst()
         }
         working = working.trimmingCharacters(in: .whitespaces)
-        if let first = working.first, "$€£¥".contains(first) {
-            working.removeFirst()
-            working = working.trimmingCharacters(in: .whitespaces)
+        if let body = YenNotation.body(of: Substring(working))
+            ?? working.first.flatMap({ "$€£".contains($0) ? Substring(working).dropFirst() : nil }) {
+            working = String(body).trimmingCharacters(in: .whitespaces)
             if working.hasPrefix("-") {
                 negative.toggle()
                 working.removeFirst()
@@ -519,5 +519,21 @@ public enum FormulaDates {
         let d = doy - (153 * mp + 2) / 5 + 1
         let m = mp < 10 ? mp + 3 : mp - 9
         return (m <= 2 ? y + 1 : y, m, d)
+    }
+}
+
+/// Yen as people write it: `¥2,400`, `￥2,400`, `2,400円`, `JPY 2,400` or `2,400 JPY`.
+enum YenNotation {
+    /// The amount without its yen sign, character or code.
+    static func body(of text: Substring) -> Substring? {
+        if let first = text.first, first == "¥" || first == "￥" { return text.dropFirst() }
+        if text.hasSuffix("円") { return text.dropLast() }
+        if text.prefix(3).uppercased() == "JPY" {
+            return text.dropFirst(3).drop(while: \.isWhitespace)
+        }
+        if text.suffix(3).uppercased() == "JPY" {
+            return Substring(String(text.dropLast(3)).trimmingCharacters(in: .whitespaces))
+        }
+        return nil
     }
 }

@@ -1113,7 +1113,7 @@ public enum CellInputParser {
         if working.hasSuffix("%") {
             working = working.dropLast()
             impliedFormat = NumberFormatPreset.percent.code
-        } else if let yen = yenAmount(working) {
+        } else if let yen = YenNotation.body(of: working) {
             working = yen
             impliedFormat = yenFormat
         } else if let first = working.first, let format = currencyFormats[first] {
@@ -1138,19 +1138,6 @@ public enum CellInputParser {
         "€": "\"€\"#,##0.00",
         "£": "\"£\"#,##0.00",
     ]
-
-    /// The digits of `¥2,400`, `￥2,400`, `2,400円`, `JPY 2,400` or `2,400 JPY`.
-    private static func yenAmount(_ text: Substring) -> Substring? {
-        if let first = text.first, first == "¥" || first == "￥" { return text.dropFirst() }
-        if text.hasSuffix("円") { return text.dropLast() }
-        if text.prefix(3).uppercased() == "JPY" {
-            return text.dropFirst(3).drop(while: \.isWhitespace)
-        }
-        if text.suffix(3).uppercased() == "JPY" {
-            return Substring(String(text.dropLast(3)).trimmingCharacters(in: .whitespaces))
-        }
-        return nil
-    }
 
     /// Accepts only plain decimal notation, so `inf`, `nan` and `0x10` stay
     /// text, and reads a group separator only between groups of three digits.

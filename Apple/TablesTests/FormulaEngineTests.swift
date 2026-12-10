@@ -203,6 +203,15 @@ struct CellInputTests {
         #expect(CellInputParser.cell(from: "JPY", inheriting: .default).value == .text("JPY"))
     }
 
+    @Test("Conditions and formulas read yen as typed input does")
+    func yenInCriteria() {
+        for text in ["¥2,400", "￥2,400", "2,400円", "JPY 2,400", "-¥2,400"] {
+            #expect(FormulaValueParser.number(from: text).map(abs) == 2400, "\(text)")
+        }
+        #expect(FormulaCriterion(.text(">2,000円")).matches(.number(2400)))
+        #expect(!FormulaCriterion(.text(">￥3,000")).matches(.number(2400)))
+    }
+
     @Test("Dates written with 年, 月 and 日 are dates")
     func japaneseDates() {
         let full = CellInputParser.cell(from: "2026年12月10日", inheriting: .default)
