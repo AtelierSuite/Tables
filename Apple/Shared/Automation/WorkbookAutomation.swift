@@ -229,14 +229,14 @@ enum WorkbookAutomation {
     }
 
     /// Lays out a row's values under a sheet's headings. An entry written as
-    /// `Heading: value` (or `Heading = value`) goes under the column with that
-    /// heading; the rest fill the remaining columns from the left, in order.
+    /// `Heading: value` (or `Heading = value`, either in full width) goes under
+    /// the column with that heading; the rest fill the remaining columns from the left, in order.
     static func rowValues(for entries: [String], headers: [String]) -> [String] {
         let keys = headers.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
         var placed: [Int: String] = [:]
         var loose: [String] = []
         for entry in entries {
-            if let separator = entry.firstIndex(where: { $0 == ":" || $0 == "=" }) {
+            if let separator = entry.firstIndex(where: { ":=：＝".contains($0) }) {
                 let label = entry[..<separator].trimmingCharacters(in: .whitespaces).lowercased()
                 if !label.isEmpty, let column = keys.firstIndex(of: label), placed[column] == nil {
                     placed[column] = entry[entry.index(after: separator)...].trimmingCharacters(in: .whitespaces)

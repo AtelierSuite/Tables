@@ -88,6 +88,8 @@ struct WorkbookAutomationTests {
         // A colon in a value isn't a heading unless it names one.
         #expect(WorkbookAutomation.rowValues(for: ["12:30", "Qty: 2"], headers: headers) == ["12:30", "2"])
         #expect(WorkbookAutomation.rowValues(for: ["a", "b"], headers: []) == ["a", "b"])
+        #expect(WorkbookAutomation.rowValues(for: ["金額：2400円", "品目＝タクシー"], headers: ["品目", "金額"])
+                == ["タクシー", "2400円"])
         #expect(try WorkbookAutomation.column("price", headers: headers) == 2)
         #expect(try WorkbookAutomation.column("B", headers: headers) == 1)
 
