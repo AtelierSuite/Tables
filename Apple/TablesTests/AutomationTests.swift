@@ -189,6 +189,28 @@ struct WorkbookAutomationTests {
         #expect(saved.sheets.map(\.name) == ["Sales", "Notes"])
     }
 
+    @Test("A renamed spreadsheet keeps one record, and an unchanged one isn't stored again")
+    func renamedSpreadsheet() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("Budget.xlsx")
+        let workbook = try sample()
+        try XLSXWriter.data(from: workbook).write(to: url)
+        let record = try #require(SpreadsheetLibrary.record(for: workbook, at: url))
+        #expect(SpreadsheetLibrary.store(record))
+        #expect(!SpreadsheetLibrary.store(record))
+
+        let renamed = folder.appendingPathComponent("Budget 2026.xlsx")
+        try FileManager.default.moveItem(at: url, to: renamed)
+        let found = try #require(SpreadsheetLibrary.location(of: SpreadsheetEntity(record)))
+        let id = SpreadsheetLibrary.identifier(for: renamed)
+        #expect(SpreadsheetLibrary.identifier(for: found) == id)
+        let records = SpreadsheetLibrary.records
+        #expect(records.contains { $0.id == id && $0.name == "Budget 2026" })
+        #expect(!records.contains { $0.id == record.id })
+    }
+
     @Test("With no spreadsheet on screen, an action asks which one to use")
     func noFallback() throws {
         struct Asked: Error {}

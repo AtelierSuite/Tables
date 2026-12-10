@@ -204,11 +204,13 @@ struct WorkbookView: View {
         .onChange(of: undoManager) { _, _ in attachHistory() }
         // Siri takes the workbook in front as the one a request is about.
         .appEntityIdentifier(fileURL.map(SpreadsheetLibrary.entityIdentifier(for:)))
-        .onChange(of: scenePhase, initial: true) { _, phase in
+        .onAppear { rememberSpreadsheet(isCurrent: true) }
+        .onChange(of: scenePhase) { _, phase in
+            guard let fileURL else { return }
             if phase == .active {
-                rememberSpreadsheet(isCurrent: true)
-            } else if phase == .background, let fileURL {
-                SpreadsheetLibrary.resignCurrent(fileURL)
+                SpreadsheetLibrary.makeCurrent(fileURL, showing: state.activeSheet(in: document.workbook).name)
+            } else if phase == .background {
+                rememberSpreadsheet(isCurrent: false)
             }
         }
         .onDisappear { rememberSpreadsheet(isCurrent: false) }
@@ -478,14 +480,16 @@ struct WorkbookView: View {
         }
     }
 
-    /// Saves the workbook of a document Tables only reads beside it, leaving
-    /// the document itself as it is.
+    /// Hands the workbook to Siri and Spotlight when it opens and as it goes
+    /// out of sight, so headings changed meanwhile are found.
     private func rememberSpreadsheet(isCurrent: Bool) {
         guard let fileURL, !document.isLocked else { return }
         SpreadsheetLibrary.remember(document.workbook, at: fileURL, isCurrent: isCurrent,
                                     showing: state.activeSheet(in: document.workbook).name)
     }
 
+    /// Saves the workbook of a document Tables only reads beside it, leaving
+    /// the document itself as it is.
     private func saveCopy(besideFileAt fileURL: URL) {
         state.commitEditing(in: &document.workbook, then: nil)
         let workbook = document.workbook

@@ -53,7 +53,7 @@ struct SpreadsheetEntity: IndexedEntity {
         return attributes
     }
 
-    var url: URL? { SpreadsheetLibrary.resolve(bookmark) }
+    var url: URL? { SpreadsheetLibrary.location(of: self) }
 }
 
 struct SpreadsheetQuery: EntityStringQuery {
@@ -151,14 +151,13 @@ enum SpreadsheetLibrary {
                       bookmark: bookmark, sheets: sheets)
     }
 
-    /// Notes a workbook that has been opened, saved or brought to the front,
-    /// and hands it to Spotlight. The headings are read off the main thread,
-    /// since a large sheet takes a moment to scan.
-    static func remember(_ workbook: Workbook, at url: URL, isCurrent: Bool, showing sheet: String? = nil) {
-        if isCurrent { makeCurrent(url, showing: sheet) } else { resignCurrent(url) }
+    /// Notes a workbook that has been opened, saved or closed, and hands it
+    /// to Spotlight when its name, sheets or headings changed. The headings
+    /// are read off the main thread, since a large sheet takes a moment to scan.
+    static func remember(_ workbook: Workbook, at url: URL, isCurrent: Bool? = nil, showing sheet: String? = nil) {
+        if isCurrent == true { makeCurrent(url, showing: sheet) } else if isCurrent == false { resignCurrent(url) }
         Task.detached(priority: .utility) {
-            guard let record = record(for: workbook, at: url) else { return }
-            store(record)
+            guard let record = record(for: workbook, at: url), store(record) else { return }
             try? await CSSearchableIndex.default().indexAppEntities([SpreadsheetEntity(record)])
         }
     }
@@ -193,21 +192,64 @@ enum SpreadsheetLibrary {
 
     private static let lock = NSLock()
 
-    static func store(_ record: Record) {
-        lock.withLock {
-            var all = records.filter { $0.id != record.id }
-            all.insert(record, at: 0)
-            let dropped = all.dropFirst(limit).map(\.id)
-            all = Array(all.prefix(limit))
-            UserDefaults.standard.set(try? JSONEncoder().encode(all), forKey: recordsKey)
-            if !dropped.isEmpty {
-                Task.detached {
-                    try? await CSSearchableIndex.default().deleteAppEntities(
-                        identifiedBy: dropped, ofType: SpreadsheetEntity.self)
-                }
+    /// Keeps a record, newest first, in place of any for the same file under
+    /// an earlier name. Returns whether anything Siri shows changed.
+    @discardableResult
+    static func store(_ record: Record) -> Bool {
+        let changed = lock.withLock { () -> Bool in
+            let existing = records
+            if let kept = existing.first(where: { $0.id == record.id }),
+               kept.name == record.name, kept.sheets == record.sheets {
+                return false
             }
+            var all = existing.filter { $0.id != record.id }
+            let renamed = all.filter { resolve($0.bookmark).map(identifier(for:)) == record.id }.map(\.id)
+            all.removeAll { renamed.contains($0.id) }
+            all.insert(record, at: 0)
+            save(all, dropping: renamed)
+            return true
         }
-        TablesShortcuts.updateAppShortcutParameters()
+        if changed { TablesShortcuts.updateAppShortcutParameters() }
+        return changed
+    }
+
+    /// Writes the records, keeping the newest, and takes those dropped out of Spotlight.
+    private static func save(_ all: [Record], dropping removed: [String] = []) {
+        let dropped = removed + all.dropFirst(limit).map(\.id)
+        UserDefaults.standard.set(try? JSONEncoder().encode(Array(all.prefix(limit))), forKey: recordsKey)
+        guard !dropped.isEmpty else { return }
+        Task.detached {
+            try? await CSSearchableIndex.default().deleteAppEntities(identifiedBy: dropped, ofType: SpreadsheetEntity.self)
+        }
+    }
+
+    /// Where a spreadsheet's file is now. A file that moved or was renamed
+    /// keeps its record, under its new name, and a stale bookmark is renewed.
+    static func location(of entity: SpreadsheetEntity) -> URL? {
+        guard let data = Data(base64Encoded: entity.bookmark) else { return nil }
+        var stale = false
+        guard let url = try? URL(resolvingBookmarkData: data, options: WorkbookFiles.bookmarkResolution,
+                                 relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
+        let id = identifier(for: url)
+        guard stale || id != entity.id, let bookmark = WorkbookFiles.bookmark(for: url) else { return url }
+        let moved = lock.withLock { () -> Record? in
+            var all = records
+            guard let index = all.firstIndex(where: { $0.id == entity.id }) else { return nil }
+            all[index].id = id
+            all[index].bookmark = bookmark
+            all[index].name = url.deletingPathExtension().lastPathComponent
+            let record = all[index]
+            all.removeAll { $0.id == id && $0 != record }
+            save(all, dropping: entity.id == id ? [] : [entity.id])
+            return record
+        }
+        if UserDefaults.standard.string(forKey: currentKey) == entity.id {
+            UserDefaults.standard.set(id, forKey: currentKey)
+        }
+        if let moved, moved.id != entity.id {
+            Task.detached { try? await CSSearchableIndex.default().indexAppEntities([SpreadsheetEntity(moved)]) }
+        }
+        return url
     }
 
     static func resolve(_ bookmark: String) -> URL? {
