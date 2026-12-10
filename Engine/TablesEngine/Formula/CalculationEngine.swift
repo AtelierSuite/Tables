@@ -1114,6 +1114,9 @@ public enum CellInputParser {
             working = working.dropLast()
             impliedFormat = NumberFormatPreset.percent.code
         } else if let yen = YenNotation.body(of: working) {
+            if let counted = YenNotation.counted(yen) {
+                return ParsedNumber(value: sign == "-" ? -counted : counted, impliedFormat: yenFormat)
+            }
             working = yen
             impliedFormat = yenFormat
         } else if let first = working.first, let format = currencyFormats[first] {
