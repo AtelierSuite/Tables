@@ -75,6 +75,10 @@ final class WorkbookWindowController: NSWindowController, NSWindowDelegate {
         rememberSpreadsheet(isCurrent: false)
     }
 
+    func windowDidMiniaturize(_ notification: Notification) {
+        if let url = (document as? NSDocument)?.fileURL { SpreadsheetLibrary.resignCurrent(url) }
+    }
+
     /// Siri takes the workbook in front as the one a request is about, and
     /// finds the others by name, sheet or heading.
     private func rememberSpreadsheet(isCurrent: Bool) {

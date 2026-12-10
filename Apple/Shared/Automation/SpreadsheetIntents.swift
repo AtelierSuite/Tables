@@ -27,7 +27,7 @@ struct AddSpreadsheetRowIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
-        let target = try SpreadsheetLibrary.target(spreadsheet)
+        let target = try SpreadsheetLibrary.target(spreadsheet, else: $spreadsheet.needsValueError("Intent.Spreadsheet.Which"))
         let (row, line) = try SpreadsheetLibrary.change(target, sheet: sheet) { book -> (Int, String) in
             let index = try WorkbookAutomation.sheetIndex(sheet, in: book)
             let headers = WorkbookAutomation.headers(of: book.sheets[index])
@@ -63,7 +63,7 @@ struct FindSpreadsheetRowsIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<[String]> {
-        let book = try SpreadsheetLibrary.open(try SpreadsheetLibrary.target(spreadsheet)).workbook
+        let book = try SpreadsheetLibrary.open(try SpreadsheetLibrary.target(spreadsheet, else: $spreadsheet.needsValueError("Intent.Spreadsheet.Which"))).workbook
         let index = try WorkbookAutomation.sheetIndex(sheet, in: book)
         let source = book.sheets[index]
         let headers = WorkbookAutomation.headers(of: source)
@@ -98,7 +98,7 @@ struct ReadSpreadsheetIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
-        let book = try SpreadsheetLibrary.open(try SpreadsheetLibrary.target(spreadsheet)).workbook
+        let book = try SpreadsheetLibrary.open(try SpreadsheetLibrary.target(spreadsheet, else: $spreadsheet.needsValueError("Intent.Spreadsheet.Which"))).workbook
         let index = try WorkbookAutomation.sheetIndex(sheet, in: book)
         let source = book.sheets[index]
         let trimmed = range?.trimmingCharacters(in: .whitespaces) ?? ""
@@ -141,7 +141,7 @@ struct SetSpreadsheetCellIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
-        let target = try SpreadsheetLibrary.target(spreadsheet)
+        let target = try SpreadsheetLibrary.target(spreadsheet, else: $spreadsheet.needsValueError("Intent.Spreadsheet.Which"))
         let shown = try SpreadsheetLibrary.change(target, sheet: sheet) { book -> String in
             let index = try WorkbookAutomation.sheetIndex(sheet, in: book)
             let address = try WorkbookAutomation.address(cell)
@@ -173,7 +173,7 @@ struct CalculateInSpreadsheetIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
-        let book = try SpreadsheetLibrary.open(try SpreadsheetLibrary.target(spreadsheet)).workbook
+        let book = try SpreadsheetLibrary.open(try SpreadsheetLibrary.target(spreadsheet, else: $spreadsheet.needsValueError("Intent.Spreadsheet.Which"))).workbook
         let index = try WorkbookAutomation.sheetIndex(sheet, in: book)
         return .result(value: WorkbookAutomation.evaluate(formula, sheet: index, in: book).stringValue)
     }
@@ -204,7 +204,7 @@ struct ExportSpreadsheetIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> {
-        let target = try SpreadsheetLibrary.target(spreadsheet)
+        let target = try SpreadsheetLibrary.target(spreadsheet, else: $spreadsheet.needsValueError("Intent.Spreadsheet.Which"))
         var book = try SpreadsheetLibrary.open(target).workbook
         let index = try WorkbookAutomation.sheetIndex(sheet, in: book)
         let trimmed = range?.trimmingCharacters(in: .whitespaces) ?? ""

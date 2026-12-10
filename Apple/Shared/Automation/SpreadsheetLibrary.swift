@@ -106,14 +106,11 @@ enum SpreadsheetLibrary {
     }
 
     enum Failure: Error, LocalizedError {
-        case noSpreadsheet
         case unreachable(String)
         case readOnly(String)
 
         var errorDescription: String? {
             switch self {
-            case .noSpreadsheet:
-                return String(localized: "Automation.Error.NoSpreadsheet")
             case .unreachable(let name):
                 return String(format: String(localized: "Automation.Error.Unreachable"), name)
             case .readOnly(let name):
@@ -132,11 +129,10 @@ enum SpreadsheetLibrary {
         return (try? JSONDecoder().decode([Record].self, from: data)) ?? []
     }
 
-    /// The spreadsheet open on screen, or the one most recently in front.
+    /// The spreadsheet open on screen, if there is one.
     static var current: SpreadsheetEntity? {
-        let all = records
-        let id = UserDefaults.standard.string(forKey: currentKey)
-        return (all.first { $0.id == id } ?? all.first).map(SpreadsheetEntity.init)
+        guard let id = UserDefaults.standard.string(forKey: currentKey) else { return nil }
+        return records.first { $0.id == id }.map(SpreadsheetEntity.init)
     }
 
     static func identifier(for url: URL) -> String { url.standardizedFileURL.path }
@@ -158,7 +154,7 @@ enum SpreadsheetLibrary {
     /// and hands it to Spotlight. The headings are read off the main thread,
     /// since a large sheet takes a moment to scan.
     static func remember(_ workbook: Workbook, at url: URL, isCurrent: Bool) {
-        if isCurrent { UserDefaults.standard.set(identifier(for: url), forKey: currentKey) }
+        if isCurrent { makeCurrent(url) } else { resignCurrent(url) }
         Task.detached(priority: .utility) {
             guard let record = record(for: workbook, at: url) else { return }
             store(record)
@@ -168,6 +164,12 @@ enum SpreadsheetLibrary {
 
     static func makeCurrent(_ url: URL) {
         UserDefaults.standard.set(identifier(for: url), forKey: currentKey)
+    }
+
+    /// Notes that a spreadsheet has left the screen, unless another took its place.
+    static func resignCurrent(_ url: URL) {
+        guard UserDefaults.standard.string(forKey: currentKey) == identifier(for: url) else { return }
+        UserDefaults.standard.removeObject(forKey: currentKey)
     }
 
     private static let lock = NSLock()
@@ -196,9 +198,10 @@ enum SpreadsheetLibrary {
                         relativeTo: nil, bookmarkDataIsStale: &stale)
     }
 
-    /// The spreadsheet an action names, or the one on screen when it names none.
-    static func target(_ entity: SpreadsheetEntity?) throws -> SpreadsheetEntity {
-        guard let entity = entity ?? current else { throw Failure.noSpreadsheet }
+    /// The spreadsheet an action names, or the one on screen when it names
+    /// none. With neither, `ask` is thrown so Siri asks which one to use.
+    static func target(_ entity: SpreadsheetEntity?, else ask: @autoclosure () -> Error) throws -> SpreadsheetEntity {
+        guard let entity = entity ?? current else { throw ask() }
         return entity
     }
 

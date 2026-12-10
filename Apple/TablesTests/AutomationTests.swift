@@ -126,6 +126,16 @@ struct WorkbookAutomationTests {
         #expect(saved.sheets.map(\.name) == ["Sales", "Notes"])
     }
 
+    @Test("With no spreadsheet on screen, an action asks which one to use")
+    func noFallback() throws {
+        struct Asked: Error {}
+        let url = URL(fileURLWithPath: "/tmp/Siri-\(UUID().uuidString).xlsx")
+        SpreadsheetLibrary.makeCurrent(url)
+        SpreadsheetLibrary.resignCurrent(url)
+        #expect(SpreadsheetLibrary.current == nil)
+        #expect(throws: Asked.self) { try SpreadsheetLibrary.target(nil, else: Asked()) }
+    }
+
     @Test("The last row counts values and formulas, not formatting, and is 0 when empty")
     func lastRow() throws {
         var workbook = try sample()

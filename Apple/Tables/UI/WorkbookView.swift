@@ -205,7 +205,11 @@ struct WorkbookView: View {
         // Siri takes the workbook in front as the one a request is about.
         .appEntityIdentifier(fileURL.map(SpreadsheetLibrary.entityIdentifier(for:)))
         .onChange(of: scenePhase, initial: true) { _, phase in
-            if phase == .active { rememberSpreadsheet(isCurrent: true) }
+            if phase == .active {
+                rememberSpreadsheet(isCurrent: true)
+            } else if phase == .background, let fileURL {
+                SpreadsheetLibrary.resignCurrent(fileURL)
+            }
         }
         .onDisappear { rememberSpreadsheet(isCurrent: false) }
         .onChange(of: document.workbook) { old, new in record(from: old, to: new) }

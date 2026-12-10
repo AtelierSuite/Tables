@@ -957,41 +957,6 @@
         }
       }
     },
-    "Automation.Error.NoSpreadsheet" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No spreadsheet is open. Open one in Tables, or say which spreadsheet to use."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "スプレッドシートが開いていません。Tables で開くか、使用するスプレッドシートを指定してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "열려 있는 스프레드시트가 없습니다. Tables에서 열거나 사용할 스프레드시트를 지정하십시오."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没有打开的电子表格。请在 Tables 中打开一个，或指定要使用的电子表格。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "沒有開啟的試算表。請在 Tables 中開啟一個，或指定要使用的試算表。"
-          }
-        }
-      }
-    },
     "Automation.Error.NoWorkbooks" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -24261,6 +24226,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "試算表"
+          }
+        }
+      }
+    },
+    "Intent.Spreadsheet.Which" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Which spreadsheet?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "どのスプレッドシートを使いますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "어떤 스프레드시트를 사용하시겠습니까?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要使用哪个电子表格？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要使用哪個試算表？"
           }
         }
       }
