@@ -18,8 +18,8 @@ Tables works on spreadsheet files: Excel workbooks (.xlsx, .xlsm), CSV and TSV f
 
 Use Add Row to Spreadsheet. Give each value as "Heading: value", using the spreadsheet's own headings:
 
-- "Add taxi, ¥2,400 to my expenses" with headings Date, Item, Amount → entries "Date: <today's date>", "Item: Taxi", "Amount: ¥2,400".
-- Fill in a date column with today's date only if the sheet has one and the person didn't give another date.
+- "Add taxi, ¥2,400 to my expenses" with headings Date, Item, Amount → entries "Date: 2026-12-10" (today's date), "Item: Taxi", "Amount: ¥2,400".
+- Fill in a date column with today's date only if the sheet has one and the person didn't give another date. Write dates as year-month-day, such as "2026-12-10", whatever language the request is in.
 - Keep currency symbols, units and the person's own wording. Tables reads numbers, dates and currencies as it would if typed.
 - Don't invent values for columns the person said nothing about; leave them out.
 

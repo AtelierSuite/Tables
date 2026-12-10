@@ -349,8 +349,12 @@ public enum FormulaValueParser {
         return (hours * 3600 + minutes * 60 + seconds) / 86_400
     }
 
-    /// `2024-01-15`, `1/15/2024`, `15-Jan-2024`, `Jan 15, 2024`, `15 January 2024`, `1/15`.
+    /// `2024-01-15`, `1/15/2024`, `15-Jan-2024`, `Jan 15, 2024`, `15 January 2024`, `1/15`,
+    /// `2024年1月15日`, `1月15日`.
     public static func date(from raw: String, conventions: InputConventions = .user) -> Double? {
+        if let written = japaneseDate(raw.trimmingCharacters(in: .whitespaces)) {
+            return date(from: written, conventions: conventions)
+        }
         let text = raw.trimmingCharacters(in: .whitespaces).lowercased()
             .replacingOccurrences(of: ",", with: " ")
         let tokens = text.split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "/" || $0 == "." })
@@ -402,6 +406,21 @@ public enum FormulaValueParser {
             return nil
         }
         return FormulaDates.serial(year: resolvedYear, month: month, day: day)
+    }
+
+    /// A date written with 年, 月 and 日, as `yyyy-m-d`.
+    private static func japaneseDate(_ text: String) -> String? {
+        guard text.hasSuffix("日"), text.contains("月") else { return nil }
+        var rest = text.dropLast()
+        var year = FormulaDates.components(fromSerial: FormulaDates.today()).year
+        if let mark = rest.firstIndex(of: "年") {
+            guard let written = Int(rest[..<mark]), written >= 0 else { return nil }
+            year = written < 100 ? written + (written < 30 ? 2000 : 1900) : written
+            rest = rest[rest.index(after: mark)...]
+        }
+        guard let mark = rest.firstIndex(of: "月"), let month = Int(rest[..<mark]),
+              let day = Int(rest[rest.index(after: mark)...]), (1000...9999).contains(year) else { return nil }
+        return "\(year)-\(month)-\(day)"
     }
 }
 

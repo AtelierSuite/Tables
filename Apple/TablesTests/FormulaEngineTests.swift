@@ -203,6 +203,17 @@ struct CellInputTests {
         #expect(CellInputParser.cell(from: "JPY", inheriting: .default).value == .text("JPY"))
     }
 
+    @Test("Dates written with 年, 月 and 日 are dates")
+    func japaneseDates() {
+        let full = CellInputParser.cell(from: "2026年12月10日", inheriting: .default)
+        #expect(full.value == .number(FormulaDates.serial(year: 2026, month: 12, day: 10)))
+        #expect(CellFormatter.isDateFormat(full.style.numberFormat))
+        let year = FormulaDates.components(fromSerial: FormulaDates.today()).year
+        #expect(CellInputParser.cell(from: "1月5日", inheriting: .default).value
+                == .number(FormulaDates.serial(year: year, month: 1, day: 5)))
+        #expect(CellInputParser.cell(from: "2026年2月30日", inheriting: .default).value == .text("2026年2月30日"))
+    }
+
     @Test("Text-formatted cells never coerce")
     func textFormatWins() {
         var style = CellStyle.default
