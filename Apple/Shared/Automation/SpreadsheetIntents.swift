@@ -107,13 +107,21 @@ struct ReadSpreadsheetIntent: AppIntent {
         var box = trimmed.isEmpty ? WorkbookAutomation.usedRange(of: source)
             : try WorkbookAutomation.range(trimmed, in: source)
         box.end.row = min(box.end.row, box.start.row + Self.rowLimit - 1)
+        var lines = WorkbookAutomation.rows(box, sheet: index, in: book)
+        // A range below the headings still starts with them.
+        if let heading = WorkbookAutomation.headerRow(of: source), heading < box.start.row {
+            var headings = box
+            headings.start.row = heading
+            headings.end.row = heading
+            lines.insert(contentsOf: WorkbookAutomation.rows(headings, sheet: index, in: book), at: 0)
+        }
         var copy = Worksheet(name: source.name)
-        for (row, line) in WorkbookAutomation.rows(box, sheet: index, in: book).enumerated() {
+        for (row, line) in lines.enumerated() {
             for (column, text) in line.enumerated() where !text.isEmpty {
                 copy[CellAddress(row: row, column: column)] = Cell(value: .text(text))
             }
         }
-        copy.rowCount = box.rowRange.count
+        copy.rowCount = lines.count
         copy.columnCount = box.columnRange.count
         return .result(value: CSVCodec.text(of: CSVCodec.data(from: copy)))
     }
