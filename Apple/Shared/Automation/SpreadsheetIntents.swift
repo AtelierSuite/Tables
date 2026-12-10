@@ -240,3 +240,15 @@ struct OpenSpreadsheetIntent: OpenIntent {
         return .result()
     }
 }
+
+// What `@AppIntent(.tool)` expands to. The macro itself needs iOS 27.3 on the
+// whole type, which would take these actions away from Shortcuts on earlier
+// systems, so the conformance it adds is written out under that availability.
+@available(iOS 27.3, macOS 27.3, *) extension AddSpreadsheetRowIntent: ToolIntent {}
+@available(iOS 27.3, macOS 27.3, *) extension FindSpreadsheetRowsIntent: ToolIntent {}
+@available(iOS 27.3, macOS 27.3, *) extension ReadSpreadsheetIntent: ToolIntent {}
+@available(iOS 27.3, macOS 27.3, *) extension SetSpreadsheetCellIntent: ToolIntent {}
+@available(iOS 27.3, macOS 27.3, *) extension CalculateInSpreadsheetIntent: ToolIntent {}
+@available(iOS 27.3, macOS 27.3, *) extension ExportSpreadsheetIntent: ToolIntent {}
+@available(iOS 27.3, macOS 27.3, *) extension OpenSpreadsheetIntent: ToolIntent {}
+@available(iOS 27.3, macOS 27.3, *) extension EvaluateFormulaIntent: ToolIntent {}
