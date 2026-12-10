@@ -221,14 +221,16 @@ struct ExportSpreadsheetIntent: AppIntent {
         let trimmed = range?.trimmingCharacters(in: .whitespaces) ?? ""
         var name = target.name
         if !trimmed.isEmpty {
-            // Just the range, as a sheet of its own.
+            // Just the range, as a sheet of its own, with formulas as their
+            // values since what they refer to is left behind.
             let source = book.sheets[index]
             let box = try WorkbookAutomation.range(trimmed, in: source)
             var copy = Worksheet(name: source.name)
             for row in box.rowRange {
                 for column in box.columnRange {
-                    copy[CellAddress(row: row - box.start.row, column: column - box.start.column)] =
-                        source[CellAddress(row: row, column: column)]
+                    var cell = source[CellAddress(row: row, column: column)]
+                    cell.formula = nil
+                    copy[CellAddress(row: row - box.start.row, column: column - box.start.column)] = cell
                 }
             }
             copy.rowCount = box.rowRange.count
