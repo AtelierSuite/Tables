@@ -733,6 +733,12 @@ struct WorkbookView: View {
                         }
                         .accessibilityIdentifier("consolidate")
                     }
+                    if state.allowsDataValidation {
+                        Button("Pivot.Menu", systemImage: "tablecells.badge.ellipsis") {
+                            state.beginEditingPivotTable(in: &document.workbook)
+                        }
+                        .accessibilityIdentifier("pivotTableMenu")
+                    }
                 }
             }
             Section {
