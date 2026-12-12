@@ -1,48 +1,62 @@
 import SwiftUI
 import TablesEngine
 
-/// A PivotTable's fields: which are on its rows, columns and filters, what
-/// it summarizes and how, which items it shows, and its slicers' buttons.
-/// Changes are made to a copy and handed back on Done, so the whole edit is
-/// one undo step.
+/// A PivotTable's layout and filters: Rows, Columns, Values, Filters, Slicers,
+/// and Totals. On iOS it updates the workbook live in a half-sheet; on macOS it
+/// edits a copy and applies on Done.
 struct PivotTablePanel: View {
     enum Outcome {
         case apply(PivotTable, slicers: [SlicerCache.ID: Set<Int>], newSlicers: [Int])
         case refresh
     }
 
-    /// Called with what to do on Done or Refresh, and with `nil` on Cancel.
-    let finish: (Outcome?) -> Void
-    private let cache: PivotCache?
-    private let itemLabels: [[String?]]
-    private let slicers: [SlicerCache]
-    private let slicerLabels: [SlicerCache.ID: [Int: String]]
-    private let sliceable: [Int]
+    private let workbook: Workbook
+    private let sourcePivot: PivotTable
+    private let liveApply: ((Outcome) -> Void)?
+    private let finish: (Outcome?) -> Void
+
     @State private var pivot: PivotTable
     @State private var selections: [SlicerCache.ID: Set<Int>]
     @State private var newSlicers: [Int] = []
 
-    private enum Placement: Hashable {
-        case none, rows, columns, filters
+    /// Modal initializer (used on macOS): applies on Done or Refresh.
+    init(workbook: Workbook, pivot: PivotTable, finish: @escaping (Outcome?) -> Void) {
+        self.workbook = workbook
+        self.sourcePivot = pivot
+        self.liveApply = nil
+        self.finish = finish
+        _pivot = State(initialValue: pivot)
+        _selections = State(initialValue: Self.initialSelections(for: pivot, in: workbook))
     }
 
-    init(workbook: Workbook, pivot: PivotTable, finish: @escaping (Outcome?) -> Void) {
-        self.finish = finish
-        cache = workbook.pivotCache(pivot.cacheID)
-        itemLabels = pivot.fields.indices.map { workbook.pivotItemLabels(of: pivot, field: $0) }
-        slicers = workbook.slicerCaches(for: pivot)
-        slicerLabels = Dictionary(uniqueKeysWithValues: slicers.map { ($0.id, workbook.slicerItemLabels(of: $0)) })
-        sliceable = workbook.pivotFieldsWithoutSlicer(of: pivot)
+    /// Live initializer (used on iOS half-sheet): applies every edit immediately.
+    init(
+        workbook: Workbook, pivot: PivotTable,
+        onLiveApply: @escaping (Outcome) -> Void, onDismiss: @escaping () -> Void
+    ) {
+        self.workbook = workbook
+        self.sourcePivot = pivot
+        self.liveApply = onLiveApply
+        self.finish = { _ in onDismiss() }
         _pivot = State(initialValue: pivot)
-        _selections = State(initialValue: Dictionary(uniqueKeysWithValues: slicers.map { slicer in
-            (slicer.id, Set(slicer.items.filter(\.isSelected).map(\.sharedIndex)))
-        }))
+        _selections = State(initialValue: Self.initialSelections(for: pivot, in: workbook))
     }
+
+    private var isLive: Bool { liveApply != nil }
+    private var cache: PivotCache? { workbook.pivotCache(pivot.cacheID) }
+    private var itemLabels: [[String?]] { pivot.fields.indices.map { workbook.pivotItemLabels(of: pivot, field: $0) } }
+    private var slicers: [SlicerCache] { workbook.slicerCaches(for: pivot) }
+    private var slicerLabels: [SlicerCache.ID: [Int: String]] {
+        Dictionary(uniqueKeysWithValues: slicers.map { ($0.id, workbook.slicerItemLabels(of: $0)) })
+    }
+    private var sliceable: [Int] { workbook.pivotFieldsWithoutSlicer(of: pivot) }
 
     var body: some View {
         #if os(macOS)
         VStack(spacing: 0) {
-            form.formStyle(.grouped)
+            NavigationStack {
+                form.formStyle(.grouped)
+            }
             Divider()
             HStack {
                 Button("Pivot.Refresh") { finish(.refresh) }
@@ -63,12 +77,30 @@ struct PivotTablePanel: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .cancel) { finish(nil) }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        triggerRefresh()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .accessibilityLabel("Pivot.Refresh")
+                    .accessibilityIdentifier("pivotRefresh")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(role: .confirm) { finish(.apply(pivot, slicers: selections, newSlicers: newSlicers)) }
-                        .accessibilityIdentifier("pivotDone")
+                    Button(role: .confirm) {
+                        finish(isLive ? nil : .apply(pivot, slicers: selections, newSlicers: newSlicers))
+                    }
+                    .accessibilityIdentifier("pivotDone")
+                }
+            }
+            .onChange(of: sourcePivot) { _, updated in
+                if isLive { pivot = updated }
+            }
+            .onChange(of: slicers) { _, updated in
+                if isLive {
+                    selections = Dictionary(uniqueKeysWithValues: updated.map { slicer in
+                        (slicer.id, Set(slicer.items.filter(\.isSelected).map(\.sharedIndex)))
+                    })
                 }
             }
         #endif
@@ -76,154 +108,246 @@ struct PivotTablePanel: View {
 
     private var form: some View {
         Form {
-            Section {
-                ForEach(pivot.fields.indices, id: \.self) { field in
-                    HStack {
-                        Picker(selection: placement(of: field)) {
-                            Text("Pivot.Area.None").tag(Placement.none)
-                            Text("Pivot.Area.Rows").tag(Placement.rows)
-                            Text("Pivot.Area.Columns").tag(Placement.columns)
-                            Text("Pivot.Area.Filters").tag(Placement.filters)
-                        } label: {
-                            Text(verbatim: pivot.fields[field].name)
-                        }
-                        .accessibilityIdentifier("pivotField.\(field)")
-                        Button {
-                            pivot.place(field: field, in: .values, cache: cache)
-                        } label: {
-                            Image(systemName: "sum")
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel(Text("Pivot.AddValue"))
-                        .accessibilityIdentifier("pivotAddValue.\(field)")
-                        .help(Text("Pivot.AddValue"))
-                    }
-                }
-            } header: {
-                Text("Pivot.Fields")
-            } footer: {
-                Text("Pivot.Fields.Footer")
-            }
-
-            Section("Pivot.Area.Values") {
-                if pivot.dataFields.isEmpty {
-                    Text("Pivot.Values.Empty").foregroundStyle(.secondary)
-                }
-                ForEach(pivot.dataFields.indices, id: \.self) { index in
-                    valueRows(at: index)
-                }
-            }
-
-            ForEach(placedFields, id: \.self) { field in
-                Section {
-                    DisclosureGroup("Pivot.Items") {
-                        ForEach(itemLabels[field].indices, id: \.self) { item in
-                            if let label = itemLabels[field][item] {
-                                Toggle(isOn: isShown(item: item, of: field)) { Text(verbatim: label) }
-                            }
-                        }
-                    }
-                } header: {
-                    Text(verbatim: pivot.fields[field].name)
-                }
-            }
-
-            ForEach(slicers) { slicer in
-                Section {
-                    ForEach(slicer.items, id: \.sharedIndex) { item in
-                        Toggle(isOn: isSelected(item.sharedIndex, in: slicer.id)) {
-                            Text(verbatim: slicerLabels[slicer.id]?[item.sharedIndex] ?? PivotTable.blankCaption)
-                        }
-                    }
-                } header: {
-                    Text(String(
-                        format: String(localized: "Pivot.Slicer"), slicer.captions.first ?? slicer.sourceName))
-                }
-            }
-
-            if !sliceable.isEmpty {
-                Section {
-                    ForEach(newSlicers, id: \.self) { field in
-                        Text(String(format: String(localized: "Pivot.Slicer"), pivot.fields[field].name))
-                    }
-                    Menu("Pivot.AddSlicer") {
-                        ForEach(sliceable, id: \.self) { field in
-                            Toggle(isOn: isNewSlicer(field)) { Text(verbatim: pivot.fields[field].name) }
-                        }
-                    }
-                    .accessibilityIdentifier("pivotAddSlicer")
-                } footer: {
-                    Text("Pivot.AddSlicer.Footer")
-                }
-            }
-
-            Section("Pivot.Totals") {
-                Toggle("Pivot.Totals.Rows", isOn: $pivot.showsRowGrandTotals)
-                Toggle("Pivot.Totals.Columns", isOn: $pivot.showsColumnGrandTotals)
-            }
-            #if !os(macOS)
-            Section {
-                Button("Pivot.Refresh") { finish(.refresh) }
-                    .accessibilityIdentifier("pivotRefresh")
-            } footer: {
-                Text("Pivot.Refresh.Footer")
-            }
-            #endif
+            areaSection(.rows, title: "Pivot.Area.Rows", idPrefix: "pivotRows")
+            areaSection(.columns, title: "Pivot.Area.Columns", idPrefix: "pivotColumns")
+            valuesSection
+            areaSection(.filters, title: "Pivot.Area.Filters", idPrefix: "pivotFilters")
+            slicersSection
+            totalsSection
         }
     }
 
-    /// The fields whose items can be shown and hidden: the ones laid out
-    /// the last time the PivotTable was worked out.
-    private var placedFields: [Int] {
-        pivot.fields.indices.filter { field in
-            itemLabels.indices.contains(field) && itemLabels[field].contains { $0 != nil }
-                && (pivot.rowFields.contains(field) || pivot.columnFields.contains(field)
-                    || pivot.filters.contains { $0.field == field })
-        }
-    }
+    // MARK: - Area sections (Rows, Columns, Filters)
 
     @ViewBuilder
-    private func valueRows(at index: Int) -> some View {
-        if pivot.dataFields.indices.contains(index) {
-            let data = pivot.dataFields[index]
-            HStack {
-                Text(verbatim: data.name).fontWeight(.medium)
-                Spacer()
-                Button(role: .destructive) {
-                    pivot.remove(field: data.field, valueIndex: index)
+    private func areaSection(_ area: PivotArea, title: LocalizedStringKey, idPrefix: String) -> some View {
+        let fields = pivot.fields(in: area)
+        let available = pivot.fields.indices.filter { !fields.contains($0) }
+        Section(title) {
+            ForEach(fields, id: \.self) { field in
+                let labels = itemLabels.indices.contains(field) ? itemLabels[field] : []
+                let hasItems = labels.contains { $0 != nil }
+                Group {
+                    if hasItems {
+                        NavigationLink {
+                            PivotFieldItemsView(
+                                title: pivot.fields[field].name,
+                                labels: labels,
+                                isShown: { item in isShown(item: item, of: field) },
+                                onRemove: { mutate { $0.remove(field: field) } }
+                            )
+                        } label: {
+                            HStack {
+                                Text(verbatim: pivot.fields[field].name)
+                                Spacer()
+                                if let badge = filterBadge(for: field, labels: labels) {
+                                    Text(verbatim: badge)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    } else {
+                        Text(verbatim: pivot.fields[field].name)
+                    }
+                }
+                .accessibilityIdentifier("\(idPrefix).\(field)")
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button("Pivot.RemoveField", role: .destructive) {
+                        mutate { $0.remove(field: field) }
+                    }
+                }
+            }
+            if !available.isEmpty {
+                Menu {
+                    ForEach(available, id: \.self) { field in
+                        Button(pivot.fields[field].name) {
+                            mutate { $0.place(field: field, in: area) }
+                        }
+                    }
                 } label: {
-                    Image(systemName: "minus.circle")
+                    Label("Pivot.AddField", systemImage: "plus.circle")
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel(Text("Pivot.RemoveValue"))
+                .accessibilityIdentifier("\(idPrefix).add")
             }
-            Picker("Pivot.Summarize", selection: Binding(
-                get: { pivot.dataFields.indices.contains(index) ? pivot.dataFields[index].aggregation : data.aggregation },
-                set: { pivot.setAggregation($0, forValueAt: index) }
-            )) {
-                ForEach(aggregations(including: data.aggregation), id: \.self) { aggregation in
-                    Text(Self.label(for: aggregation)).tag(aggregation)
-                }
-            }
-            .accessibilityIdentifier("pivotSummarize.\(index)")
-            Picker("Pivot.ShowAs", selection: Binding(
-                get: { pivot.dataFields.indices.contains(index) ? pivot.dataFields[index].share : nil },
-                set: { if pivot.dataFields.indices.contains(index) { pivot.dataFields[index].share = $0 } }
-            )) {
-                Text("Pivot.ShowAs.Value").tag(PivotShare?.none)
-                ForEach(PivotShare.allCases, id: \.self) { share in
-                    Text(verbatim: share.label).tag(PivotShare?.some(share))
-                }
-            }
-            .accessibilityIdentifier("pivotShowAs.\(index)")
         }
+    }
+
+    // MARK: - Values section
+
+    private var valuesSection: some View {
+        Section("Pivot.Area.Values") {
+            ForEach(pivot.dataFields.indices, id: \.self) { index in
+                if pivot.dataFields.indices.contains(index) {
+                    let data = pivot.dataFields[index]
+                    NavigationLink {
+                        PivotValueSettingsView(
+                            title: data.name,
+                            aggregation: Binding(
+                                get: {
+                                    pivot.dataFields.indices.contains(index)
+                                        ? pivot.dataFields[index].aggregation : data.aggregation
+                                },
+                                set: { agg in mutate { $0.setAggregation(agg, forValueAt: index) } }
+                            ),
+                            share: Binding(
+                                get: { pivot.dataFields.indices.contains(index) ? pivot.dataFields[index].share : nil },
+                                set: { share in
+                                    mutate {
+                                        if $0.dataFields.indices.contains(index) { $0.dataFields[index].share = share }
+                                    }
+                                }
+                            ),
+                            aggregations: aggregations(including: data.aggregation),
+                            onRemove: { mutate { $0.remove(field: data.field, valueIndex: index) } }
+                        )
+                    } label: {
+                        HStack {
+                            Text(verbatim: data.name)
+                            Spacer()
+                            Text(verbatim: valueSummary(for: data))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("pivotValue.\(index)")
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button("Pivot.RemoveField", role: .destructive) {
+                            mutate { $0.remove(field: data.field, valueIndex: index) }
+                        }
+                    }
+                }
+            }
+            Menu {
+                ForEach(pivot.fields.indices, id: \.self) { field in
+                    Button(pivot.fields[field].name) {
+                        mutate { $0.place(field: field, in: .values, cache: cache) }
+                    }
+                }
+            } label: {
+                Label("Pivot.AddField", systemImage: "plus.circle")
+            }
+            .accessibilityIdentifier("pivotValues.add")
+        }
+    }
+
+    // MARK: - Slicers section
+
+    @ViewBuilder
+    private var slicersSection: some View {
+        if !slicers.isEmpty || !newSlicers.isEmpty || !sliceable.isEmpty {
+            Section("Pivot.Slicers") {
+                ForEach(slicers) { slicer in
+                    let title = slicer.captions.first ?? slicer.sourceName
+                    NavigationLink {
+                        PivotSlicerItemsView(
+                            title: title,
+                            items: slicer.items,
+                            labels: slicerLabels[slicer.id] ?? [:],
+                            isSelected: { sharedIndex in isSelected(sharedIndex, in: slicer.id) }
+                        )
+                    } label: {
+                        HStack {
+                            Text(verbatim: title)
+                            Spacer()
+                            slicerBadge(for: slicer)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("pivotSlicer.\(slicer.sourceName)")
+                }
+                ForEach(newSlicers, id: \.self) { field in
+                    Text(verbatim: pivot.fields[field].name)
+                }
+                if !sliceable.isEmpty {
+                    Menu {
+                        ForEach(sliceable, id: \.self) { field in
+                            if isLive {
+                                Button(pivot.fields[field].name) {
+                                    liveApply?(.apply(pivot, slicers: selections, newSlicers: [field]))
+                                }
+                            } else {
+                                Toggle(isOn: isNewSlicer(field)) { Text(verbatim: pivot.fields[field].name) }
+                            }
+                        }
+                    } label: {
+                        Label("Pivot.AddSlicer", systemImage: "plus.circle")
+                    }
+                    .accessibilityIdentifier("pivotAddSlicer")
+                }
+            }
+        }
+    }
+
+    // MARK: - Totals section
+
+    private var totalsSection: some View {
+        Section("Pivot.Totals") {
+            Toggle("Pivot.Totals.Rows", isOn: Binding(
+                get: { pivot.showsRowGrandTotals },
+                set: { value in mutate { $0.showsRowGrandTotals = value } }
+            ))
+            Toggle("Pivot.Totals.Columns", isOn: Binding(
+                get: { pivot.showsColumnGrandTotals },
+                set: { value in mutate { $0.showsColumnGrandTotals = value } }
+            ))
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func mutate(_ edit: (inout PivotTable) -> Void) {
+        edit(&pivot)
+        if let liveApply {
+            liveApply(.apply(pivot, slicers: selections, newSlicers: []))
+        }
+    }
+
+    private func triggerRefresh() {
+        if let liveApply {
+            liveApply(.refresh)
+        } else {
+            finish(.refresh)
+        }
+    }
+
+    private static func initialSelections(for pivot: PivotTable, in workbook: Workbook) -> [SlicerCache.ID: Set<Int>] {
+        Dictionary(uniqueKeysWithValues: workbook.slicerCaches(for: pivot).map { slicer in
+            (slicer.id, Set(slicer.items.filter(\.isSelected).map(\.sharedIndex)))
+        })
+    }
+
+    private func filterBadge(for field: Int, labels: [String?]) -> String? {
+        let validIndices = labels.indices.filter { labels[$0] != nil }
+        guard !validIndices.isEmpty else { return nil }
+        let shownCount = validIndices.filter { isShown(item: $0, of: field).wrappedValue }.count
+        guard shownCount < validIndices.count else { return nil }
+        return "\(shownCount)/\(validIndices.count)"
+    }
+
+    private func slicerBadge(for slicer: SlicerCache) -> Text {
+        let total = slicer.items.count
+        let selected = selections[slicer.id]?.count ?? slicer.items.filter(\.isSelected).count
+        if selected >= total {
+            return Text("Pivot.Items.All")
+        }
+        return Text(verbatim: "\(selected)/\(total)")
+    }
+
+    private func valueSummary(for data: PivotDataField) -> String {
+        let agg = Self.label(for: data.aggregation)
+        if let share = data.share {
+            return "\(agg) · \(share.label)"
+        }
+        return agg
     }
 
     private func aggregations(including current: PivotAggregation) -> [PivotAggregation] {
         PivotAggregation.common.contains(current) ? PivotAggregation.common : PivotAggregation.common + [current]
     }
 
-    private static func label(for aggregation: PivotAggregation) -> String {
+    static func label(for aggregation: PivotAggregation) -> String {
         switch aggregation {
         case .sum: return String(localized: "Pivot.Aggregation.Sum")
         case .count: return String(localized: "Pivot.Aggregation.Count")
@@ -234,24 +358,6 @@ struct PivotTablePanel: View {
         }
     }
 
-    private func placement(of field: Int) -> Binding<Placement> {
-        Binding(
-            get: {
-                if pivot.rowFields.contains(field) { return .rows }
-                if pivot.columnFields.contains(field) { return .columns }
-                if pivot.filters.contains(where: { $0.field == field }) { return .filters }
-                return .none
-            },
-            set: { placement in
-                switch placement {
-                case .none: pivot.remove(field: field)
-                case .rows: pivot.place(field: field, in: .rows)
-                case .columns: pivot.place(field: field, in: .columns)
-                case .filters: pivot.place(field: field, in: .filters)
-                }
-            })
-    }
-
     private func isShown(item: Int, of field: Int) -> Binding<Bool> {
         Binding(
             get: {
@@ -260,16 +366,17 @@ struct PivotTablePanel: View {
                 return !pivot.fields[field].items[item].isHidden
             },
             set: { shown in
-                guard pivot.fields[field].items.indices.contains(item) else { return }
-                // A filter showing one item now shows what its items say.
-                for index in pivot.filters.indices where pivot.filters[index].field == field {
-                    guard let only = pivot.filters[index].selectedItem else { continue }
-                    for other in pivot.fields[field].items.indices {
-                        pivot.fields[field].items[other].isHidden = other != only
+                mutate { pivot in
+                    guard pivot.fields[field].items.indices.contains(item) else { return }
+                    for index in pivot.filters.indices where pivot.filters[index].field == field {
+                        guard let only = pivot.filters[index].selectedItem else { continue }
+                        for other in pivot.fields[field].items.indices {
+                            pivot.fields[field].items[other].isHidden = other != only
+                        }
+                        pivot.filters[index].selectedItem = nil
                     }
-                    pivot.filters[index].selectedItem = nil
+                    pivot.fields[field].items[item].isHidden = !shown
                 }
-                pivot.fields[field].items[item].isHidden = !shown
             })
     }
 
@@ -287,6 +394,101 @@ struct PivotTablePanel: View {
             get: { selections[slicer]?.contains(item) == true },
             set: { selected in
                 if selected { selections[slicer, default: []].insert(item) } else { selections[slicer]?.remove(item) }
+                if let liveApply {
+                    liveApply(.apply(pivot, slicers: selections, newSlicers: []))
+                }
             })
+    }
+}
+
+private struct PivotFieldItemsView: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let labels: [String?]
+    let isShown: (Int) -> Binding<Bool>
+    let onRemove: () -> Void
+
+    var body: some View {
+        Form {
+            Section("Pivot.Items") {
+                ForEach(labels.indices, id: \.self) { item in
+                    if let label = labels[item] {
+                        Toggle(isOn: isShown(item)) { Text(verbatim: label) }
+                    }
+                }
+            }
+            Section {
+                Button("Pivot.RemoveField", role: .destructive) {
+                    onRemove()
+                    dismiss()
+                }
+            }
+        }
+        .navigationTitle(title)
+        #if !os(macOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+}
+
+private struct PivotValueSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    @Binding var aggregation: PivotAggregation
+    @Binding var share: PivotShare?
+    let aggregations: [PivotAggregation]
+    let onRemove: () -> Void
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Pivot.Summarize", selection: $aggregation) {
+                    ForEach(aggregations, id: \.self) { item in
+                        Text(PivotTablePanel.label(for: item)).tag(item)
+                    }
+                }
+                .accessibilityIdentifier("pivotSummarize")
+                Picker("Pivot.ShowAs", selection: $share) {
+                    Text("Pivot.ShowAs.Value").tag(PivotShare?.none)
+                    ForEach(PivotShare.allCases, id: \.self) { item in
+                        Text(verbatim: item.label).tag(PivotShare?.some(item))
+                    }
+                }
+                .accessibilityIdentifier("pivotShowAs")
+            }
+            Section {
+                Button("Pivot.RemoveValue", role: .destructive) {
+                    onRemove()
+                    dismiss()
+                }
+            }
+        }
+        .navigationTitle(title)
+        #if !os(macOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+}
+
+private struct PivotSlicerItemsView: View {
+    let title: String
+    let items: [SlicerCache.Item]
+    let labels: [Int: String]
+    let isSelected: (Int) -> Binding<Bool>
+
+    var body: some View {
+        Form {
+            Section("Pivot.Items") {
+                ForEach(items, id: \.sharedIndex) { item in
+                    Toggle(isOn: isSelected(item.sharedIndex)) {
+                        Text(verbatim: labels[item.sharedIndex] ?? PivotTable.blankCaption)
+                    }
+                }
+            }
+        }
+        .navigationTitle(title)
+        #if !os(macOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 }

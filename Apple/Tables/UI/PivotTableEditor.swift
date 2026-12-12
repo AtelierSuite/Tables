@@ -1,7 +1,7 @@
 import SwiftUI
 import TablesEngine
 
-/// The PivotTable fields panel, as a sheet over the workbook.
+/// The PivotTable panel, as a live half-sheet over the workbook.
 struct PivotTableEditor: ViewModifier {
     @Binding var workbook: Workbook
     let state: EditorState
@@ -12,11 +12,22 @@ struct PivotTableEditor: ViewModifier {
         )) {
             if let pivot = state.editingPivotTable.flatMap(workbook.pivotTable) {
                 NavigationStack {
-                    PivotTablePanel(workbook: workbook, pivot: pivot) { outcome in
-                        state.finishEditingPivotTable(outcome, in: &workbook)
-                    }
+                    PivotTablePanel(
+                        workbook: workbook,
+                        pivot: pivot,
+                        onLiveApply: { outcome in
+                            state.applyPivotTableEdit(outcome, in: &workbook)
+                        },
+                        onDismiss: {
+                            state.editingPivotTable = nil
+                        }
+                    )
                 }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
                 .presentationContentInteraction(.scrolls)
+                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+                .presentationBackground(.regularMaterial)
             }
         }
     }
