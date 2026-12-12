@@ -16,6 +16,7 @@ struct FloatingActionBar: View {
     private static let selectionActionsID = "selectionActions"
 
     private var style: CellStyle { state.representativeStyle(in: workbook) }
+    private var selectedPivotID: PivotTable.ID? { state.selectedPivotTable(in: workbook)?.id }
 
     var body: some View {
         // The full set of groups is wider than an iPhone, so the bar scrolls
@@ -33,16 +34,21 @@ struct FloatingActionBar: View {
                 .padding(.horizontal, 12)
                 .animation(.snappy(duration: 0.2), value: state.selectedChartID)
                 .animation(.snappy(duration: 0.2), value: state.selectedDrawingID)
+                .animation(.snappy(duration: 0.2), value: selectedPivotID)
             }
             .scrollIndicators(.hidden)
             .scrollClipDisabled()
             .scrollBounceBehavior(.basedOnSize)
-            // What can be done to a chart or picture just picked out sits at the
-            // far end of the bar; bring it into view rather than leave it to be
-            // found.
-            .onChange(of: state.selectedChartID ?? state.selectedDrawingID) { _, selected in
+            // What can be done to a chart, picture, or PivotTable just picked out
+            // sits at the far end of the bar; bring it into view rather than leave it to be found.
+            .onChange(of: state.selectedChartID ?? state.selectedDrawingID ?? selectedPivotID) { _, selected in
                 guard selected != nil else { return }
                 withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo(Self.selectionActionsID, anchor: .trailing) }
+            }
+            .onAppear {
+                if (state.selectedChartID ?? state.selectedDrawingID ?? selectedPivotID) != nil {
+                    proxy.scrollTo(Self.selectionActionsID, anchor: .trailing)
+                }
             }
         }
         .frame(height: 60)
@@ -78,6 +84,12 @@ struct FloatingActionBar: View {
                     }
                     panelAction("function", label: "Panel.Functions.Title", panel: .functions)
                     insertChartMenu
+                    if state.allowsDataValidation, selectedPivotID == nil {
+                        action("tablecells.badge.ellipsis", isOn: false, label: "Pivot.Title") {
+                            state.beginEditingPivotTable(in: &workbook)
+                        }
+                        .accessibilityIdentifier("pivotTable")
+                    }
                     if state.allowsFreezingPanes {
                         InsertObjectMenu(workbook: $workbook, state: state)
                     }
@@ -95,6 +107,9 @@ struct FloatingActionBar: View {
                 }
                 if state.selectedDrawingID != nil {
                     drawingGroup.id(Self.selectionActionsID)
+                }
+                if selectedPivotID != nil {
+                    pivotGroup.id(Self.selectionActionsID)
                 }
             }
         }
@@ -146,6 +161,21 @@ struct FloatingActionBar: View {
                 state.deleteSelectedDrawing(in: &workbook)
             }
             .accessibilityIdentifier("deleteDrawing")
+        }
+        .transition(.scale.combined(with: .opacity))
+    }
+
+    /// What can be done to the PivotTable the selection is in.
+    private var pivotGroup: some View {
+        group {
+            action("tablecells.badge.ellipsis", isOn: false, label: "Pivot.Title") {
+                state.beginEditingPivotTable(in: &workbook)
+            }
+            .accessibilityIdentifier("editPivotTable")
+            action("arrow.clockwise", isOn: false, label: "Pivot.Refresh") {
+                state.refreshSelectedPivotTable(in: &workbook)
+            }
+            .accessibilityIdentifier("refreshPivotTable")
         }
         .transition(.scale.combined(with: .opacity))
     }

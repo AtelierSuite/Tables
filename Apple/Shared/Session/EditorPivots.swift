@@ -2,6 +2,21 @@ import Foundation
 import TablesEngine
 
 extension EditorState {
+    func selectedPivotTable(in workbook: Workbook) -> PivotTable? {
+        guard allowsDataValidation, let sheetID = activeSheetID ?? workbook.sheets.first?.id else { return nil }
+        return workbook.pivotTable(at: selection.start, on: sheetID)
+    }
+
+    func refreshSelectedPivotTable(in workbook: inout Workbook) {
+        guard let id = selectedPivotTable(in: workbook)?.id else { return }
+        do {
+            try workbook.refreshPivotTable(id)
+        } catch {
+            errorMessage = (error as? PivotRefreshError)?.message ?? error.localizedDescription
+        }
+        refreshMetrics(in: workbook)
+    }
+
     /// Starts editing the PivotTable the selection is in, making one of the
     /// cells around it when it is in none, and shows it.
     func beginEditingPivotTable(in workbook: inout Workbook) {
@@ -18,10 +33,9 @@ extension EditorState {
         }
     }
 
-    /// Carries out what the PivotTable's panel was closed with.
-    func finishEditingPivotTable(_ outcome: PivotTablePanel.Outcome?, in workbook: inout Workbook) {
-        defer { editingPivotTable = nil }
-        guard let outcome, let id = editingPivotTable else { return }
+    /// Carries out a live PivotTable edit while keeping the panel open.
+    func applyPivotTableEdit(_ outcome: PivotTablePanel.Outcome, in workbook: inout Workbook) {
+        guard let id = editingPivotTable else { return }
         do {
             switch outcome {
             case .apply(let pivot, let slicers, let newSlicers):
@@ -32,5 +46,12 @@ extension EditorState {
             errorMessage = (error as? PivotRefreshError)?.message ?? error.localizedDescription
         }
         refreshMetrics(in: workbook)
+    }
+
+    /// Carries out what the PivotTable's panel was closed with.
+    func finishEditingPivotTable(_ outcome: PivotTablePanel.Outcome?, in workbook: inout Workbook) {
+        defer { editingPivotTable = nil }
+        guard let outcome else { return }
+        applyPivotTableEdit(outcome, in: &workbook)
     }
 }
