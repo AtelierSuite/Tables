@@ -774,6 +774,71 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
         frozenColumns -= Self.overlap(of: range, withFirst: frozenColumns)
     }
 
+    @discardableResult
+    public mutating func moveRows(_ range: ClosedRange<Int>, to destination: Int, rewritingFormulas: Bool = true) -> Bool {
+        guard range.lowerBound >= 0, range.upperBound < rowCount,
+              destination >= 0, destination <= rowCount,
+              destination < range.lowerBound || destination > range.upperBound + 1 else { return false }
+        let straddlesMerge = mergedRanges.contains { merge in
+            let span = merge.normalized.rowRange
+            let partialSource = span.overlaps(range) && !(span.lowerBound >= range.lowerBound && span.upperBound <= range.upperBound)
+            let splitsDestination = span.lowerBound < destination && span.upperBound >= destination
+            return partialSource || splitsDestination
+        }
+        guard !straddlesMerge else { return false }
+
+        let map: (Int) -> Int = { FormulaReferenceShifter.movedIndex($0, moving: range, to: destination) }
+        if rewritingFormulas {
+            FormulaReferenceShifter.apply(.move(source: range, to: destination), axis: .row, to: &cells, scope: ownScope)
+        }
+        remapCells { CellAddress(row: map($0.row), column: $0.column) }
+        rowHeights = Dictionary(uniqueKeysWithValues: rowHeights.map { (map($0.key), $0.value) })
+        fittedRows = Set(fittedRows.map(map))
+        hiddenRows = Set(hiddenRows.map(map))
+        rowStyles = Dictionary(uniqueKeysWithValues: rowStyles.map { (map($0.key), $0.value) })
+        mergedRanges = mergedRanges.map { merge in
+            let n = merge.normalized
+            return CellRange(
+                start: CellAddress(row: map(n.start.row), column: n.start.column),
+                end: CellAddress(row: map(n.end.row), column: n.end.column)
+            )
+        }
+        origins?.moveRows(range, to: destination, rowCount: rowCount)
+        return true
+    }
+
+    @discardableResult
+    public mutating func moveColumns(_ range: ClosedRange<Int>, to destination: Int, rewritingFormulas: Bool = true) -> Bool {
+        guard range.lowerBound >= 0, range.upperBound < columnCount,
+              destination >= 0, destination <= columnCount,
+              destination < range.lowerBound || destination > range.upperBound + 1 else { return false }
+        let straddlesMerge = mergedRanges.contains { merge in
+            let span = merge.normalized.columnRange
+            let partialSource = span.overlaps(range) && !(span.lowerBound >= range.lowerBound && span.upperBound <= range.upperBound)
+            let splitsDestination = span.lowerBound < destination && span.upperBound >= destination
+            return partialSource || splitsDestination
+        }
+        guard !straddlesMerge else { return false }
+
+        let map: (Int) -> Int = { FormulaReferenceShifter.movedIndex($0, moving: range, to: destination) }
+        if rewritingFormulas {
+            FormulaReferenceShifter.apply(.move(source: range, to: destination), axis: .column, to: &cells, scope: ownScope)
+        }
+        remapCells { CellAddress(row: $0.row, column: map($0.column)) }
+        columnWidths = Dictionary(uniqueKeysWithValues: columnWidths.map { (map($0.key), $0.value) })
+        hiddenColumns = Set(hiddenColumns.map(map))
+        columnStyles = Dictionary(uniqueKeysWithValues: columnStyles.map { (map($0.key), $0.value) })
+        mergedRanges = mergedRanges.map { merge in
+            let n = merge.normalized
+            return CellRange(
+                start: CellAddress(row: n.start.row, column: map(n.start.column)),
+                end: CellAddress(row: n.end.row, column: map(n.end.column))
+            )
+        }
+        origins?.moveColumns(range, to: destination, columnCount: columnCount)
+        return true
+    }
+
     /// How many of the first `count` lines a removed range takes away.
     private static func overlap(of range: ClosedRange<Int>, withFirst count: Int) -> Int {
         guard count > 0, range.lowerBound < count else { return 0 }

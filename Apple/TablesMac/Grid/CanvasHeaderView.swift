@@ -16,15 +16,22 @@ final class CanvasHeaderView: NSView {
     let sheetID: Worksheet.ID
     /// Builds the menu for a right-click on a column's or row's header.
     var lineMenu: ((_ isColumn: Bool) -> NSMenu?)?
+    /// Returns keyboard focus to the grid when a header is clicked.
+    var focusGrid: (() -> Void)?
 
     private enum Drag {
-        case selecting(isColumn: Bool, anchor: Int)
+        case selecting(isColumn: Bool, anchor: Int, start: CGFloat)
+        case pendingMove(isColumn: Bool, source: ClosedRange<Int>, clicked: Int, start: CGFloat)
+        case moving(isColumn: Bool, source: ClosedRange<Int>, target: Int)
         case resizing(isColumn: Bool, line: Int, start: CGFloat, original: Double)
     }
     private var drag: Drag?
+    private var holdTimer: Timer?
     private var pointerArea: NSTrackingArea?
 
     private static let grabDistance: CGFloat = 3
+    private static let moveThreshold: CGFloat = 3
+    private static let holdDelay: TimeInterval = 0.25
 
     init(sheetID: Worksheet.ID) {
         self.sheetID = sheetID
@@ -116,6 +123,24 @@ final class CanvasHeaderView: NSView {
         CGRect(x: columnBar.minX, y: columnBar.maxY - 1, width: columnBar.width, height: 1).fill()
         CGRect(x: rowBar.maxX - 1, y: rowBar.minY, width: 1, height: rowBar.height).fill()
         drawCorner(CGRect(x: 0, y: 0, width: rowBarWidth, height: columnBarHeight), movable: state.allowsLayingOutTables)
+        if case .moving(let isColumn, _, let target) = drag {
+            drawDropIndicator(at: target, isColumn: isColumn, in: sheet)
+        }
+    }
+
+    private func drawDropIndicator(at target: Int, isColumn: Bool, in sheet: Worksheet) {
+        NSColor.controlAccentColor.setFill()
+        if isColumn {
+            let offset = target < sheet.columnCount ? metrics.x(ofColumn: target) : metrics.totalWidth
+            let x = columnBar.minX + CGFloat(offset)
+            CGRect(x: x - 1.25, y: columnBar.minY, width: 2.5, height: bounds.height - columnBar.minY).fill()
+            NSBezierPath(ovalIn: CGRect(x: x - 3.5, y: columnBar.minY + 1, width: 7, height: 7)).fill()
+        } else {
+            let offset = target < sheet.rowCount ? metrics.y(ofRow: target) : metrics.totalHeight
+            let y = rowBar.minY + CGFloat(offset)
+            CGRect(x: rowBar.minX, y: y - 1.25, width: bounds.width - rowBar.minX, height: 2.5).fill()
+            NSBezierPath(ovalIn: CGRect(x: rowBar.minX + 1, y: y - 3.5, width: 7, height: 7)).fill()
+        }
     }
 
     /// Where the bars meet: the handle the table is moved by, and a click
@@ -159,7 +184,43 @@ final class CanvasHeaderView: NSView {
         return nil
     }
 
+    private func selectedMovableRange(containing line: Int, isColumn: Bool, in sheet: Worksheet, state: EditorState) -> ClosedRange<Int>? {
+        guard state.allowsInsertingAndDeleting, !state.hasMultipleSelections else { return nil }
+        let isWhole = isColumn ? state.selectionSpansEntireColumns(in: sheet) : state.selectionSpansEntireRows(in: sheet)
+        guard isWhole else { return nil }
+        let normalized = state.selection.normalized
+        let range = isColumn ? normalized.columnRange : normalized.rowRange
+        guard range.contains(line) else { return nil }
+        let bounds = state.movableLineBounds(isColumn: isColumn, in: sheet)
+        guard range.lowerBound >= bounds.lowerBound, range.upperBound < bounds.upperBound else { return nil }
+        return range
+    }
+
+    private func dropTarget(at along: CGFloat, isColumn: Bool, in sheet: Worksheet, state: EditorState) -> Int {
+        let bounds = state.movableLineBounds(isColumn: isColumn, in: sheet)
+        guard !bounds.isEmpty else { return bounds.lowerBound }
+        if along <= 0 { return bounds.lowerBound }
+        let total = isColumn ? metrics.totalWidth : metrics.totalHeight
+        if Double(along) >= total { return bounds.upperBound }
+        let index = line(at: along, isColumn: isColumn)
+        let start = isColumn ? metrics.x(ofColumn: index) : metrics.y(ofRow: index)
+        let length = isColumn ? metrics.width(ofColumn: index) : metrics.height(ofRow: index)
+        let raw = Double(along) < start + length / 2 ? index : index + 1
+        return min(max(raw, bounds.lowerBound), bounds.upperBound)
+    }
+
+    private func cancelHoldTimer() {
+        holdTimer?.invalidate()
+        holdTimer = nil
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { cancelHoldTimer() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     override func mouseDown(with event: NSEvent) {
+        cancelHoldTimer()
         guard let document, let (isColumn, along) = position(of: convert(event.locationInWindow, from: nil)) else { return }
         let state = document.state
         if state.editingAddress != nil {
@@ -167,6 +228,7 @@ final class CanvasHeaderView: NSView {
         }
         state.selectChart(nil)
         state.selectDrawing(nil)
+        focusGrid?()
         let sheet = document.activeSheet
         if let boundary = boundary(near: along, isColumn: isColumn) {
             if event.clickCount == 2, isColumn {
@@ -178,23 +240,58 @@ final class CanvasHeaderView: NSView {
             return
         }
         let line = line(at: along, isColumn: isColumn)
+        if !event.modifierFlags.contains(.shift),
+           let range = selectedMovableRange(containing: line, isColumn: isColumn, in: sheet, state: state) {
+            drag = .pendingMove(isColumn: isColumn, source: range, clicked: line, start: along)
+            return
+        }
         var anchor = line
         if event.modifierFlags.contains(.shift) { anchor = isColumn ? state.anchor.column : state.anchor.row }
         select(from: anchor, to: line, isColumn: isColumn, in: sheet, state: state)
-        drag = .selecting(isColumn: isColumn, anchor: anchor)
+        drag = .selecting(isColumn: isColumn, anchor: anchor, start: along)
         document.notify()
+
+        if !event.modifierFlags.contains(.shift),
+           state.allowsInsertingAndDeleting,
+           state.movableLineBounds(isColumn: isColumn, in: sheet).contains(line) {
+            holdTimer = Timer.scheduledTimer(withTimeInterval: Self.holdDelay, repeats: false) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, case .selecting(let col, _, _) = self.drag, col == isColumn else { return }
+                    self.drag = .moving(isColumn: isColumn, source: line...line, target: line)
+                    NSCursor.closedHand.set()
+                    self.needsDisplay = true
+                }
+            }
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let document, let drag else { return }
         let state = document.state
+        let sheet = document.activeSheet
         let point = convert(event.locationInWindow, from: nil)
         switch drag {
-        case .selecting(let isColumn, let anchor):
+        case .selecting(let isColumn, let anchor, let start):
             let along = isColumn ? point.x - columnBar.minX : point.y - rowBar.minY
+            if abs(along - start) > Self.moveThreshold { cancelHoldTimer() }
             select(from: anchor, to: line(at: along, isColumn: isColumn), isColumn: isColumn,
-                   in: document.activeSheet, state: state)
+                   in: sheet, state: state)
             document.notify()
+            superview?.autoscroll(with: event)
+        case .pendingMove(let isColumn, let source, _, let start):
+            let along = isColumn ? point.x - columnBar.minX : point.y - rowBar.minY
+            guard abs(along - start) > Self.moveThreshold else { return }
+            let target = dropTarget(at: along, isColumn: isColumn, in: sheet, state: state)
+            self.drag = .moving(isColumn: isColumn, source: source, target: target)
+            NSCursor.closedHand.set()
+            needsDisplay = true
+        case .moving(let isColumn, let source, let currentTarget):
+            let along = isColumn ? point.x - columnBar.minX : point.y - rowBar.minY
+            let target = dropTarget(at: along, isColumn: isColumn, in: sheet, state: state)
+            if target != currentTarget {
+                self.drag = .moving(isColumn: isColumn, source: source, target: target)
+                needsDisplay = true
+            }
             superview?.autoscroll(with: event)
         case .resizing(let isColumn, let line, let start, let original):
             let along = isColumn ? point.x - columnBar.minX : point.y - rowBar.minY
@@ -207,7 +304,31 @@ final class CanvasHeaderView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        cancelHoldTimer()
+        let finished = drag
         drag = nil
+        switch finished {
+        case .pendingMove(let isColumn, _, let clicked, _):
+            if let document {
+                select(from: clicked, to: clicked, isColumn: isColumn, in: document.activeSheet, state: document.state)
+                document.notify()
+            }
+        case .moving(let isColumn, let source, let target):
+            needsDisplay = true
+            if let document, target < source.lowerBound || target > source.upperBound + 1 {
+                let state = document.state
+                document.edit {
+                    if isColumn {
+                        state.moveColumns(source, to: target, in: &$0)
+                    } else {
+                        state.moveRows(source, to: target, in: &$0)
+                    }
+                }
+            }
+            updatePointer(for: event)
+        default:
+            break
+        }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -255,6 +376,10 @@ final class CanvasHeaderView: NSView {
         guard drag == nil, let (isColumn, along) = position(of: convert(event.locationInWindow, from: nil)) else { return }
         if boundary(near: along, isColumn: isColumn) != nil {
             (isColumn ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).set()
+        } else if let document,
+                  selectedMovableRange(containing: line(at: along, isColumn: isColumn),
+                                       isColumn: isColumn, in: document.activeSheet, state: document.state) != nil {
+            NSCursor.openHand.set()
         } else {
             NSCursor.arrow.set()
         }

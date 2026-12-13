@@ -155,7 +155,7 @@ extension ConditionalRule {
             switch operation {
             case .insert(let index, let count): landed = Worksheet.span(span, insertingAt: index, count: count)
             case .remove(let removed): landed = Worksheet.span(span, removing: removed)
-            case .translate: landed = span
+            case .translate, .move: landed = span
             }
             guard let landed, landed.lowerBound <= last else { return nil }
             var moved = box

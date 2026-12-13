@@ -315,6 +315,42 @@ extension EditorState {
         finishStructuralEdit(in: workbook)
     }
 
+    func movableLineBounds(isColumn: Bool, in sheet: Worksheet) -> Range<Int> {
+        let total = isColumn ? sheet.columnCount : sheet.rowCount
+        guard let edges = sheet.tableEdges else { return 0..<total }
+        if isColumn { return min(edges.headerColumns, total)..<total }
+        let start = min(edges.headerRows, total)
+        return start..<max(start, total - edges.footerRows)
+    }
+
+    @discardableResult
+    func moveRows(_ range: ClosedRange<Int>, to destination: Int, in workbook: inout Workbook) -> Bool {
+        guard allowsInsertingOrDeleting() else { return false }
+        let index = activeIndex(in: workbook)
+        let id = workbook.sheets[index].id
+        guard workbook.moveRows(range, on: id, to: destination) else { return false }
+        let start = destination > range.upperBound ? destination - range.count : destination
+        let moved = start...(start + range.count - 1)
+        selectEntireRows(moved, in: workbook.sheets[index])
+        anchor = CellAddress(row: moved.lowerBound, column: 0)
+        finishStructuralEdit(in: workbook)
+        return true
+    }
+
+    @discardableResult
+    func moveColumns(_ range: ClosedRange<Int>, to destination: Int, in workbook: inout Workbook) -> Bool {
+        guard allowsInsertingOrDeleting() else { return false }
+        let index = activeIndex(in: workbook)
+        let id = workbook.sheets[index].id
+        guard workbook.moveColumns(range, on: id, to: destination) else { return false }
+        let start = destination > range.upperBound ? destination - range.count : destination
+        let moved = start...(start + range.count - 1)
+        selectEntireColumns(moved, in: workbook.sheets[index])
+        anchor = CellAddress(row: 0, column: moved.lowerBound)
+        finishStructuralEdit(in: workbook)
+        return true
+    }
+
     func deleteSelectedRows(in workbook: inout Workbook) {
         guard allowsInsertingOrDeleting() else { return }
         let index = activeIndex(in: workbook)

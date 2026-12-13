@@ -418,6 +418,8 @@ extension Worksheet {
                     $0 > removed.upperBound ? $0 - removed.count : $0
                 })
             case .translate: return rows
+            case .move(let source, let destination):
+                return Set(rows.map { FormulaReferenceShifter.movedIndex($0, moving: source, to: destination) })
             }
         }
         filter.filteredRows = moved(filter.filteredRows)
@@ -446,6 +448,8 @@ extension Worksheet {
                 case .remove(let removed):
                     landed = removed.contains(column) ? nil : (column > removed.upperBound ? column - removed.count : column)
                 case .translate: landed = column
+                case .move(let source, let destination):
+                    landed = FormulaReferenceShifter.movedIndex(column, moving: source, to: destination)
                 }
                 guard let landed, new.columnRange.contains(landed) else {
                     if filter.columns[offset] != nil { lostCriterion = true }

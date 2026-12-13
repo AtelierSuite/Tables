@@ -360,7 +360,7 @@ extension ChartReference {
         switch operation {
         case .insert(let index, let count): moved = Worksheet.span(span, insertingAt: index, count: count)
         case .remove(let removed): moved = Worksheet.span(span, removing: removed)
-        case .translate: moved = span
+        case .translate, .move: moved = span
         }
         guard let moved else { return nil }
         var start = box.start
@@ -495,7 +495,7 @@ extension ChartPlacement {
                 result.from[keyPath: offset] = 0
                 result.to[keyPath: offset] = 0
             }
-        case .translate:
+        case .translate, .move:
             break
         }
         return result
