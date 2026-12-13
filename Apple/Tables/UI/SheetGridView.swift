@@ -55,6 +55,7 @@ struct SheetGridView: View {
     @State private var tableDrag: (id: Worksheet.ID, offset: CGSize)?
     /// What the dragged table is lined up with, shown while it is.
     @State private var canvasGuides: [CanvasSnapping.Guide] = []
+    @State private var lineMove: (isColumn: Bool, source: ClosedRange<Int>, target: Int)?
     /// The table being renamed from its menu, and the name typed so far.
     /// The table whose name is being typed in place, and what is typed.
     @State private var renamingTableID: Worksheet.ID?
@@ -528,7 +529,10 @@ struct SheetGridView: View {
                     width: metrics.width(ofColumn: column), height: barHeight,
                     isSelected: !state.isTableUnfocused && state.selectedRanges.contains { $0.columnRange.contains(column) },
                     isHiddenNeighbor: sheet.hiddenColumns.contains(column + 1),
-                    onSelect: { state.selectEntireColumns(column...column, in: activeSheet) },
+                    onSelect: {
+                        if state.editingAddress != nil { state.commitEditing(in: &workbook, then: nil) }
+                        state.selectEntireColumns(column...column, in: activeSheet)
+                    },
                     onResize: { delta in
                         state.resizeColumn(column, to: (metrics.width(ofColumn: column) + delta) / metrics.zoom, in: &workbook)
                     },
@@ -536,6 +540,10 @@ struct SheetGridView: View {
                         state.resizeColumn(line, to: (metrics.width(ofColumn: line) + delta) / metrics.zoom, in: &workbook)
                     },
                     onFit: { state.fitColumn(column, in: &workbook) },
+                    onMove: movableHeaderRange(containing: column, isColumn: true).map { range in
+                        { translation in updateLineMove(range: range, line: column, isColumn: true, translation: translation) }
+                    },
+                    onMoveEnd: { commitLineMove() },
                     actions: {
                         HeaderMenuBuilder(axis: .column, index: column, workbook: $workbook, state: state).actions()
                     }
@@ -548,13 +556,20 @@ struct SheetGridView: View {
                     width: barWidth, height: metrics.height(ofRow: row),
                     isSelected: !state.isTableUnfocused && state.selectedRanges.contains { $0.rowRange.contains(row) },
                     isHiddenNeighbor: sheet.hiddenRows.contains(row + 1),
-                    onSelect: { state.selectEntireRows(row...row, in: activeSheet) },
+                    onSelect: {
+                        if state.editingAddress != nil { state.commitEditing(in: &workbook, then: nil) }
+                        state.selectEntireRows(row...row, in: activeSheet)
+                    },
                     onResize: { delta in
                         state.resizeRow(row, to: (metrics.height(ofRow: row) + delta) / metrics.zoom, in: &workbook)
                     },
                     onResizePrevious: resizer(forLineBefore: row, hidden: sheet.hiddenRows) { line, delta in
                         state.resizeRow(line, to: (metrics.height(ofRow: line) + delta) / metrics.zoom, in: &workbook)
                     },
+                    onMove: movableHeaderRange(containing: row, isColumn: false).map { range in
+                        { translation in updateLineMove(range: range, line: row, isColumn: false, translation: translation) }
+                    },
+                    onMoveEnd: { commitLineMove() },
                     actions: {
                         HeaderMenuBuilder(axis: .row, index: row, workbook: $workbook, state: state).actions()
                     }
@@ -567,6 +582,67 @@ struct SheetGridView: View {
                 .offset(x: -barWidth, y: metrics.totalHeight)
             tableHandle(for: sheet, width: barWidth, height: barHeight)
                 .offset(x: -barWidth, y: -barHeight)
+            if let move = lineMove {
+                if move.isColumn {
+                    let x = move.target < sheet.columnCount ? metrics.x(ofColumn: move.target) : metrics.totalWidth
+                    Rectangle()
+                        .fill(Color.accentColor)
+                        .frame(width: 2.5, height: barHeight + metrics.totalHeight)
+                        .offset(x: x - 1.25, y: -barHeight)
+                        .allowsHitTesting(false)
+                } else {
+                    let y = move.target < sheet.rowCount ? metrics.y(ofRow: move.target) : metrics.totalHeight
+                    Rectangle()
+                        .fill(Color.accentColor)
+                        .frame(width: barWidth + metrics.totalWidth, height: 2.5)
+                        .offset(x: -barWidth, y: y - 1.25)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+    }
+
+    private func movableHeaderRange(containing line: Int, isColumn: Bool) -> ClosedRange<Int>? {
+        guard state.allowsInsertingAndDeleting, !state.hasMultipleSelections, !state.isTableUnfocused else { return nil }
+        let isWhole = isColumn ? state.selectionSpansEntireColumns(in: activeSheet) : state.selectionSpansEntireRows(in: activeSheet)
+        guard isWhole else { return nil }
+        let normalized = state.selection.normalized
+        let range = isColumn ? normalized.columnRange : normalized.rowRange
+        guard range.contains(line) else { return nil }
+        let bounds = state.movableLineBounds(isColumn: isColumn, in: activeSheet)
+        guard range.lowerBound >= bounds.lowerBound, range.upperBound < bounds.upperBound else { return nil }
+        return range
+    }
+
+    private func updateLineMove(range: ClosedRange<Int>, line: Int, isColumn: Bool, translation: Double) {
+        let bounds = state.movableLineBounds(isColumn: isColumn, in: activeSheet)
+        guard !bounds.isEmpty else { return }
+        let start = isColumn ? metrics.x(ofColumn: line) : metrics.y(ofRow: line)
+        let length = isColumn ? metrics.width(ofColumn: line) : metrics.height(ofRow: line)
+        let along = start + length / 2 + translation
+        let total = isColumn ? metrics.totalWidth : metrics.totalHeight
+        let raw: Int
+        if along <= 0 {
+            raw = bounds.lowerBound
+        } else if along >= total {
+            raw = bounds.upperBound
+        } else {
+            let index = isColumn ? metrics.column(atX: along) : metrics.row(atY: along)
+            let indexStart = isColumn ? metrics.x(ofColumn: index) : metrics.y(ofRow: index)
+            let indexLength = isColumn ? metrics.width(ofColumn: index) : metrics.height(ofRow: index)
+            raw = along < indexStart + indexLength / 2 ? index : index + 1
+        }
+        lineMove = (isColumn, range, min(max(raw, bounds.lowerBound), bounds.upperBound))
+    }
+
+    private func commitLineMove() {
+        guard let move = lineMove else { return }
+        lineMove = nil
+        guard move.target < move.source.lowerBound || move.target > move.source.upperBound + 1 else { return }
+        if move.isColumn {
+            state.moveColumns(move.source, to: move.target, in: &workbook)
+        } else {
+            state.moveRows(move.source, to: move.target, in: &workbook)
         }
     }
 
@@ -1769,7 +1845,10 @@ struct SheetGridView: View {
                         height: columnLabelHeight,
                         isSelected: !state.isTableUnfocused && state.selectedRanges.contains { $0.columnRange.contains(column) },
                         isHiddenNeighbor: activeSheet.hiddenColumns.contains(column + 1),
-                        onSelect: { state.selectEntireColumns(column...column, in: activeSheet) },
+                        onSelect: {
+                        if state.editingAddress != nil { state.commitEditing(in: &workbook, then: nil) }
+                        state.selectEntireColumns(column...column, in: activeSheet)
+                    },
                         onResize: { delta in
                             state.resizeColumn(
                                 column,
@@ -1781,6 +1860,10 @@ struct SheetGridView: View {
                             state.resizeColumn(line, to: (metrics.width(ofColumn: line) + delta) / metrics.zoom, in: &workbook)
                         },
                         onFit: { state.fitColumn(column, in: &workbook) },
+                        onMove: movableHeaderRange(containing: column, isColumn: true).map { range in
+                            { translation in updateLineMove(range: range, line: column, isColumn: true, translation: translation) }
+                        },
+                        onMoveEnd: { commitLineMove() },
                         actions: {
                             HeaderMenuBuilder(
                                 axis: .column, index: column, workbook: $workbook, state: state
@@ -1798,6 +1881,15 @@ struct SheetGridView: View {
                         }
                     }
                 }
+            }
+            if let move = lineMove, move.isColumn {
+                let x = (move.target < activeSheet.columnCount ? metrics.x(ofColumn: move.target) : metrics.totalWidth)
+                    - (move.target < activeSheet.frozenColumns ? 0 : state.scrollOffset.x)
+                Rectangle()
+                    .fill(Color.accentColor)
+                    .frame(width: 2.5, height: columnLabelHeight)
+                    .offset(x: x - 1.25)
+                    .allowsHitTesting(false)
             }
         }
         .clipped()
@@ -1819,7 +1911,10 @@ struct SheetGridView: View {
                         height: metrics.height(ofRow: row),
                         isSelected: !state.isTableUnfocused && state.selectedRanges.contains { $0.rowRange.contains(row) },
                         isHiddenNeighbor: activeSheet.hiddenRows.contains(row + 1),
-                        onSelect: { state.selectEntireRows(row...row, in: activeSheet) },
+                        onSelect: {
+                        if state.editingAddress != nil { state.commitEditing(in: &workbook, then: nil) }
+                        state.selectEntireRows(row...row, in: activeSheet)
+                    },
                         onResize: { delta in
                             state.resizeRow(
                                 row,
@@ -1830,6 +1925,10 @@ struct SheetGridView: View {
                         onResizePrevious: resizer(forLineBefore: row, hidden: activeSheet.hiddenRows) { line, delta in
                             state.resizeRow(line, to: (metrics.height(ofRow: line) + delta) / metrics.zoom, in: &workbook)
                         },
+                        onMove: movableHeaderRange(containing: row, isColumn: false).map { range in
+                            { translation in updateLineMove(range: range, line: row, isColumn: false, translation: translation) }
+                        },
+                        onMoveEnd: { commitLineMove() },
                         actions: {
                             HeaderMenuBuilder(
                                 axis: .row, index: row, workbook: $workbook, state: state
@@ -1846,6 +1945,15 @@ struct SheetGridView: View {
                         }
                     }
                 }
+            }
+            if let move = lineMove, !move.isColumn {
+                let y = (move.target < activeSheet.rowCount ? metrics.y(ofRow: move.target) : metrics.totalHeight)
+                    - (move.target < activeSheet.frozenRows ? 0 : state.scrollOffset.y)
+                Rectangle()
+                    .fill(Color.accentColor)
+                    .frame(width: rowLabelWidth, height: 2.5)
+                    .offset(y: y - 1.25)
+                    .allowsHitTesting(false)
             }
         }
         .clipped()

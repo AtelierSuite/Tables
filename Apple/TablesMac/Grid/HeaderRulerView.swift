@@ -17,13 +17,18 @@ final class HeaderRulerView: NSRulerView {
     var isColumns: Bool { orientation == .horizontalRuler }
 
     private enum Drag {
-        case selecting(anchor: Int)
+        case selecting(anchor: Int, start: CGFloat)
+        case pendingMove(source: ClosedRange<Int>, clicked: Int, start: CGFloat)
+        case moving(source: ClosedRange<Int>, target: Int)
         case resizing(line: Int, start: CGFloat, original: Double)
     }
 
     private var drag: Drag?
+    private var holdTimer: Timer?
     /// Close enough to a boundary to grab it.
     private static let grabDistance: CGFloat = 4
+    private static let moveThreshold: CGFloat = 3
+    private static let holdDelay: TimeInterval = 0.25
 
     init(scrollView: NSScrollView, orientation: NSRulerView.Orientation) {
         super.init(scrollView: scrollView, orientation: orientation)
@@ -197,6 +202,16 @@ final class HeaderRulerView: NSRulerView {
             CGRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
         }
         if outlineThickness > 0 { drawOutline(of: sheet) }
+        if case .moving(_, let target) = drag {
+            let offset = target < lineCount ? start(of: target) : (isColumns ? metrics.totalWidth : metrics.totalHeight)
+            let indicator = rulerRect(start: offset, length: 0, frozen: target < frozenCount)
+            NSColor.controlAccentColor.setFill()
+            if isColumns {
+                CGRect(x: indicator.minX - 1.25, y: outlineThickness, width: 2.5, height: bounds.height - outlineThickness).fill()
+            } else {
+                CGRect(x: outlineThickness, y: indicator.minY - 1.25, width: bounds.width - outlineThickness, height: 2.5).fill()
+            }
+        }
     }
 
     // MARK: - Mouse
@@ -221,7 +236,43 @@ final class HeaderRulerView: NSRulerView {
         for line in 0..<min(frozenCount, lineCount) { addGrab(for: line, frozen: true) }
     }
 
+    private func selectedMovableRange(containing line: Int, in sheet: Worksheet, state: EditorState) -> ClosedRange<Int>? {
+        guard state.allowsInsertingAndDeleting, !state.hasMultipleSelections else { return nil }
+        let isWhole = isColumns ? state.selectionSpansEntireColumns(in: sheet) : state.selectionSpansEntireRows(in: sheet)
+        guard isWhole else { return nil }
+        let normalized = state.selection.normalized
+        let range = isColumns ? normalized.columnRange : normalized.rowRange
+        guard range.contains(line) else { return nil }
+        let bounds = state.movableLineBounds(isColumn: isColumns, in: sheet)
+        guard range.lowerBound >= bounds.lowerBound, range.upperBound < bounds.upperBound else { return nil }
+        return range
+    }
+
+    private func dropTarget(at position: CGFloat, in sheet: Worksheet, state: EditorState) -> Int {
+        let bounds = state.movableLineBounds(isColumn: isColumns, in: sheet)
+        guard !bounds.isEmpty else { return bounds.lowerBound }
+        if position <= 0 { return bounds.lowerBound }
+        let total = isColumns ? metrics.totalWidth : metrics.totalHeight
+        if Double(position) >= total { return bounds.upperBound }
+        let index = line(at: position)
+        let origin = start(of: index)
+        let len = length(of: index)
+        let raw = Double(position) < origin + len / 2 ? index : index + 1
+        return min(max(raw, bounds.lowerBound), bounds.upperBound)
+    }
+
+    private func cancelHoldTimer() {
+        holdTimer?.invalidate()
+        holdTimer = nil
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { cancelHoldTimer() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     override func mouseDown(with event: NSEvent) {
+        cancelHoldTimer()
         guard let document else { return }
         let state = document.state
         let position = gridPosition(of: convert(event.locationInWindow, from: nil))
@@ -243,25 +294,58 @@ final class HeaderRulerView: NSRulerView {
         }
         let line = line(at: position)
         let sheet = document.activeSheet
+        window?.makeFirstResponder(clientView)
+        if !event.modifierFlags.contains(.shift),
+           let range = selectedMovableRange(containing: line, in: sheet, state: state) {
+            drag = .pendingMove(source: range, clicked: line, start: position)
+            return
+        }
         var anchor = line
         if event.modifierFlags.contains(.shift) {
             anchor = isColumns ? state.anchor.column : state.anchor.row
         }
         select(from: anchor, to: line, in: sheet, state: state)
-        window?.makeFirstResponder(clientView)
-        drag = .selecting(anchor: anchor)
+        drag = .selecting(anchor: anchor, start: position)
         document.notify()
+
+        if !event.modifierFlags.contains(.shift),
+           state.allowsInsertingAndDeleting,
+           state.movableLineBounds(isColumn: isColumns, in: sheet).contains(line) {
+            holdTimer = Timer.scheduledTimer(withTimeInterval: Self.holdDelay, repeats: false) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, case .selecting = self.drag else { return }
+                    self.drag = .moving(source: line...line, target: line)
+                    NSCursor.closedHand.set()
+                    self.needsDisplay = true
+                }
+            }
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let document, let drag else { return }
         let state = document.state
+        let sheet = document.activeSheet
         let position = gridPosition(of: convert(event.locationInWindow, from: nil))
         switch drag {
-        case .selecting(let anchor):
+        case .selecting(let anchor, let start):
+            if abs(position - start) > Self.moveThreshold { cancelHoldTimer() }
             clientView?.autoscroll(with: event)
-            select(from: anchor, to: line(at: position), in: document.activeSheet, state: state)
+            select(from: anchor, to: line(at: position), in: sheet, state: state)
             document.notify()
+        case .pendingMove(let source, _, let start):
+            guard abs(position - start) > Self.moveThreshold else { return }
+            let target = dropTarget(at: position, in: sheet, state: state)
+            self.drag = .moving(source: source, target: target)
+            NSCursor.closedHand.set()
+            needsDisplay = true
+        case .moving(let source, let currentTarget):
+            clientView?.autoscroll(with: event)
+            let target = dropTarget(at: position, in: sheet, state: state)
+            if target != currentTarget {
+                self.drag = .moving(source: source, target: target)
+                needsDisplay = true
+            }
         case .resizing(let line, let start, let original):
             let size = max(isColumns ? Worksheet.minimumColumnWidth : Worksheet.minimumRowHeight,
                            original + Double(position - start) / state.zoom)
@@ -276,7 +360,30 @@ final class HeaderRulerView: NSRulerView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        cancelHoldTimer()
+        let finished = drag
         drag = nil
+        switch finished {
+        case .pendingMove(_, let clicked, _):
+            if let document {
+                select(from: clicked, to: clicked, in: document.activeSheet, state: document.state)
+                document.notify()
+            }
+        case .moving(let source, let target):
+            needsDisplay = true
+            if let document, target < source.lowerBound || target > source.upperBound + 1 {
+                let state = document.state
+                document.edit {
+                    if isColumns {
+                        state.moveColumns(source, to: target, in: &$0)
+                    } else {
+                        state.moveRows(source, to: target, in: &$0)
+                    }
+                }
+            }
+        default:
+            break
+        }
         window?.invalidateCursorRects(for: self)
     }
 

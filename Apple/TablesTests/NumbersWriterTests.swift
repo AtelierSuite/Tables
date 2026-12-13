@@ -665,6 +665,36 @@ struct NumbersMovingTests {
         #expect(engine.message(2)?.uint(5) == 0)
     }
 
+    @Test("Moving rows and columns reorders cells, keeps range formulas intact, and saves back to Numbers")
+    func moveRowsAndColumns() throws {
+        var (workbook, source) = try NumbersReader.document(from: document())
+        let id = workbook.sheets[0].id
+        let didMoveRow = workbook.moveRows(2...2, on: id, to: 1)
+        #expect(didMoveRow)
+        #expect(NumbersEditPolicy.reconcile(workbook, from: source.imported, source: source).violation == nil)
+        #expect(workbook.sheets[0][CellAddress(a1: "A2")!].value == .text("Food"))
+        #expect(workbook.sheets[0][CellAddress(a1: "A3")!].value == .text("Rent"))
+        #expect(workbook.sheets[0][CellAddress(a1: "B4")!].formula == "SUM(B2:B3)")
+        #expect(workbook.sheets[0][CellAddress(a1: "B4")!].value == .number(1500))
+
+        let (reread, _) = try NumbersReader.document(from: save(workbook, source))
+        #expect(reread.sheets[0][CellAddress(a1: "A2")!].value == .text("Food"))
+        #expect(reread.sheets[0][CellAddress(a1: "A3")!].value == .text("Rent"))
+        #expect(reread.sheets[0][CellAddress(a1: "B4")!].formula == "SUM(B2:B3)")
+
+        var movedHeader = source.imported
+        let didMoveHeader = movedHeader.moveRows(2...2, on: id, to: 0)
+        #expect(didMoveHeader)
+        #expect(NumbersEditPolicy.reconcile(movedHeader, from: source.imported, source: source).violation == .movingCells)
+
+        var movedColumns = source.imported
+        let didMoveColumn = movedColumns.moveColumns(1...1, on: id, to: 0)
+        #expect(didMoveColumn)
+        #expect(movedColumns.sheets[0][CellAddress(a1: "A2")!].value == .number(1200))
+        #expect(movedColumns.sheets[0][CellAddress(a1: "B2")!].value == .text("Rent"))
+        #expect(movedColumns.sheets[0][CellAddress(a1: "A4")!].formula == "SUM(A2:A3)")
+    }
+
     @Test("Moving cells is refused where something Tables can't move depends on them")
     func refused() throws {
         let (protectedWorkbook, protectedSource) = try NumbersReader.document(from: document(protected: true))

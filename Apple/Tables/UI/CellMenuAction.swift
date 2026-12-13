@@ -159,6 +159,22 @@ struct CellMenuBuilder {
         }
         return [
             .separator,
+            HeaderMenuAction(title: String(localized: "HeaderMenu.Row.InsertAbove"), symbol: "arrow.up.to.line") {
+                target()
+                state.insertRows(above: true, in: &workbook.wrappedValue)
+            },
+            HeaderMenuAction(title: String(localized: "HeaderMenu.Row.InsertBelow"), symbol: "arrow.down.to.line") {
+                target()
+                state.insertRows(above: false, in: &workbook.wrappedValue)
+            },
+            HeaderMenuAction(title: String(localized: "HeaderMenu.Column.InsertBefore"), symbol: "arrow.left.to.line") {
+                target()
+                state.insertColumns(before: true, in: &workbook.wrappedValue)
+            },
+            HeaderMenuAction(title: String(localized: "HeaderMenu.Column.InsertAfter"), symbol: "arrow.right.to.line") {
+                target()
+                state.insertColumns(before: false, in: &workbook.wrappedValue)
+            },
             HeaderMenuAction(
                 title: String(localized: "CellMenu.InsertCells"), symbol: "plus.square",
                 children: [

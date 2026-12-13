@@ -58,6 +58,8 @@ extension Worksheet {
             case .remove(let range):
                 landed = range.contains(id) ? nil : (id > range.upperBound ? id - range.count : id)
             case .translate: landed = id
+            case .move(let source, let destination):
+                landed = FormulaReferenceShifter.movedIndex(id, moving: source, to: destination)
             }
             guard landed != id else { continue }
             changed = true

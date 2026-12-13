@@ -47,6 +47,15 @@ public struct SheetOrigins: Hashable, Sendable {
         Self.remove(range, from: &columns, total: columnCount)
     }
 
+    public mutating func moveRows(_ range: ClosedRange<Int>, to destination: Int, rowCount: Int) {
+        if formatRows != nil { Self.move(range, to: destination, in: &formatRows, total: rowCount) }
+        Self.move(range, to: destination, in: &rows, total: rowCount)
+    }
+
+    public mutating func moveColumns(_ range: ClosedRange<Int>, to destination: Int, columnCount: Int) {
+        Self.move(range, to: destination, in: &columns, total: columnCount)
+    }
+
     /// Rows added at the end, which are new wherever the rest have moved.
     public mutating func appendRows(_ count: Int, rowCount: Int, formattedLike source: Int? = nil) {
         insertFormatRows(count, at: rowCount, rowCount: rowCount, formattedLike: source)
@@ -74,6 +83,16 @@ public struct SheetOrigins: Hashable, Sendable {
     private static func remove(_ range: ClosedRange<Int>, from origins: inout [Int?]?, total: Int) {
         var list = origins ?? (0..<total).map { $0 }
         list.removeSubrange(range.clamped(to: 0...max(0, list.count - 1)))
+        origins = list
+    }
+
+    private static func move(_ range: ClosedRange<Int>, to destination: Int, in origins: inout [Int?]?, total: Int) {
+        var list = origins ?? (0..<total).map { $0 }
+        let clamped = range.clamped(to: 0...max(0, list.count - 1))
+        let moved = Array(list[clamped])
+        list.removeSubrange(clamped)
+        let target = destination > clamped.upperBound ? destination - moved.count : destination
+        list.insert(contentsOf: moved, at: max(0, min(target, list.count)))
         origins = list
     }
 }

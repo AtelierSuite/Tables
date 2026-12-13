@@ -72,4 +72,30 @@ extension Workbook {
         recalculate()
         return true
     }
+
+    @discardableResult
+    public mutating func moveRows(_ range: ClosedRange<Int>, on sheetID: Worksheet.ID, to destination: Int) -> Bool {
+        guard let index = index(of: sheetID) else { return false }
+        let sheetName = sheets[index].name
+        guard sheets[index].moveRows(range, to: destination, rewritingFormulas: false) else { return false }
+        for sheetIndex in sheets.indices {
+            let scope = FormulaReferenceShifter.Scope(sheet: sheetName, host: sheets[sheetIndex].name)
+            FormulaReferenceShifter.apply(.move(source: range, to: destination), axis: .row, to: &sheets[sheetIndex].cells, scope: scope)
+        }
+        recalculate()
+        return true
+    }
+
+    @discardableResult
+    public mutating func moveColumns(_ range: ClosedRange<Int>, on sheetID: Worksheet.ID, to destination: Int) -> Bool {
+        guard let index = index(of: sheetID) else { return false }
+        let sheetName = sheets[index].name
+        guard sheets[index].moveColumns(range, to: destination, rewritingFormulas: false) else { return false }
+        for sheetIndex in sheets.indices {
+            let scope = FormulaReferenceShifter.Scope(sheet: sheetName, host: sheets[sheetIndex].name)
+            FormulaReferenceShifter.apply(.move(source: range, to: destination), axis: .column, to: &sheets[sheetIndex].cells, scope: scope)
+        }
+        recalculate()
+        return true
+    }
 }

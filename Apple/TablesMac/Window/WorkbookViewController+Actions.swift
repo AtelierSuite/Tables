@@ -711,7 +711,9 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         }
         menu.addItem(.separator())
         menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Row.InsertAbove"), #selector(insertRowsAbove(_:))))
+        menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Row.InsertBelow"), #selector(insertRowsBelow(_:))))
         menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Column.InsertBefore"), #selector(insertColumnsBefore(_:))))
+        menu.addItem(MainMenu.item(String(localized: "HeaderMenu.Column.InsertAfter"), #selector(insertColumnsAfter(_:))))
         Self.shiftCellsItems().forEach(menu.addItem)
         menu.addItem(.separator())
         menu.addItem(MainMenu.item(String(localized: "Format.Merge.Merge"), #selector(mergeCells(_:))))

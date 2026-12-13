@@ -110,6 +110,10 @@ final class CanvasView: NSView {
         let headers = CanvasHeaderView(sheetID: active)
         headers.document = document
         headers.lineMenu = { [weak self] isColumn in self?.lineMenu?(isColumn) }
+        headers.focusGrid = { [weak self] in
+            guard let self, let grid = self.grid else { return }
+            self.window?.makeFirstResponder(grid)
+        }
         headers.alphaValue = 0
         addSubview(headers, positioned: .below, relativeTo: guideView)
         headers.place(around: frame)

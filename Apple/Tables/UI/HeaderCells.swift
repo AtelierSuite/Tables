@@ -17,6 +17,8 @@ struct ColumnHeaderCell: View {
     /// Nil for the first column.
     var onResizePrevious: ((Double) -> Void)? = nil
     let onFit: () -> Void
+    var onMove: ((Double) -> Void)? = nil
+    var onMoveEnd: (() -> Void)? = nil
     /// Built on demand rather than handed over ready-made: the grid rebuilds
     /// every visible header on each scroll frame, and a menu's worth of
     /// localized titles and closures per header is a cost paid for something
@@ -33,13 +35,16 @@ struct ColumnHeaderCell: View {
             .background(isSelected ? Color.accentColor.opacity(0.16) : .clear)
             .contentShape(.rect)
             .background { NativeMenuPresenter(actions: actions, trigger: menuTrigger) }
+            .modifier(HeaderMoveDrag(isVertical: false, onMove: onMove, onMoveEnd: onMoveEnd))
             .overlay(alignment: .bottom) { Rectangle().fill(Color.gridLine).frame(height: 1) }
             .overlay(alignment: .trailing) { HiddenSeam(isVertical: true, isVisible: isHiddenNeighbor) }
             .overlay(alignment: .trailing) {
                 ResizeGrip(isVertical: true, extent: width, onResize: onResize, onDoubleTap: onFit)
             }
             .overlay(alignment: .leading) {
-                if let onResizePrevious { ResizeGrip(isVertical: true, extent: width, onResize: onResizePrevious) }
+                if onMove == nil, let onResizePrevious {
+                    ResizeGrip(isVertical: true, extent: width, onResize: onResizePrevious)
+                }
             }
             // After the grips, so taps that land on them still reach the header.
             .onTapGesture(count: 2) { menuTrigger += 1 }
@@ -62,6 +67,8 @@ struct RowHeaderCell: View {
     /// Resizes the row above, from a grip on this one's top edge, for the
     /// reason `ColumnHeaderCell.onResizePrevious` gives. Nil for the first row.
     var onResizePrevious: ((Double) -> Void)? = nil
+    var onMove: ((Double) -> Void)? = nil
+    var onMoveEnd: (() -> Void)? = nil
     /// Built on demand, for the reason `ColumnHeaderCell.actions` gives.
     let actions: () -> [HeaderMenuAction]
 
@@ -75,13 +82,16 @@ struct RowHeaderCell: View {
             .background(isSelected ? Color.accentColor.opacity(0.16) : .clear)
             .contentShape(.rect)
             .background { NativeMenuPresenter(actions: actions, trigger: menuTrigger) }
+            .modifier(HeaderMoveDrag(isVertical: true, onMove: onMove, onMoveEnd: onMoveEnd))
             .overlay(alignment: .trailing) { Rectangle().fill(Color.gridLine).frame(width: 1) }
             .overlay(alignment: .bottom) { HiddenSeam(isVertical: false, isVisible: isHiddenNeighbor) }
             .overlay(alignment: .bottom) {
                 ResizeGrip(isVertical: false, extent: height, onResize: onResize)
             }
             .overlay(alignment: .top) {
-                if let onResizePrevious { ResizeGrip(isVertical: false, extent: height, onResize: onResizePrevious) }
+                if onMove == nil, let onResizePrevious {
+                    ResizeGrip(isVertical: false, extent: height, onResize: onResizePrevious)
+                }
             }
             // After the grips, so taps that land on them still reach the header.
             .onTapGesture(count: 2) { menuTrigger += 1 }
@@ -128,6 +138,26 @@ private struct DoubleTapAction: ViewModifier {
     func body(content: Content) -> some View {
         if let perform {
             content.onTapGesture(count: 2, perform: perform)
+        } else {
+            content
+        }
+    }
+}
+
+private struct HeaderMoveDrag: ViewModifier {
+    let isVertical: Bool
+    let onMove: ((Double) -> Void)?
+    let onMoveEnd: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        if let onMove, let onMoveEnd {
+            content.highPriorityGesture(
+                DragGesture(minimumDistance: 6, coordinateSpace: .global)
+                    .onChanged { value in
+                        onMove(isVertical ? value.translation.height : value.translation.width)
+                    }
+                    .onEnded { _ in onMoveEnd() }
+            )
         } else {
             content
         }

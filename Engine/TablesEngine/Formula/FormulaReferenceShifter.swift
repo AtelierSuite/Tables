@@ -14,6 +14,26 @@ public enum FormulaReferenceShifter {
         /// Every unanchored reference moves by `delta`, as when a formula is
         /// filled from one cell to another.
         case translate(delta: Int)
+        /// The inclusive zero-based `source` range of lines was moved before `to`.
+        case move(source: ClosedRange<Int>, to: Int)
+    }
+
+    /// Where `line` lands after moving `source` before `destination`.
+    public static func movedIndex(_ line: Int, moving source: ClosedRange<Int>, to destination: Int) -> Int {
+        if destination >= source.lowerBound && destination <= source.upperBound + 1 { return line }
+        let count = source.count
+        if destination < source.lowerBound {
+            if line < destination { return line }
+            if line < source.lowerBound { return line + count }
+            if line <= source.upperBound { return destination + (line - source.lowerBound) }
+            return line
+        } else {
+            let targetStart = destination - count
+            if line < source.lowerBound { return line }
+            if line <= source.upperBound { return targetStart + (line - source.lowerBound) }
+            if line < destination { return line - count }
+            return line
+        }
     }
 
     /// Rewrites a formula as if it had been filled from one cell to another:
@@ -198,6 +218,14 @@ public enum FormulaReferenceShifter {
                        token.end < characters.count, characters[token.end] == ":",
                        let end = scanReference(characters, from: token.end + 1) {
                         result += transform(token, end, removing: removed, axis: axis)
+                        last = (end.end, name)
+                        index = end.end
+                        continue
+                    }
+                    if case .move(let source, let destination) = operation, scope?.covers(name) ?? true,
+                       token.end < characters.count, characters[token.end] == ":",
+                       let end = scanReference(characters, from: token.end + 1) {
+                        result += transform(token, end, moving: source, to: destination, axis: axis)
                         last = (end.end, name)
                         index = end.end
                         continue
@@ -449,6 +477,14 @@ public enum FormulaReferenceShifter {
             guard let span = Worksheet.span(start...end, removing: removed) else { return CellError.referenceError.rawValue }
             return render(token.startAnchored, name(span.lowerBound)) + ":" + render(token.endAnchored, name(span.upperBound))
         }
+        if case .move(let source, let destination) = operation, let start = line(token.start), let end = line(token.end), start <= end {
+            if source.lowerBound >= start && source.upperBound <= end && destination >= start && destination <= end + 1 {
+                return original
+            }
+            let a = movedIndex(start, moving: source, to: destination)
+            let b = movedIndex(end, moving: source, to: destination)
+            return render(token.startAnchored, name(min(a, b))) + ":" + render(token.endAnchored, name(max(a, b)))
+        }
         guard let first = moved(token.startAnchored, token.start),
               let last = moved(token.endAnchored, token.end) else { return CellError.referenceError.rawValue }
         return first + ":" + last
@@ -477,6 +513,33 @@ public enum FormulaReferenceShifter {
         }
         guard let span = Worksheet.span(first...last, removing: removed) else { return CellError.referenceError.rawValue }
         return placed(start, at: span.lowerBound) + ":" + placed(end, at: span.upperBound)
+    }
+
+    private static func transform(
+        _ start: ReferenceToken, _ end: ReferenceToken, moving source: ClosedRange<Int>, to destination: Int, axis: Axis
+    ) -> String {
+        func line(_ token: ReferenceToken) -> Int? {
+            axis == .row ? Int(token.rowDigits).map { $0 - 1 } : CellAddress.columnIndex(token.columnLetters)
+        }
+        func placed(_ token: ReferenceToken, at line: Int) -> String {
+            var token = token
+            if axis == .row {
+                token.rowDigits = String(line + 1)
+            } else {
+                token.columnLetters = CellAddress.columnName(line)
+            }
+            return render(token)
+        }
+        guard let first = line(start), let last = line(end), first <= last else {
+            let operation = Operation.move(source: source, to: destination)
+            return transform(start, operation: operation, axis: axis) + ":" + transform(end, operation: operation, axis: axis)
+        }
+        if source.lowerBound >= first && source.upperBound <= last && destination >= first && destination <= last + 1 {
+            return render(start) + ":" + render(end)
+        }
+        let a = movedIndex(first, moving: source, to: destination)
+        let b = movedIndex(last, moving: source, to: destination)
+        return placed(start, at: min(a, b)) + ":" + placed(end, at: max(a, b))
     }
 
     private static func transform(
@@ -533,6 +596,9 @@ public enum FormulaReferenceShifter {
             let moved = line + delta
             // Falling off the top or left edge is a genuine broken reference.
             return moved < 0 ? .broken : .moved(moved)
+        case .move(let source, let destination):
+            let moved = movedIndex(line, moving: source, to: destination)
+            return moved == line ? .same : .moved(moved)
         }
     }
 
