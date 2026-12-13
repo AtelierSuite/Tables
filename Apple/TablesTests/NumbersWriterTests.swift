@@ -634,6 +634,64 @@ struct NumbersMovingTests {
         #expect(styles.messages(3).first { $0.uint(1) == 1 }?.uint(2) == 2, "the bold style counts the new cell")
     }
 
+    @Test("A number entered in a row inserted above or appended below a currency row keeps its currency format on save")
+    func insertedRowCurrencyFormatting() throws {
+        var yen = ProtobufMessage()
+        yen.set(1, uint: NumbersFormats.FormatType.currency)
+        yen.set(2, uint: 0)
+        yen.set(3, bytes: Array("JPY".utf8))
+        yen.set(5, bool: true)
+        var table = NumbersDocumentBuilder.Table(name: "Table 1", rows: [
+            [.text("Item"), .text("Amount")],
+            [.text("Rent"), .formattedCurrency(1_200, exponent: 0, format: 1)],
+            [.text("Food"), .formattedCurrency(500, exponent: 0, format: 1)],
+        ])
+        table.headerRows = 1
+        table.hasStyles = true
+        table.formats = [yen]
+        var document = NumbersDocumentBuilder()
+        document.addSheet("Budget", tables: [table])
+        let (workbook, source) = try NumbersReader.document(from: document.singleFile())
+        let expectedFormat = "\"¥\"#,##0"
+        #expect(workbook.sheets[0][CellAddress(a1: "B2")!].style.numberFormat == expectedFormat)
+
+        // Insert a row above the first body row and enter a number.
+        var edited = workbook
+        edited.sheets[0].insertRows(1, at: 1)
+        edited.sheets[0][CellAddress(a1: "B2")!].value = .number(3_400)
+        #expect(edited.sheets[0][CellAddress(a1: "B2")!].style.numberFormat == expectedFormat)
+        let (reconciled, violation) = NumbersEditPolicy.reconcile(edited, from: workbook, source: source)
+        #expect(violation == nil)
+
+        let savedData = try save(reconciled, source)
+        let (reread, savedSource) = try NumbersReader.document(from: savedData)
+        let sheet = reread.sheets[0]
+        #expect(sheet[CellAddress(a1: "B2")!].value == .number(3_400))
+        #expect(sheet[CellAddress(a1: "B2")!].style.numberFormat == expectedFormat)
+        let stored = try #require(savedSource.tables.values.first?.storage[CellAddress(a1: "B2")!].flatMap(NumbersCellStorage.init))
+        #expect(stored.type == NumbersCellStorage.CellType.currency)
+        #expect(stored.key(of: NumbersFormats.StorageField.currency) == 1)
+
+        // Insert a row above a currency row, save while empty, re-open, then enter a number.
+        var emptyInsert = workbook
+        emptyInsert.sheets[0].insertRows(1, at: 2)
+        let emptySavedData = try save(emptyInsert, source)
+        var (rereadEmpty, emptySource) = try NumbersReader.document(from: emptySavedData)
+        #expect(rereadEmpty.sheets[0][CellAddress(a1: "B3")!].style.numberFormat == expectedFormat)
+        rereadEmpty.sheets[0][CellAddress(a1: "B3")!].value = .number(750)
+        let afterEntry = try NumbersReader.workbook(from: save(rereadEmpty, emptySource))
+        #expect(afterEntry.sheets[0][CellAddress(a1: "B3")!].value == .number(750))
+        #expect(afterEntry.sheets[0][CellAddress(a1: "B3")!].style.numberFormat == expectedFormat)
+
+        // Append a row below the last currency row and enter a number.
+        var appended = workbook
+        appended.sheets[0].addRows(1)
+        appended.sheets[0][CellAddress(a1: "B4")!].value = .number(990)
+        let rereadAppended = try NumbersReader.workbook(from: save(appended, source))
+        #expect(rereadAppended.sheets[0][CellAddress(a1: "B4")!].value == .number(990))
+        #expect(rereadAppended.sheets[0][CellAddress(a1: "B4")!].style.numberFormat == expectedFormat)
+    }
+
     @Test("A row added below the last is formatted like it")
     func appendedRowFormatting() throws {
         var table = NumbersDocumentBuilder.Table(name: "Table 1", rows: [

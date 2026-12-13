@@ -650,7 +650,7 @@ private struct TableReader {
                             cell: parsed.key(of: NumbersStyles.Field.cellStyle).flatMap { styles[$0] ?? nil },
                             base: base
                         )
-                        if let field = NumbersFormats.storageField(forCellType: parsed.type),
+                        if let field = NumbersFormats.storageField(forCellType: parsed.type) ?? Self.emptyFormatField(of: parsed),
                            let key = parsed.key(of: field), let code = formats[key] ?? nil {
                             cell?.style.numberFormat = code
                         }
@@ -671,6 +671,16 @@ private struct TableReader {
         readHeaders(store, table: table, archive: archive)
         worksheet.mergedRanges = Self.mergedRanges(store, in: archive)
         readHiddenStates(table, archive: archive)
+    }
+
+    private static func emptyFormatField(of storage: NumbersCellStorage) -> UInt32? {
+        guard storage.type == NumbersCellStorage.CellType.empty else { return nil }
+        let present = [
+            NumbersFormats.StorageField.currency,
+            NumbersFormats.StorageField.number,
+            NumbersFormats.StorageField.date,
+        ].filter { storage.key(of: $0) != nil }
+        return present.count == 1 ? present[0] : nil
     }
 
     /// Fields of a `TST.DataStore`, the lists a table's cells keep keys into.
