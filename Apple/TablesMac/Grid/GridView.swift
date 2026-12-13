@@ -637,6 +637,17 @@ final class GridView: NSView, NSTextFieldDelegate {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         // Option-Down opens the cell's list, as it does in Excel.
         if event.keyCode == 125, modifiers.contains(.option), showDropDown() { return }
+        // Option-Arrows insert rows above/below and columns before/after, as in Numbers.
+        if modifiers == .option,
+           document.state.selectedChartID == nil, document.state.selectedDrawingID == nil {
+            switch event.keyCode {
+            case 126: document.edit { document.state.insertRows(above: true, in: &$0) }; return
+            case 125: document.edit { document.state.insertRows(above: false, in: &$0) }; return
+            case 123: document.edit { document.state.insertColumns(before: true, in: &$0) }; return
+            case 124: document.edit { document.state.insertColumns(before: false, in: &$0) }; return
+            default: break
+            }
+        }
         // F2 edits the cell in place, as it does in Excel.
         if event.keyCode == 120 {
             beginEditing(at: document.state.selectedAddress, seed: nil)
