@@ -321,6 +321,7 @@ struct NumbersDocumentBuilder {
         case empty
         case number(Int64, exponent: Int)
         case currency(Int64, exponent: Int)
+        case formattedCurrency(Int64, exponent: Int, format: UInt32)
         case negativeZero
         case text(String)
         case richText(String)
@@ -527,6 +528,9 @@ struct NumbersDocumentBuilder {
                 return Self.cellStorage(type: 2, flags: 0x1, Self.decimal128(significand, exponent: exponent))
             case .currency(let significand, let exponent):
                 return Self.cellStorage(type: 10, flags: 0x1, Self.decimal128(significand, exponent: exponent))
+            case .formattedCurrency(let significand, let exponent, let format):
+                let fields = Self.decimal128(significand, exponent: exponent) + Self.littleEndian(format)
+                return Self.cellStorage(type: 10, flags: 0x1 | 0x4000, fields)
             case .negativeZero:
                 var zero = Self.decimal128(0, exponent: 0)
                 zero[15] |= 0x80

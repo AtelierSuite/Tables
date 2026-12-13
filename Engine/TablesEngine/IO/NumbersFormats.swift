@@ -155,7 +155,7 @@ enum NumbersFormats {
     }
 
     private static let currencyCodesBySymbol: [String: String] = {
-        var codes: [String: String] = [:]
+        var codes: [String: String] = ["￥": "JPY"]
         for code in Locale.commonISOCurrencyCodes.reversed() { codes[currencySymbol(code)] = code }
         for code in ["CNY", "EUR", "GBP", "JPY", "USD"] { codes[currencySymbol(code)] = code }
         return codes

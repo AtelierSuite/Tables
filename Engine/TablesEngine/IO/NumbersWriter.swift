@@ -532,13 +532,25 @@ private struct TableWriter {
         }
         if (formulaKey != nil) != storage.hasFormula { patch.noteFormulaCountChange(formulaKey != nil ? 1 : -1) }
         var updated = storage.replacingValue(with: cell, formulaKey: formulaKey) { strings.key(for: $0) }
-        if case .number = cell.value, cell.style.numberFormat != original.style.numberFormat,
-           [NumbersCellStorage.CellType.number, NumbersCellStorage.CellType.currency].contains(updated.type),
-           let format = NumbersFormats.format(forCode: cell.style.numberFormat),
-           let key = numberFormats.key(for: format) {
-            let isCurrency = format.uint(NumbersFormats.Field.type) == NumbersFormats.FormatType.currency
-            updated.type = isCurrency ? NumbersCellStorage.CellType.currency : NumbersCellStorage.CellType.number
-            updated.setKey(key, of: isCurrency ? NumbersFormats.StorageField.currency : NumbersFormats.StorageField.number)
+        if case .number = cell.value,
+           [NumbersCellStorage.CellType.number, NumbersCellStorage.CellType.currency].contains(updated.type) {
+            if let format = NumbersFormats.format(forCode: cell.style.numberFormat) {
+                let isCurrency = format.uint(NumbersFormats.Field.type) == NumbersFormats.FormatType.currency
+                let field = isCurrency ? NumbersFormats.StorageField.currency : NumbersFormats.StorageField.number
+                let needsFormat = cell.style.numberFormat != original.style.numberFormat
+                    || (updated.key(of: field) == nil && (isCurrency || cell.style.numberFormat != NumberFormatPreset.general.code))
+                if needsFormat, let key = numberFormats.key(for: format) {
+                    updated.type = isCurrency ? NumbersCellStorage.CellType.currency : NumbersCellStorage.CellType.number
+                    updated.setKey(key, of: field)
+                } else if isCurrency {
+                    updated.type = NumbersCellStorage.CellType.currency
+                }
+            } else if updated.type == NumbersCellStorage.CellType.number,
+                      cell.style.numberFormat == original.style.numberFormat,
+                      updated.key(of: NumbersFormats.StorageField.currency) != nil,
+                      updated.key(of: NumbersFormats.StorageField.number) == nil {
+                updated.type = NumbersCellStorage.CellType.currency
+            }
         }
         try formatting.format(&updated, as: cell.style, was: original.style, at: address, patch: &patch)
         return updated.isBare ? nil : updated.encoded
