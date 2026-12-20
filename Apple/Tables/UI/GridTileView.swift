@@ -53,6 +53,7 @@ struct PaintedBorders: Equatable, Sendable {
 /// the blank ones need nothing but their hairlines, which the tile can derive
 /// from its own line ranges.
 struct TileContents: Equatable, Sendable {
+    var isProtected = false
     var cells: [PaintedCell] = []
     var merges: [PaintedMerge] = []
     var covered: Set<CellAddress> = []
@@ -194,7 +195,7 @@ struct GridTileView: View, Equatable {
             .accessibilityLabel(hasComment
                 ? String(format: Self.commentedLabelFormat, Self.description(of: cell, at: address))
                 : Self.description(of: cell, at: address))
-            .accessibilityHint(CellSpeech.formulaHint(for: cell) ?? "")
+            .accessibilityHint(contents.isProtected && cell.style.isFormulaHidden ? "" : CellSpeech.formulaHint(for: cell) ?? "")
             .accessibilityAddTraits(.isButton)
             .accessibilityRespondsToUserInteraction(true)
             .modifier(RotorEntry(address: address, rotor: rotor))

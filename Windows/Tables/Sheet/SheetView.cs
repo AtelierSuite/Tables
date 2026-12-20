@@ -9,6 +9,8 @@ using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -48,6 +50,8 @@ public sealed class SheetView : UserControl
     readonly ScrollBar vertical = new() { Orientation = Orientation.Vertical, IndicatorMode = ScrollingIndicatorMode.MouseIndicator };
     readonly ScrollBar horizontal = new() { Orientation = Orientation.Horizontal, IndicatorMode = ScrollingIndicatorMode.MouseIndicator };
     readonly Canvas overlay = new();
+    readonly Canvas accessibleCells = new() { IsHitTestVisible = false };
+    int speechVersion;
     readonly TextBox editor = new();
     readonly FormulaAssist assist;
     readonly OpPainter painter = new();
@@ -96,7 +100,9 @@ public sealed class SheetView : UserControl
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.Children.Add(canvas);
+        root.Children.Add(accessibleCells);
         root.Children.Add(overlay);
+        AutomationProperties.SetLiveSetting(editor, AutomationLiveSetting.Polite);
         Microsoft.UI.Xaml.Controls.Grid.SetColumn(vertical, 1);
         Microsoft.UI.Xaml.Controls.Grid.SetRow(horizontal, 1);
         root.Children.Add(vertical);
@@ -211,8 +217,7 @@ public sealed class SheetView : UserControl
         }
         DropTiles();
         UpdateScrollBars();
-        PlaceEditor();
-        canvas.Invalidate();
+        Scrolled();
     }
 
     public void SetZoom(double value)
@@ -221,8 +226,7 @@ public sealed class SheetView : UserControl
         if (value == zoom) return;
         zoom = value;
         UpdateScrollBars();
-        PlaceEditor();
-        canvas.Invalidate();
+        Scrolled();
         ZoomChanged?.Invoke(zoom);
     }
 
@@ -230,10 +234,59 @@ public sealed class SheetView : UserControl
     {
         var moved = state == null || next.ActiveRow != state.ActiveRow || next.ActiveColumn != state.ActiveColumn
             || next.Selection != state.Selection;
+        var announce = moved || next.Sheet != state?.Sheet || next.ContentVersion != state?.ContentVersion;
         state = next;
+        if (announce) DescribeCells(next, ++speechVersion);
         if (moved && drag == DragKind.None) Reveal(next.Selection.Row2, next.Selection.Column2);
         PlaceEditor();
         canvas.Invalidate();
+    }
+
+    async void DescribeCells(EngineState snapshot, int version)
+    {
+        accessibleCells.Children.Clear();
+        await System.Threading.Tasks.Task.Delay(120);
+        if (version != speechVersion || !IsLoaded || editing ||
+            !AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged)) return;
+        var result = await engine.Call("cellTexts", quiet: true);
+        if (!result.Ok || version != speechVersion || editing || !IsLoaded || metrics?.Sheet != snapshot.Sheet ||
+            result.Result.ValueKind != JsonValueKind.Object) return;
+        var grid = result.Result;
+        foreach (var entry in grid.GetProperty("rows").EnumerateArray())
+        {
+            int row = entry.GetProperty("row").GetInt32();
+            var texts = entry.GetProperty("texts");
+            for (int i = 0; i < texts.GetArrayLength(); i++)
+            {
+                int column = grid.GetProperty("columns")[i].GetInt32();
+                string address = grid.GetProperty("names")[i].GetString() + (row + 1);
+                string text = texts[i].GetString() ?? "";
+                string label = text.Length == 0 ? Loc.T("Grid.Cell.Accessibility.Empty", address)
+                    : Loc.T("Grid.Cell.Accessibility.Value", address, text);
+                string formula = entry.GetProperty("formulas")[i].GetString() ?? "";
+                if (formula.Length > 0) label += ", " + Loc.T("Grid.Cell.Accessibility.Formula", formula);
+                if (row == snapshot.ActiveRow && column == snapshot.ActiveColumn)
+                {
+                    if (snapshot.Selection.Top != snapshot.Selection.Bottom || snapshot.Selection.Left != snapshot.Selection.Right)
+                        label = snapshot.Name + ", " + label;
+                    AutomationProperties.SetName(editor, label);
+                    FrameworkElementAutomationPeer.FromElement(editor)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+                }
+                var frame = metrics.CellFrame(row, column);
+                foreach (var pane in Panes())
+                {
+                    var rect = ToScreen(pane, frame);
+                    if (rect.Left < pane.Clip.Left || rect.Top < pane.Clip.Top ||
+                        rect.Left >= pane.Clip.Right || rect.Top >= pane.Clip.Bottom) continue;
+                    var cell = new TextBlock { Width = rect.Width, Height = rect.Height, Text = label, Opacity = 0 };
+                    AutomationProperties.SetName(cell, label);
+                    Canvas.SetLeft(cell, rect.Left);
+                    Canvas.SetTop(cell, rect.Top);
+                    accessibleCells.Children.Add(cell);
+                    break;
+                }
+            }
+        }
     }
 
     void DropTiles()
@@ -244,6 +297,7 @@ public sealed class SheetView : UserControl
 
     void Scrolled()
     {
+        if (state != null) DescribeCells(state, ++speechVersion);
         PlaceEditor();
         canvas.Invalidate();
     }

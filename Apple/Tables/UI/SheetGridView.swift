@@ -959,7 +959,7 @@ struct SheetGridView: View {
     static func contents(
         of plan: TilePlan, in sheet: Worksheet, lookup: SheetLookup, metrics: SheetMetrics
     ) -> TileContents {
-        var painted = TileContents()
+        var painted = TileContents(isProtected: sheet.isProtected)
 
         // Merges get a pass of their own rather than being drawn by the cell at
         // their top-left corner: that corner is frequently outside the tile the

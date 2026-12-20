@@ -248,6 +248,9 @@ test("describes the cells around the active one for the accessible grid", () => 
   assert.equal(result.rows[0].texts[0], "Total");
   assert.equal(result.rows[1].texts[0], "3");
   assert.equal(result.formula, "=1+2");
+  assert.equal(result.columns[0], 0);
+  assert.equal(result.rows[1].formulas[0], "=1+2");
+  assert.equal(result.rows[0].formulas[0], "");
 });
 
 test("charts the selection, reads the chart's data back and keeps it through a save", () => {

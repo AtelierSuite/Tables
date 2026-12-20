@@ -1331,9 +1331,11 @@ export class GridView extends EventTarget {
     let spoken = "";
     const header = document.createElement("div");
     header.setAttribute("role", "row");
-    for (const name of found.names) {
+    header.setAttribute("aria-rowindex", 1);
+    for (const [offset, name] of found.names.entries()) {
       const cell = document.createElement("div");
       cell.setAttribute("role", "columnheader");
+      cell.setAttribute("aria-colindex", found.columns[offset] + 2);
       cell.textContent = name;
       header.append(cell);
     }
@@ -1341,32 +1343,35 @@ export class GridView extends EventTarget {
     for (const entry of found.rows) {
       const line = document.createElement("div");
       line.setAttribute("role", "row");
-      line.setAttribute("aria-rowindex", entry.row + 1);
+      line.setAttribute("aria-rowindex", entry.row + 2);
       const number = document.createElement("div");
       number.setAttribute("role", "rowheader");
+      number.setAttribute("aria-colindex", 1);
       number.textContent = entry.row + 1;
       line.append(number);
       entry.texts.forEach((text, offset) => {
-        const at = found.column + offset;
+        const at = found.columns[offset];
         const cell = document.createElement("div");
         cell.setAttribute("role", "gridcell");
-        cell.setAttribute("aria-colindex", at + 1);
+        cell.setAttribute("aria-colindex", at + 2);
         const selected = entry.row >= Math.min(activeRow, endRow) && entry.row <= Math.max(activeRow, endRow)
           && at >= Math.min(activeColumn, endColumn) && at <= Math.max(activeColumn, endColumn);
         cell.setAttribute("aria-selected", selected);
         const label = describe(`${found.names[offset]}${entry.row + 1}`, text);
-        cell.setAttribute("aria-label", label);
+        const formula = entry.formulas[offset];
+        const description = formula ? `${label}, ${this.t("Grid.Cell.Accessibility.Formula", formula)}` : label;
+        cell.setAttribute("aria-label", description);
         cell.textContent = text;
         if (entry.row === row && at === column) {
           cell.id = "grid-active-cell";
-          spoken = found.formula ? `${label}, ${this.t("Grid.Cell.Accessibility.Formula", found.formula)}` : label;
+          spoken = description;
         }
         line.append(cell);
       });
       lines.push(line);
     }
-    this.aria.setAttribute("aria-rowcount", this.metrics?.layout.rows ?? -1);
-    this.aria.setAttribute("aria-colcount", this.metrics?.layout.columns ?? -1);
+    this.aria.setAttribute("aria-rowcount", this.metrics ? this.metrics.layout.rows + 1 : -1);
+    this.aria.setAttribute("aria-colcount", this.metrics ? this.metrics.layout.columns + 1 : -1);
     this.aria.replaceChildren(...lines);
     if (spoken && !this.editing) {
       this.editor.ariaLabel = spoken;

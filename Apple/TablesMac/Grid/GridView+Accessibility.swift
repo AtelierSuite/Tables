@@ -45,7 +45,7 @@ extension GridView {
         let sheet = document.activeSheet
         let metrics = document.state.metrics
         let selection = document.state.selection.normalized
-        var cells: [(row: Int, column: Int, address: CellAddress, frame: CGRect, label: String, isSelected: Bool)] = []
+        var cells: [(row: Int, column: Int, address: CellAddress, frame: CGRect, label: String, hint: String?, isSelected: Bool)] = []
         for (rowIndex, row) in lines.rows.enumerated() where !sheet.hiddenRows.contains(row) {
             for (columnIndex, column) in lines.columns.enumerated() where !sheet.hiddenColumns.contains(column) {
                 let address = CellAddress(row: row, column: column)
@@ -54,11 +54,12 @@ extension GridView {
                 let frame = NSAccessibility.screenRect(
                     fromView: self, rect: metrics.frame(for: sheet.mergedRange(containing: address) ?? CellRange(address)))
                 let label = CellSpeech.description(of: sheet.displayedCell(at: address), at: address)
-                cells.append((rowIndex, columnIndex, address, frame, label, selection.contains(address)))
+                let hint = sheet.hidesFormula(at: address) ? nil : CellSpeech.formulaHint(for: sheet[address])
+                cells.append((rowIndex, columnIndex, address, frame, label, hint, selection.contains(address)))
             }
         }
         // VoiceOver keeps hold of a cell between questions, so the same cells are handed back until one changes.
-        let key = cells.map { "\($0.address.a1)|\($0.label)|\($0.isSelected)|\($0.frame)" }
+        let key = cells.map { "\($0.address.a1)|\($0.label)|\($0.hint ?? "")|\($0.isSelected)|\($0.frame)" }
         guard key != accessibilityCellsKey else { return accessibilityCells + accessibilityOverlays }
         var elements: [NSAccessibilityElement] = []
         for cell in cells {
@@ -66,7 +67,7 @@ extension GridView {
             guard let element = element as? NSAccessibilityElement else { continue }
             element.setAccessibilityRowIndexRange(NSRange(location: cell.row, length: 1))
             element.setAccessibilityColumnIndexRange(NSRange(location: cell.column, length: 1))
-            element.setAccessibilityHelp(CellSpeech.formulaHint(for: sheet[cell.address]))
+            element.setAccessibilityHelp(cell.hint)
             element.setAccessibilitySelected(cell.isSelected)
             element.setAccessibilityIdentifier("cell.\(cell.address.a1)")
             elements.append(element)

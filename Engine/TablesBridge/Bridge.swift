@@ -193,12 +193,18 @@ final class Bridge {
             let active = session.selectedAddress
             let rows = max(0, active.row - 8)...min(max(0, sheet.rowCount - 1), active.row + 8)
             let columns = max(0, active.column - 4)...min(max(0, sheet.columnCount - 1), active.column + 4)
+            let visible = columns.filter { !sheet.hiddenColumns.contains($0) }
+            func formula(_ address: CellAddress) -> String {
+                sheet.hidesFormula(at: address) ? "" : sheet[address].formula.map { "=" + $0 } ?? ""
+            }
             return [
                 "row": rows.lowerBound, "column": columns.lowerBound,
-                "names": columns.map { CellAddress.columnName($0) },
-                "formula": sheet[active].formula.map { "=" + $0 } ?? "",
+                "columns": visible, "names": visible.map { CellAddress.columnName($0) },
+                "formula": formula(active),
                 "rows": rows.filter { !sheet.hiddenRows.contains($0) }.map { row -> [String: Any] in
-                    ["row": row, "texts": columns.map { CellFormatter.displayText(for: sheet.displayedCell(at: CellAddress(row: row, column: $0))) }]
+                    let addresses = visible.map { CellAddress(row: row, column: $0) }
+                    return ["row": row, "formulas": addresses.map(formula),
+                            "texts": addresses.map { CellFormatter.displayText(for: sheet.displayedCell(at: $0)) }]
                 },
             ]
         case "merge": session.mergeSelection()
