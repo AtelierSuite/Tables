@@ -532,8 +532,17 @@ private struct TableWriter {
         }
         if (formulaKey != nil) != storage.hasFormula { patch.noteFormulaCountChange(formulaKey != nil ? 1 : -1) }
         var updated = storage.replacingValue(with: cell, formulaKey: formulaKey) { strings.key(for: $0) }
-        if case .number = cell.value,
-           [NumbersCellStorage.CellType.number, NumbersCellStorage.CellType.currency].contains(updated.type) {
+        if updated.type == NumbersCellStorage.CellType.empty,
+           cell.style.numberFormat != original.style.numberFormat,
+           let format = NumbersFormats.format(forCode: cell.style.numberFormat),
+           let key = numberFormats.key(for: format) {
+            let currency = format.uint(NumbersFormats.Field.type) == NumbersFormats.FormatType.currency
+            for field in [NumbersFormats.StorageField.number, NumbersFormats.StorageField.currency, NumbersFormats.StorageField.date] {
+                updated.setKey(nil, of: field)
+            }
+            updated.setKey(key, of: currency ? NumbersFormats.StorageField.currency : NumbersFormats.StorageField.number)
+        } else if case .number = cell.value,
+                  [NumbersCellStorage.CellType.number, NumbersCellStorage.CellType.currency].contains(updated.type) {
             if let format = NumbersFormats.format(forCode: cell.style.numberFormat) {
                 let isCurrency = format.uint(NumbersFormats.Field.type) == NumbersFormats.FormatType.currency
                 let field = isCurrency ? NumbersFormats.StorageField.currency : NumbersFormats.StorageField.number

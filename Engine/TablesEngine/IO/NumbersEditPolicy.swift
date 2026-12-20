@@ -118,7 +118,8 @@ public enum NumbersEditPolicy {
         sheetNames: [MergeOwners.UUID: String]
     ) -> Violation? {
         let edited = cell.formula != original.formula
-            || cell.formula == nil && (cell.value != original.value || cell.style.numberFormat != original.style.numberFormat)
+            || cell.formula == nil && cell.value != original.value
+            || cell.style.numberFormat != original.style.numberFormat
             || NumbersStyles.TextFormat(cell.style) != NumbersStyles.TextFormat(original.style)
             || NumbersStyles.CellFormat(cell.style) != NumbersStyles.CellFormat(original.style)
         guard edited else { return nil }

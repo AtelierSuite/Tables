@@ -278,6 +278,27 @@ struct NumbersWriterTests {
         #expect(NumbersEditPolicy.reconcile(renamed, from: workbook, source: source).violation == .structure)
     }
 
+    @Test("A cleared cell keeps a new percentage format for its next entry")
+    func formatEmptyCell() throws {
+        var table = NumbersDocumentBuilder.Table(name: "Table 1", rows: [[.number(1, exponent: 0)]])
+        table.formats = [try #require(NumbersFormats.format(forCode: "0.00"))]
+        var document = NumbersDocumentBuilder()
+        document.addSheet("Budget", tables: [table])
+        var (book, source) = try NumbersReader.document(from: document.singleFile())
+        let address = CellAddress(a1: "A1")!
+        book.sheets[0][address].value = .empty
+        book.sheets[0][address].style.numberFormat = "0.00%"
+        let reopened = try NumbersReader.document(from: save(book, source))
+        var edited = reopened.workbook
+        let blank = edited.sheets[0][address]
+        #expect(blank.value == .empty)
+        #expect(blank.style.numberFormat == "0.00%")
+        edited.sheets[0][address] = CellInputParser.cell(from: "25%", replacing: blank)
+        let saved = try NumbersReader.workbook(from: save(edited, reopened.source))
+        #expect(saved.sheets[0][address].value == .number(0.25))
+        #expect(saved.sheets[0][address].style.numberFormat == "0.00%")
+    }
+
     @Test("A number format applied to a number is saved in the table's formats, reusing one that reads the same")
     func numberFormats() throws {
         var yen = ProtobufMessage()
