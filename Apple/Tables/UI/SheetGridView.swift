@@ -1672,12 +1672,14 @@ struct SheetGridView: View {
                 if let image {
                     PreservedPictureView(picture: image.0, data: image.1)
                         .accessibilityElement()
-                        .accessibilityLabel("Picture.Label")
+                        .accessibilityLabel(anchor.altText.isEmpty ? Text("Picture.Label") : Text(verbatim: anchor.altText))
                         .accessibilityIdentifier("picture")
                 } else if let shape = anchor.shape {
                     DrawingShapeView(shape: shape, zoom: metrics.zoom)
                         .accessibilityElement()
-                        .accessibilityLabel(shape.text.isEmpty ? Text("Shape.Label") : Text(shape.text))
+                        .accessibilityLabel(anchor.altText.isEmpty
+                            ? (shape.text.isEmpty ? Text("Shape.Label") : Text(verbatim: shape.text))
+                            : Text(verbatim: anchor.altText))
                         .accessibilityIdentifier("shape")
                 } else {
                     PreservedDrawingPlaceholder(isChart: anchor.isChart, zoom: metrics.zoom)
