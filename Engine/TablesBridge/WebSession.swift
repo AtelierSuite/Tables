@@ -97,6 +97,12 @@ final class WebSession {
             workbook = allowed
             guard workbook != previous else { return }
         }
+        if let source = document.numbersSource {
+            let result = NumbersEditPolicy.reconcile(workbook, from: previous, source: source)
+            if let violation = result.violation { message = violation.localizedDescription }
+            workbook = result.workbook
+            guard workbook != previous else { return }
+        }
         undoStack.append(before)
         if undoStack.count > Self.undoLimit { undoStack.removeFirst() }
         redoStack.removeAll()
