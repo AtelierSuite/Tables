@@ -103,6 +103,8 @@ struct WorkbookCommands: Commands {
                 Button("Mac.Menu.NewSheet") { edit { $0.addSheet(in: &$1) } }
                 Button("Toolbar.InsertFunction") { show(.functions) }
                     .disabled(!hasCells)
+                Button("Pivot.Menu") { edit { $0.beginEditingPivotTable(in: &$1) } }
+                    .disabled(!hasCells || isEditing || state?.allowsDataValidation != true)
                 Button("Toolbar.InsertChart") { show(.chart) }
                     .disabled(!hasCells)
                 Divider()
@@ -130,7 +132,7 @@ struct WorkbookCommands: Commands {
                 }
                 .disabled(!hasStyles || isEditing)
                 Divider()
-                Button("Panel.Format.Title") { show(.format) }
+                Button { show(.format) } label: { Text("\(Text("Panel.Format.Title"))…") }
                 Button("Toolbar.NumberFormat") { show(.numberFormat) }
                 Divider()
                 Button("Format.Merge.Merge") { edit { $0.mergeSelection(in: &$1) } }

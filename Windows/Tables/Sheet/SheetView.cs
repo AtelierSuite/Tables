@@ -818,6 +818,18 @@ public sealed class SheetView : UserControl
                 BeginEditing("");
                 e.Handled = true;
                 return;
+            case VirtualKey.Space when shift && control:
+                _ = engine.Call("selectAll");
+                e.Handled = true;
+                return;
+            case VirtualKey.Space when shift || control:
+                var range = state.Selection;
+                _ = engine.Call(shift ? "selectRows" : "selectColumns", new JsonObject
+                {
+                    ["from"] = shift ? range.Top : range.Left, ["to"] = shift ? range.Bottom : range.Right
+                });
+                e.Handled = true;
+                return;
             case VirtualKey.Space when state.Checkbox:
                 _ = engine.Call("toggleCheckbox", new JsonObject { ["row"] = state.ActiveRow, ["column"] = state.ActiveColumn });
                 e.Handled = true;
