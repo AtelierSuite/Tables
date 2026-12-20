@@ -30,6 +30,24 @@ struct PivotCreationTests {
         return (workbook, id)
     }
 
+    @Test("Source edits and clears refresh a pivot without a manual refresh")
+    func sourceChanges() throws {
+        var (book, id) = try pivoted()
+        let cache = try #require(book.pivotCaches.first)
+        try book.updatePivotTable(id) {
+            $0.place(field: 0, in: .rows)
+            $0.place(field: 2, in: .values, cache: cache)
+        }
+        var old = book
+        book.sheets[0][at("C2")].value = .number(40)
+        try book.refreshChangedPivotSources(from: old)
+        #expect(book.sheets[1][at("B6")].value == .number(80))
+        old = book
+        book.sheets[0][at("C2")] = Cell()
+        try book.refreshChangedPivotSources(from: old)
+        #expect(book.sheets[1][at("B6")].value == .number(40))
+    }
+
     @Test("A new PivotTable sits on a sheet of its own and fills as fields are placed")
     func create() throws {
         var (workbook, id) = try pivoted()

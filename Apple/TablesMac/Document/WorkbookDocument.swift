@@ -273,6 +273,8 @@ final class WorkbookDocument: NSDocument {
             if let violation { state.errorMessage = violation.localizedDescription }
             new = allowed
         }
+        do { try new.refreshChangedPivotSources(from: old) }
+        catch { state.errorMessage = (error as? PivotRefreshError)?.message ?? error.localizedDescription }
         file.workbook = new
         record(from: old, to: new)
         notify()

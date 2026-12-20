@@ -103,6 +103,8 @@ final class WebSession {
             workbook = result.workbook
             guard workbook != previous else { return }
         }
+        do { try workbook.refreshChangedPivotSources(from: previous) }
+        catch { message = (error as? PivotRefreshError)?.message ?? error.localizedDescription }
         undoStack.append(before)
         if undoStack.count > Self.undoLimit { undoStack.removeFirst() }
         redoStack.removeAll()

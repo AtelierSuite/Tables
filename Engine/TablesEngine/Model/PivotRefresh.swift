@@ -479,6 +479,27 @@ extension Workbook {
         self = copy
     }
 
+    public mutating func refreshChangedPivotSources(from old: Workbook) throws {
+        var seen: Set<Int> = []
+        var firstError: Error?
+        for pivot in pivotTables where seen.insert(pivot.cacheID).inserted {
+            guard let cache = pivotCache(pivot.cacheID), let previous = old.pivotCache(pivot.cacheID),
+                  cache == previous, let source = pivotSourceRange(of: cache),
+                  let before = old[source.sheetID], let after = self[source.sheetID],
+                  pivotTables.filter({ $0.cacheID == pivot.cacheID }).allSatisfy({
+                      pivotRefreshBlocker(for: $0) == nil && self[$0.sheetID]?.isProtected == false
+                  }) else { continue }
+            let range = source.range
+            guard old.pivotSourceRange(of: previous)?.range != range
+                || after.storedAddresses(in: range).contains(where: { after[$0].value != before[$0].value })
+                || before.storedAddresses(in: range).contains(where: { after[$0].value != before[$0].value })
+            else { continue }
+            do { try refreshPivotTable(pivot.id) }
+            catch { firstError = firstError ?? error }
+        }
+        if let firstError { throw firstError }
+    }
+
     /// Refreshes every PivotTable, a cache at a time. Nothing changes when
     /// any of them can't be refreshed.
     public mutating func refreshAllPivotTables() throws {

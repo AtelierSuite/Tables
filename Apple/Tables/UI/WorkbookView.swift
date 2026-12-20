@@ -532,6 +532,8 @@ struct WorkbookView: View {
             if let violation { state.errorMessage = violation.localizedDescription }
             allowed = saveable
         }
+        do { try allowed.refreshChangedPivotSources(from: old) }
+        catch { state.errorMessage = (error as? PivotRefreshError)?.message ?? error.localizedDescription }
         if allowed != new {
             // Putting it back is itself a change, reported in a moment; the
             // step it completes is the one recorded here.
