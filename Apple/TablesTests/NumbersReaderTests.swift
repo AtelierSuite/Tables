@@ -665,7 +665,11 @@ struct NumbersDocumentBuilder {
         let modelIdentifier = add(type: 6001, model)
         if table.isPatched { patched.insert(modelIdentifier) }
         // The table's own formula owner, which the engine knows by number.
-        add(type: 4008, ProtobufWriter().varint(2, 100 + tableOwnerCount).varint(3, 1))
+        var owner = ProtobufWriter().varint(2, 100 + tableOwnerCount).varint(3, 1)
+        if let uuid = table.uuid {
+            owner = owner.message(1, ProtobufWriter().varint(1, uuid.lower).varint(2, uuid.upper))
+        }
+        add(type: 4008, owner)
         tableOwnerCount += 1
         let drawable = table.origin.map { origin in
             ProtobufWriter().message(1, ProtobufWriter()

@@ -465,6 +465,7 @@ public enum NumbersReader {
         public static let tile = 6002
         public static let calculationEngine = 4000
         public static let formulaOwnerDependencies = 4008
+        public static let cellRecordTile = 4009
         public static let packageMetadata = 11006
         public static let chartDrawable = 5021
         public static let image = 3005

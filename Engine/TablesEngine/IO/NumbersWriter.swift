@@ -130,6 +130,7 @@ public enum NumbersWriter {
             var renamedBack = sheet
             renamedBack.name = imported.name
             guard renamedBack != imported else { continue }
+            try patch.updateFormulaRecords(in: sheet, from: imported, table: table, workbook: workbook, source: source)
             try TableWriter(sheet: sheet, imported: imported, table: table, sheetNames: sheetNames).write(into: &patch)
         }
         try writeCanvases(of: workbook, source: source, into: &patch)
@@ -274,6 +275,139 @@ private struct Patch {
 
     private var calculationEngine: UInt64? {
         archive.identifiers(ofType: NumbersReader.ObjectType.calculationEngine).first
+    }
+
+    private func formulaEdges(
+        _ formula: String, in sheet: Worksheet, workbook: Workbook, owners: [Worksheet.ID: UInt64]
+    ) throws -> ProtobufMessage {
+        var edges = ProtobufMessage()
+        var local: [CellAddress] = []
+        var remote: [(UInt64, CellAddress)] = []
+        var seen = Set<CalculationMemo.Place>()
+        guard let root = try? FormulaParser.parseSyntax(formula) else { throw NumbersEditPolicy.Violation.formula }
+        var pending = [root]
+        while let syntax = pending.popLast() {
+            let name: String?
+            var range: CellRange
+            switch syntax.node {
+            case .reference(let target, let address):
+                name = target
+                range = CellRange(address)
+            case .range(let target, let start, let end):
+                name = target
+                range = CellRange(start: start, end: end).normalized
+            default:
+                pending.append(contentsOf: syntax.children.reversed())
+                continue
+            }
+            guard let index = workbook.sheets.firstIndex(where: { $0.name.caseInsensitiveCompare(name ?? sheet.name) == .orderedSame })
+            else { throw NumbersEditPolicy.Violation.formula }
+            let target = workbook.sheets[index]
+            let borders = target.tableEdges ?? TableEdges()
+            if range.start.row == 0, range.end.row == SheetLimits.maxRow {
+                range.start.row = borders.headerRows
+                range.end.row = target.rowCount - borders.footerRows - 1
+            }
+            if range.start.column == 0, range.end.column == SheetLimits.maxColumn {
+                range.start.column = borders.headerColumns
+                range.end.column = target.columnCount - 1
+            }
+            range.end.row = min(range.end.row, target.rowCount - 1)
+            range.end.column = min(range.end.column, target.columnCount - 1)
+            guard range.start.row <= range.end.row, range.start.column <= range.end.column else { continue }
+            guard range.cellCount <= 1_048_576 - seen.count else { throw NumbersEditPolicy.Violation.formula }
+            let owner = owners[target.id]
+            guard target.id == sheet.id || owner != nil else { throw NumbersEditPolicy.Violation.formula }
+            range.forEachAddress { address in
+                guard seen.insert(.init(sheet: index, address: address)).inserted else { return }
+                if let owner, target.id != sheet.id { remote.append((owner, address)) }
+                else { local.append(address) }
+            }
+        }
+        edges.set(1, local.map { .varint(UInt64($0.row)) })
+        edges.set(2, local.map { .varint(UInt64($0.column)) })
+        edges.set(3, remote.map { .varint(UInt64($0.1.row)) })
+        edges.set(4, remote.map { .varint(UInt64($0.1.column)) })
+        edges.set(5, remote.map { .varint($0.0) })
+        return edges
+    }
+
+    mutating func updateFormulaRecords(
+        in sheet: Worksheet, from imported: Worksheet, table: NumbersSource.Table, workbook: Workbook, source: NumbersSource
+    ) throws {
+        guard let uuid = table.uuid else { return }
+        let changed = Set(sheet.cells.keys).union(imported.cells.keys).filter { sheet[$0].formula != imported[$0].formula }
+        guard !changed.isEmpty else { return }
+        let identifiers = archive.identifiers(ofType: NumbersReader.ObjectType.formulaOwnerDependencies)
+        var ownerIDs: [MergeOwners.UUID: UInt64] = [:]
+        for id in identifiers {
+            guard let owner = self[id], owner.int(3) == MergeOwners.OwnerKind.table,
+                  let key = MergeOwners.UUID(owner.message(1)) else { continue }
+            ownerIDs[key] = owner.uint(2)
+        }
+        let owners = source.tables.compactMapValues { $0.uuid.flatMap { ownerIDs[$0] } }
+        for id in identifiers {
+            guard var owner = self[id], owner.int(3) == MergeOwners.OwnerKind.table,
+                  MergeOwners.UUID(owner.message(1)) == uuid else { continue }
+            let addresses = changed.filter { sheet[$0].formula != nil }.sorted()
+            let added = try addresses.map { address in
+                var record = ProtobufMessage()
+                record.set(1, uint: UInt64(address.column))
+                record.set(2, uint: UInt64(address.row))
+                if let formula = sheet[address].formula {
+                    record.set(6, message: try formulaEdges(formula, in: sheet, workbook: workbook, owners: owners))
+                }
+                return record
+            }
+            func retained(_ records: [ProtobufMessage]) -> [ProtobufMessage] {
+                records.filter { record in
+                    guard let column = record.int(1), let row = record.int(2) else { return true }
+                    return !changed.contains(CellAddress(row: row, column: column))
+                }
+            }
+            var cells = owner.message(4) ?? ProtobufMessage()
+            cells.set(1, messages: retained(cells.messages(1)) + added)
+            owner.set(4, message: cells)
+            var tiles = owner.message(13) ?? ProtobufMessage()
+            var origins: [(id: UInt64, row: Int, column: Int)] = []
+            for ref in tiles.messages(1) {
+                guard let tileID = ref.uint(1), let tile = self[tileID] else { throw NumbersEditPolicy.Violation.formula }
+                origins.append((tileID, tile.int(3) ?? 0, tile.int(2) ?? 0))
+            }
+            origins.sort { ($0.row, $0.column) > ($1.row, $1.column) }
+            var byTile: [UInt64: [ProtobufMessage]] = [:]
+            var unassigned: [ProtobufMessage] = []
+            for (address, record) in zip(addresses, added) {
+                if let origin = origins.first(where: { $0.row <= address.row && $0.column <= address.column }) {
+                    byTile[origin.id, default: []].append(record)
+                } else {
+                    unassigned.append(record)
+                }
+            }
+            for origin in origins {
+                guard var tile = self[origin.id] else { throw NumbersEditPolicy.Violation.formula }
+                let records = tile.messages(4)
+                let kept = retained(records)
+                guard kept.count != records.count || byTile[origin.id] != nil else { continue }
+                tile.set(4, messages: kept + (byTile[origin.id] ?? []))
+                try change(origin.id, to: tile)
+            }
+            if !unassigned.isEmpty, let internalID = owner.uint(2) {
+                var tile = ProtobufMessage()
+                tile.set(1, uint: internalID)
+                tile.set(2, uint: 0)
+                tile.set(3, uint: 0)
+                tile.set(4, messages: unassigned)
+                guard let tileID = addObject(tile, type: NumbersReader.ObjectType.cellRecordTile, alongside: id)
+                else { throw NumbersEditPolicy.Violation.formula }
+                var reference = ProtobufMessage()
+                reference.set(1, uint: tileID)
+                tiles.append(1, message: reference)
+                owner.set(13, message: tiles)
+                addReference(from: id, to: tileID)
+            }
+            try change(id, to: owner)
+        }
     }
 
     /// Keeps the calculation engine's count of formulas up to date.

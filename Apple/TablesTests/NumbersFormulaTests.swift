@@ -289,7 +289,10 @@ struct NumbersFormulaSavingTests {
             NumbersNodes.node(NumbersFormula.NodeType.addition),
         ]
         var document = NumbersDocumentBuilder()
-        var rates = NumbersDocumentBuilder.Table(name: "Rates", rows: [[.number(3, exponent: 0)]])
+        var rates = NumbersDocumentBuilder.Table(name: "Rates", rows: [
+            [.number(3, exponent: 0), .empty, .empty],
+            [.number(4, exponent: 0), .empty, .empty],
+        ])
         rates.uuid = self.rates
         document.addSheet("Sums", tables: [.init(name: "Table 1", rows: [
             [.number(1, exponent: 0), .number(2, exponent: 0), .formulaNodes(3, sum)],
@@ -301,6 +304,35 @@ struct NumbersFormulaSavingTests {
 
     private func save(_ workbook: Workbook, _ source: NumbersSource) throws -> Data {
         try #require(NumbersWriter.fileWrapper(for: workbook, source: source, existing: nil).regularFileContents)
+    }
+
+    @Test("Added, replaced and cleared formulas update both calculation records")
+    func calculationRecords() throws {
+        var data = try document()
+        let address = CellAddress(a1: "C2")!
+        for entry in ["=A1+A2", "=A1*2", "3"] {
+            var (book, source) = try NumbersReader.document(from: data)
+            book.sheets[1][address] = CellInputParser.cell(from: entry, replacing: book.sheets[1][address])
+            book.recalculate()
+            data = try save(book, source)
+            let archive = try NumbersReader.document(from: data).source.archive
+            let id = try #require(archive.identifiers(ofType: NumbersReader.ObjectType.formulaOwnerDependencies)
+                .first { MergeOwners.UUID(archive[$0]?.message.message(1)) == rates })
+            let owner = try #require(archive[id]?.message)
+            let records = try #require(owner.message(4)).messages(1)
+            let tileID = try #require(owner.message(13)?.message(1)?.uint(1))
+            let tile = try #require(archive[tileID]?.message)
+            #expect(tile.uint(1) == owner.uint(2))
+            #expect(records.count == (entry.hasPrefix("=") ? 1 : 0))
+            if entry.hasPrefix("=") {
+                #expect(records.first?.int(1) == address.column)
+                #expect(records.first?.int(2) == address.row)
+                let edges = try #require(records.first?.message(6))
+                #expect(edges.uints(1) == (entry == "=A1+A2" ? [0, 1] : [0]))
+                #expect(edges.uints(2) == (entry == "=A1+A2" ? [0, 0] : [0]))
+            }
+            #expect(tile.messages(4).map { $0.encoded() } == records.map { $0.encoded() })
+        }
     }
 
     @Test("Numbers formulas Tables can read come in as formulas, and work out again")
@@ -466,9 +498,11 @@ struct NumbersWholeLineTests {
         budget.uuid = budgetTable
         var document = NumbersDocumentBuilder()
         document.addSheet("Budget", tables: [budget])
-        document.addSheet("Summary", tables: [.init(name: "Table 1", rows: [
+        var summary = NumbersDocumentBuilder.Table(name: "Table 1", rows: [
             [.formulaNodes(1_500, [NumbersNodes.wholeColumn(1, absolute: true, table: budgetTable), sum])],
-        ])])
+        ])
+        summary.uuid = MergeOwners.UUID(lower: 0x5252, upper: 0x7373)
+        document.addSheet("Summary", tables: [summary])
         return try document.singleFile()
     }
 
@@ -484,6 +518,23 @@ struct NumbersWholeLineTests {
         let list = try #require(source.archive[model.message(4)?.message(6)]?.message)
         let entry = try #require(list.messages(3).first { $0.uint(1) == UInt64(key) })
         return (entry.message(5)?.message(1)?.messages(1) ?? []).map { $0.encoded() }
+    }
+
+    @Test("Cross-table calculation records include only the body of a whole column")
+    func crossTableRecords() throws {
+        var (book, source) = try NumbersReader.document(from: document())
+        let address = CellAddress(a1: "A1")!
+        book.sheets[1][address].formula = "SUM(Budget!B:B)+Budget!B2"
+        book.recalculate()
+        let archive = try NumbersReader.document(from: save(book, source)).source.archive
+        let owners = archive.identifiers(ofType: NumbersReader.ObjectType.formulaOwnerDependencies)
+            .compactMap { archive[$0]?.message }
+        let budget = try #require(owners.first { MergeOwners.UUID($0.message(1)) == budgetTable }?.uint(2))
+        let records = owners.compactMap { $0.message(4)?.message(1)?.message(6) }
+        let edges = try #require(records.first)
+        #expect(edges.uints(3) == [1, 2])
+        #expect(edges.uints(4) == [1, 1])
+        #expect(edges.uints(5) == [budget, budget])
     }
 
     @Test("A whole column reads as one and covers the body alone, here as in Numbers")
