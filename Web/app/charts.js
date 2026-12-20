@@ -310,7 +310,8 @@ function drawCartesian(ctx, chart, area, theme) {
   const valueText = formatter(chart, marks, chart.percent || percentStacked);
 
   // The numbers along the other axis of a scatter chart: points without any are counted from 1, as Excel does.
-  const xOf = (series, index) => (series.x.some((value) => value != null) ? series.x[index] : index + 1);
+  const explicitX = new Set(xy ? chart.series.filter((series) => series.x?.some((value) => value != null)) : []);
+  const xOf = (series, index) => (explicitX.has(series) ? series.x[index] : index + 1);
   let xLow = 0, xHigh = 1, xMarks = [], xText = null;
   if (xy) {
     const xs = chart.series.flatMap((series) => series.values.map((value, index) => (value == null ? null : xOf(series, index))).filter((value) => value != null));
