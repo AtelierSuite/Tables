@@ -684,6 +684,7 @@ private struct TableWriter {
         try writeRowHeaders(rowCount: rowCount, rowCellCounts: rowCellCounts, store: store, patch: &patch)
         try writeColumnHeaders(changedCells, columnCount: columnCount, store: store, patch: &patch)
 
+        if let id = model.message(49)?.uint(1) { try writeBorders(id, patch: &patch) }
         model.set(4, message: store)
         if rowCount != table.rowCount { model.set(6, uint: UInt64(rowCount)) }
         if columnCount != table.columnCount { model.set(7, uint: UInt64(columnCount)) }
@@ -1053,6 +1054,7 @@ private extension TableWriter {
         }
         if let identifier = model.message(49)?.uint(1) {
             try rewriteStrokes(identifier, moves: moves, patch: &patch)
+            try writeBorders(identifier, moves: moves, patch: &patch)
         }
 
         model.set(4, message: store)
@@ -1191,6 +1193,120 @@ private extension TableWriter {
             message.set(number, bytes: bytes)
         } else {
             message.set(number, values.map { .varint($0) })
+        }
+    }
+
+    private static func stroke(_ side: BorderSide) -> ProtobufMessage {
+        let dotted = side.lineStyle == .dotted
+        let lengths = dotted ? [0.0001, 2.0] : side.lineStyle.dashPattern
+        var pattern = ProtobufMessage()
+        pattern.set(1, uint: lengths.isEmpty ? 1 : 0)
+        pattern.set(2, float: 0)
+        pattern.set(3, uint: UInt64(lengths.count))
+        pattern.set(4, (0..<6).map { .fixed32(Float($0 < lengths.count ? lengths[$0] : 0).bitPattern) })
+        var stroke = ProtobufMessage()
+        stroke.set(1, message: NumbersStyles.colorMessage(side.colorHex ?? "FF000000"))
+        stroke.set(2, float: Float(side.lineStyle.lineWidth))
+        stroke.set(3, uint: dotted ? 1 : 0)
+        stroke.set(4, uint: dotted ? 1 : 0)
+        stroke.set(5, float: 4)
+        stroke.set(6, message: pattern)
+        return stroke
+    }
+
+    private func writeBorders(_ identifier: UInt64, moves: Moves? = nil, patch: inout Patch) throws {
+        guard var sidecar = patch[identifier] else { return }
+        var order = sidecar.uint(1) ?? 0
+        var changed = false
+        var addresses = Set(sheet.cells.keys)
+        if let moves {
+            for address in imported.cells.keys where !imported[address].style.borderSides.isEmpty {
+                if let row = moves.rowNow[address.row], let column = moves.columnNow[address.column] {
+                    addresses.insert(CellAddress(row: row, column: column))
+                }
+            }
+        } else { addresses.formUnion(imported.cells.keys) }
+        var edits: [BorderEdge: [Int: Set<Int>]] = [:]
+        for address in addresses where (0..<sheet.rowCount).contains(address.row) && (0..<sheet.columnCount).contains(address.column) {
+            let original = moves == nil ? address : moves?.fileAddress(address)
+            let before = original.map { imported[$0].style.borderSides } ?? [:]
+            let after = sheet[address].style.borderSides
+            guard before != after else { continue }
+            for (field, edge) in NumbersReader.strokeEdges where before[edge] != after[edge] {
+                let index = field < 6 ? address.column : address.row
+                edits[edge, default: [:]][index, default: []].insert(field < 6 ? address.row : address.column)
+            }
+        }
+        for (field, edge) in NumbersReader.strokeEdges {
+            guard let layers = edits[edge] else { continue }
+            var refs = sidecar.messages(field)
+            var ids: [Int: UInt64] = [:]
+            for ref in refs {
+                if let id = ref.uint(1), let index = patch[id]?.int(1) { ids[index] = id }
+            }
+            for index in layers.keys.sorted() {
+                guard let offsets = layers[index] else { continue }
+                var layer = ids[index].flatMap { patch[$0] } ?? ProtobufMessage()
+                layer.set(1, uint: UInt64(index))
+                var runs: [ProtobufMessage] = []
+                for run in layer.messages(2) {
+                    let limit = field < 6 ? sheet.rowCount : sheet.columnCount
+                    guard let origin = run.int(1), origin >= 0, origin < limit, let length = run.int(2),
+                          length > 0, length <= limit - origin else { runs.append(run); continue }
+                    let end = origin + length
+                    var start = origin
+                    func keep(until position: Int) {
+                        guard position > start else { return }
+                        var part = run
+                        part.set(1, uint: UInt64(start))
+                        part.set(2, uint: UInt64(position - start))
+                        runs.append(part)
+                    }
+                    for offset in origin..<end where offsets.contains(offset) {
+                        keep(until: offset)
+                        start = offset + 1
+                    }
+                    keep(until: end)
+                }
+                var previous: BorderSide?
+                for offset in offsets.sorted() {
+                    let address = CellAddress(row: field < 6 ? offset : index, column: field < 6 ? index : offset)
+                    guard let side = sheet[address].style.borderSides[edge] else { continue }
+                    if previous == side, let last = runs.last, let start = last.int(1), let length = last.int(2),
+                       start + length == offset {
+                        runs[runs.count - 1].set(2, uint: UInt64(length + 1))
+                        continue
+                    }
+                    previous = side
+                    guard order < UInt32.max else { throw NumbersEditPolicy.Violation.structure }
+                    order += 1
+                    var run = ProtobufMessage()
+                    run.set(1, uint: UInt64(offset))
+                    run.set(2, uint: 1)
+                    run.set(3, message: Self.stroke(side))
+                    run.set(4, uint: order)
+                    runs.append(run)
+                }
+                layer.set(2, messages: runs.sorted { ($0.int(1) ?? 0) < ($1.int(1) ?? 0) })
+                if let id = ids[index] { try patch.change(id, to: layer) }
+                else {
+                    guard let id = patch.addObject(layer, type: 6306, alongside: identifier) else {
+                        throw NumbersEditPolicy.Violation.structure
+                    }
+                    var ref = ProtobufMessage()
+                    ref.set(1, uint: id)
+                    refs.append(ref)
+                    patch.addReference(from: identifier, to: id)
+                }
+                changed = true
+            }
+            sidecar.set(field, messages: refs)
+        }
+        if changed {
+            sidecar.set(1, uint: order)
+            sidecar.set(2, uint: UInt64(sheet.columnCount))
+            sidecar.set(3, uint: UInt64(sheet.rowCount))
+            try patch.change(identifier, to: sidecar)
         }
     }
 

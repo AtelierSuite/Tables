@@ -586,6 +586,25 @@ struct NumbersMovingTests {
         return try #require(source.archive[table.modelIdentifier]?.message)
     }
 
+    @Test("Numbers border edits split a run and preserve its other cells after a row move")
+    func editBorders() throws {
+        var (book, source) = try NumbersReader.document(from: document())
+        let a = CellAddress(a1: "A2")!, b = CellAddress(a1: "B2")!
+        let side = BorderSide(lineStyle: .dashed, colorHex: "FF125678")
+        var edited = book
+        for address in [a, b] { edited.sheets[0][address].style.borderSides[.bottom] = side }
+        let result = NumbersEditPolicy.reconcile(edited, from: book, source: source)
+        #expect(result.violation == nil)
+        (book, source) = try NumbersReader.document(from: save(result.workbook, source))
+        #expect(book.sheets[0][a].style.borderSides[.bottom] == side)
+        #expect(book.sheets[0][b].style.borderSides[.bottom] == side)
+        book.sheets[0][a].style.borderSides[.bottom] = nil
+        book.sheets[0].insertRows(1, at: 1)
+        let saved = try NumbersReader.workbook(from: save(book, source))
+        #expect(saved.sheets[0][CellAddress(a1: "A3")!].style.borderSides[.bottom] == nil)
+        #expect(saved.sheets[0][CellAddress(a1: "B3")!].style.borderSides[.bottom] == side)
+    }
+
     @Test("A row inserted in the middle moves the cells below with everything Numbers stored for them")
     func insertRow() throws {
         var (workbook, source) = try NumbersReader.document(from: document())

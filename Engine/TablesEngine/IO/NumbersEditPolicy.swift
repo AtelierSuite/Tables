@@ -44,7 +44,7 @@ public enum NumbersEditPolicy {
     /// `new` with every change from `old` that can't be saved taken back out,
     /// and the reason the first one couldn't be.
     ///
-    /// Formatting Numbers can't be given — borders and rotation — is the
+    /// Formatting Numbers can't be given — such as rotation — is the
     /// one exception: it is quietly put back as it was, so pasting keeps the
     /// values and the formatting that can be saved and leaves the rest
     /// behind.
@@ -81,6 +81,7 @@ public enum NumbersEditPolicy {
                         cell.style, imported: formattedLike.map { imported[$0].style } ?? Cell().style,
                         canFormat: table.canFormat, isRichText: origin.map { isRichText($0, in: table) } ?? false
                     )
+                    if table.hasStrokes && !table.isPivot { style.borderSides = cell.style.borderSides }
                     if origin == nil { style.showsCheckbox = cell.style.showsCheckbox }
                     if style != cell.style {
                         var coerced = cell
@@ -119,6 +120,7 @@ public enum NumbersEditPolicy {
     ) -> Violation? {
         let edited = cell.formula != original.formula
             || cell.formula == nil && cell.value != original.value
+            || table.hasStrokes && cell.style.borderSides != original.style.borderSides
             || cell.style.numberFormat != original.style.numberFormat
             || NumbersStyles.TextFormat(cell.style) != NumbersStyles.TextFormat(original.style)
             || NumbersStyles.CellFormat(cell.style) != NumbersStyles.CellFormat(original.style)
@@ -280,7 +282,9 @@ public enum NumbersEditPolicy {
     /// collaboration left unmerged takes no changes at all.
     public static func formatting(in table: NumbersSource.Table) -> FormattingKinds {
         if table.isPivot || table.hasUnmergedChanges { return [] }
-        return table.canFormat ? [.numberFormats, .styles, .fonts, .indents] : .numberFormats
+        var kinds: FormattingKinds = table.canFormat ? [.numberFormats, .styles, .fonts, .indents] : .numberFormats
+        if table.hasStrokes { kinds.insert(.borders) }
+        return kinds
     }
 
     /// Whether the rows and columns shown or hidden since the table was read

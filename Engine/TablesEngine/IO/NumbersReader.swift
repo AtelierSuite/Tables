@@ -27,6 +27,40 @@ public enum NumbersReader {
         }
     }
 
+    static let strokeEdges: [(field: Int, edge: BorderEdge)] = [
+        (4, .leading), (5, .trailing), (6, .top), (7, .bottom)
+    ]
+
+    private static func readStrokes(_ sidecar: ProtobufMessage, archive: IWAArchive, into sheet: inout Worksheet) {
+        for (field, edge) in strokeEdges {
+            let vertical = field < 6
+            for reference in sidecar.messages(field) {
+                guard let layer = archive[reference]?.message, let index = layer.int(1),
+                      (0..<(vertical ? sheet.columnCount : sheet.rowCount)).contains(index) else { continue }
+                for run in layer.messages(2) {
+                    let limit = vertical ? sheet.rowCount : sheet.columnCount
+                    guard let origin = run.int(1), origin >= 0, origin < limit,
+                          let length = run.int(2), length > 0,
+                          let stroke = run.message(3), let width = stroke.float(2), width > 0,
+                          stroke.message(6)?.int(1) != 2 else { continue }
+                    var line: BorderLineStyle = width < 0.75 ? .hair : width < 1.5 ? .thin : width < 2.5 ? .medium : .thick
+                    if let pattern = stroke.message(6), pattern.int(1) == 0 {
+                        let count = pattern.int(3) ?? 0
+                        if count >= 6 { line = width >= 1.5 ? .mediumDashDotDot : .dashDotDot }
+                        else if count == 4 { line = width >= 1.5 ? .mediumDashDot : .dashDot }
+                        else if stroke.int(3) == 1 { line = .dotted }
+                        else { line = width >= 1.5 ? .mediumDashed : .dashed }
+                    }
+                    let side = BorderSide(lineStyle: line, colorHex: stroke.message(1).flatMap(NumbersStyles.color))
+                    for offset in origin..<(origin + min(length, limit - origin)) {
+                        let address = CellAddress(row: vertical ? offset : index, column: vertical ? index : offset)
+                        sheet[address].style.borderSides[edge] = side
+                    }
+                }
+            }
+        }
+    }
+
     /// Reads a document saved as a single file: a ZIP archive with the
     /// document's objects in its `Index` folder.
     public static func workbook(from data: Data) throws -> Workbook {
@@ -121,6 +155,8 @@ public enum NumbersReader {
             for model in models {
                 let reader = try TableReader(table: model.message, archive: archive, language: language)
                 var worksheet = reader.worksheet
+                let strokes = archive[model.message.message(49)]?.message
+                if let strokes { readStrokes(strokes, archive: archive, into: &worksheet) }
                 worksheet.mergedRanges += mergeOwners.ranges(for: model.message)
                 Self.fitRows(of: &worksheet, to: model.info)
                 worksheet.backgroundColorHex = background
@@ -165,6 +201,7 @@ public enum NumbersReader {
                     hasHiddenStates: model.message.message(70)?.messages(2).first?.has(3) ?? false,
                     canFormat: model.message.message(4)?.has(5) ?? false
                         && NumbersStyles.Regions(model: model.message).hasBodyStyles,
+                    hasStrokes: strokes != nil,
                     hasRichText: reader.hasRichText,
                     hasUnmergedChanges: !objects(rewrittenWith: model.identifier, archive)
                         .union(rewrittenByAnySave).isDisjoint(with: archive.patchedObjects),
@@ -546,6 +583,7 @@ public final class NumbersSource: @unchecked Sendable {
         /// Whether the table keeps a list of styles, and defaults for its
         /// body, for formatting to go in.
         public var canFormat = false
+        public var hasStrokes = false
         /// Whether any cell holds rich text, whose runs keep their own text
         /// formatting.
         public var hasRichText = false
