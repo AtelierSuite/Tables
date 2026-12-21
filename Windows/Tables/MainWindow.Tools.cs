@@ -63,6 +63,61 @@ public sealed partial class MainWindow
         if (!result.Ok && !string.IsNullOrEmpty(result.Error)) await ShowMessage(result.Error);
     }
 
+    async Task EditNumbersChart()
+    {
+        var response = await engine.Call("numbersCharts", quiet: true);
+        if (!response.Ok) return;
+        var charts = response.Result.GetProperty("charts").EnumerateArray().ToArray();
+        if (charts.Length == 0) return;
+        var picker = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, Header = Heading("Chart.Menu.Edit") };
+        foreach (var chart in charts)
+            picker.Items.Add($"{picker.Items.Count + 1}. {Text(chart, "title")}");
+        var title = new TextBox { Header = Loc.T("Chart.Title.Placeholder") };
+        var legend = new CheckBox { Content = Loc.T("Chart.Legend") };
+        var alt = new TextBox { Header = Loc.T("Object.AltText"), TextWrapping = TextWrapping.Wrap, AcceptsReturn = true };
+        var summary = Note("");
+        var canvas = new Microsoft.Graphics.Canvas.UI.Xaml.CanvasControl { Height = 210 };
+        Sheet.LineChart? plot = null;
+        canvas.Draw += (_, args) => plot?.Draw(args.DrawingSession, new Windows.Foundation.Rect(0, 0, canvas.ActualWidth, canvas.ActualHeight), 1);
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (picker.SelectedIndex < 0) return;
+            var item = charts[picker.SelectedIndex];
+            title.Text = Text(item, "title");
+            legend.IsChecked = Flag(item, "legend");
+            alt.Text = Text(item, "alt");
+            title.IsEnabled = legend.IsEnabled = alt.IsEnabled = Flag(item, "editable");
+            var hasPreview = item.TryGetProperty("preview", out var preview);
+            plot = hasPreview && Sheet.LineChart.Supports(preview) ? new Sheet.LineChart(preview) : null;
+            canvas.Visibility = plot == null ? Visibility.Collapsed : Visibility.Visible;
+            canvas.Invalidate();
+            summary.Visibility = hasPreview && plot == null ? Visibility.Visible : Visibility.Collapsed;
+            summary.Text = hasPreview && plot == null
+                ? string.Join("\n", preview.GetProperty("series").EnumerateArray().Take(6).Select(series =>
+                    Text(series, "name") + "  " + string.Join(", ", series.GetProperty("values").EnumerateArray().Take(8))))
+                : "";
+        };
+        void CheckDraft()
+        {
+            if (picker.SelectedIndex < 0) return;
+            var item = charts[picker.SelectedIndex];
+            picker.IsEnabled = title.Text == Text(item, "title") && alt.Text == Text(item, "alt") && legend.IsChecked == Flag(item, "legend");
+        }
+        title.TextChanged += (_, _) => CheckDraft();
+        alt.TextChanged += (_, _) => CheckDraft();
+        legend.Checked += (_, _) => CheckDraft();
+        legend.Unchecked += (_, _) => CheckDraft();
+        picker.SelectedIndex = 0;
+        var result = await Ask(Heading("Chart.Menu.Edit"), new ScrollViewer { Content = Form(picker, canvas, summary, title, legend, alt), MaxHeight = 460 }, Loc.T("Common.OK"));
+        canvas.RemoveFromVisualTree();
+        if (result != ContentDialogResult.Primary || picker.SelectedIndex < 0 || !title.IsEnabled) return;
+        await Try("updateNumbersChart", new JsonObject
+        {
+            ["chart"] = Text(charts[picker.SelectedIndex], "id"), ["title"] = title.Text,
+            ["legend"] = legend.IsChecked == true, ["alt"] = alt.Text,
+        });
+    }
+
     async Task EditLineChart(string id)
     {
         var response = await engine.Call("charts", new JsonObject { ["chartsOnly"] = true }, quiet: true);

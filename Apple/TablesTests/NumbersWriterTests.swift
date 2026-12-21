@@ -7,6 +7,52 @@ import Testing
 
 @Suite("Numbers saving")
 struct NumbersWriterTests {
+    @Test("Numbers chart edits retain unknown settings and protect locked charts")
+    func nativeChartRoundTrip() throws {
+        let data = try NumbersWriter.exportWorkbook(Workbook())
+        let (_, source) = try NumbersReader.document(from: data)
+        let sheetID = try #require(source.tables.values.first?.sheetIdentifier)
+        let sheet = try #require(source.archive[sheetID])
+        var entries = source.entries
+        let index = try #require(entries.firstIndex { $0.path == sheet.path })
+        func reference(_ id: UInt64) -> ProtobufMessage {
+            var ref = ProtobufMessage()
+            ref.set(1, uint: id)
+            return ref
+        }
+        var page = sheet.message
+        var additions: [(UInt64, Int, ProtobufMessage)] = []
+        for id: UInt64 in [54_000_001, 54_000_003] {
+            var record = ProtobufMessage(), drawable = ProtobufMessage(), chart = ProtobufMessage()
+            var settings = ProtobufMessage(), options = ProtobufMessage()
+            drawable.set(2, message: reference(sheetID))
+            drawable.set(5, bool: id == 54_000_003)
+            record.set(1, message: drawable)
+            chart.set(1, uint: 1)
+            chart.set(10, message: reference(id + 1))
+            record.set(10000, message: chart)
+            options.set(20, bool: true)
+            options.set(21, bool: true)
+            options.set(23, bytes: Array("Sales".utf8))
+            options.set(777, uint: 42)
+            settings.set(10000, message: options)
+            additions += [(id, 5021, record), (id + 1, 5023, settings)]
+            page.set(2, messages: page.messages(2) + [reference(id)])
+        }
+        entries[index].data = source.archive.data(for: sheet.path, changing: [sheetID: page], adding: additions)
+        var (book, original) = try NumbersReader.document(entries: entries, layout: .singleFile)
+        try #require(book.sheets[0].numbersCharts.count == 2)
+        #expect(book.sheets[0].numbersCharts[0].title == "Sales")
+        book.sheets[0].numbersCharts[0].title = "売上"
+        book.sheets[0].numbersCharts[0].showsLegend = false
+        book.sheets[0].numbersCharts[0].altText = "Sales by month"
+        let (again, saved) = try NumbersReader.document(from: save(book, original))
+        #expect(again.sheets[0].numbersCharts == book.sheets[0].numbersCharts)
+        #expect(saved.archive[54_000_002]?.message.message(10000)?.uint(777) == 42)
+        book.sheets[0].numbersCharts[1].title = "Locked"
+        #expect(NumbersEditPolicy.violation(in: book, source: original) == .structure)
+    }
+
     @Test("Numbers pop-up menus survive export, selection, partial replacement and clearing")
     func menuRoundTrip() throws {
         let a = CellAddress(row: 0, column: 0), b = CellAddress(row: 1, column: 0)

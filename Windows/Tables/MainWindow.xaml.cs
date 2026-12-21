@@ -128,7 +128,7 @@ public sealed partial class MainWindow : Window
 
     MenuFlyoutItem Command(string key, string command, string? shortcut = null) => Item(Loc.T(key), () => Run(command), shortcut);
 
-    readonly MenuFlyoutSubItem numberFormatsItem = new(), hiddenSheetsItem = new();
+    readonly MenuFlyoutSubItem numberFormatsItem = new(), hiddenSheetsItem = new(), insertChartItem = new();
     readonly ToggleMenuFlyoutItem gridLinesItem = new(), headingsItem = new(), zerosItem = new(), formulasItem = new(), filterItem = new();
     readonly MenuFlyoutItem refreshLinkItem = new();
     readonly MenuFlyoutItem numbersWorkbookItem = new(), numbersSheetItem = new(), pivotEditorItem = new(), chartItem = new();
@@ -172,11 +172,14 @@ public sealed partial class MainWindow : Window
         foreach (var name in Aggregates) functions.Items.Add(Item(name, () => Aggregate(name)));
         functions.Items.Add(new MenuFlyoutSeparator());
         functions.Items.Add(Item(Loc.T("FunctionReference.Title") + "…", () => _ = ShowFunctions(), "Shift+F3"));
+        insertChartItem.Text = Loc.T("Toolbar.InsertChart");
+        foreach (var kind in new[] { "Column", "Bar", "Line", "Area" })
+            insertChartItem.Items.Add(Item(Loc.T("Chart.Kind." + kind), () => _ = Try("addChart", new JsonObject { ["kind"] = kind.ToLowerInvariant() })));
         var insert = Bar("Mac.Menu.Insert",
             Command("HeaderMenu.Row.InsertAbove", "insertRowAbove"), Command("HeaderMenu.Row.InsertBelow", "insertRowBelow"), Command("HeaderMenu.Row.AddAtEnd", "addRow"), Line(),
             Command("HeaderMenu.Column.InsertBefore", "insertColumnBefore"), Command("HeaderMenu.Column.InsertAfter", "insertColumnAfter"), Command("HeaderMenu.Column.AddAtEnd", "addColumn"), Line(),
             Command("Mac.Menu.NewSheet", "addSheet"), functions, Command("Mac.Menu.Names", "names"),
-            Configure(chartItem, "Chart.Kind.Line", "addLineChart"), Configure(pivotEditorItem, "Pivot.Menu", "pivotBegin"), Line(),
+            insertChartItem, Configure(chartItem, "Chart.Menu.Edit", "editNumbersChart"), Configure(pivotEditorItem, "Pivot.Menu", "pivotBegin"), Line(),
             Tracked(commentItems, Command("CellMenu.NewComment", "comment")), Tracked(commentItems, Command("CellMenu.NewNote", "note")), Line(),
             Tracked(linkItems, Command("Hyperlink.Menu.Edit", "link", "Ctrl+K")), Tracked(linkItems, Command("Hyperlink.Menu.Open", "followLink")),
             Tracked(linkItems, Command("Hyperlink.Remove", "removeLinks")));
@@ -286,7 +289,9 @@ public sealed partial class MainWindow : Window
         foreach (var item in new[] { gridLinesItem, headingsItem, zerosItem, formulasItem }) item.IsEnabled = Allows("allowsViewOptions");
         refreshLinkItem.IsEnabled = Allows("hasLinks");
         pivotsItem.IsEnabled = Allows("hasPivots");
-        chartItem.IsEnabled = Allows("allowsCharts") && !info.GetProperty("sheets").EnumerateArray().Any(s => Text(s, "id") == state.Sheet && Flag(s, "chart"));
+        chartItem.Visibility = Allows("hasNumbersCharts") ? Visibility.Visible : Visibility.Collapsed;
+        insertChartItem.Visibility = Allows("hasNumbersCharts") ? Visibility.Collapsed : Visibility.Visible;
+        insertChartItem.IsEnabled = Allows("allowsCharts") && !info.GetProperty("sheets").EnumerateArray().Any(s => Text(s, "id") == state.Sheet && Flag(s, "chart"));
         pivotEditorItem.IsEnabled = Allows("allowsPassword");
         validationItem.IsEnabled = Allows("allowsValidation");
         rulesItem.IsEnabled = Allows("allowsConditionalRules");
@@ -853,7 +858,7 @@ public sealed partial class MainWindow : Window
             case "toggleFilter": case "clearFilters": case "removeLinks": case "deleteComments":
                 _ = engine.Call(command);
                 break;
-            case "addLineChart": _ = Try("addChart", new JsonObject { ["kind"] = "line" }); return;
+            case "editNumbersChart": _ = EditNumbersChart(); return;
             case "pivotBegin": _ = ShowPivotTable(); return;
             case "refreshLink": _ = RefreshLink(); break;
             case "refreshPivots": _ = Try(command); break;

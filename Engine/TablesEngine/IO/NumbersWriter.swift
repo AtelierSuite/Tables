@@ -148,6 +148,10 @@ public enum NumbersWriter {
             }
             var renamedBack = sheet
             renamedBack.name = imported.name
+            if sheet.numbersCharts != imported.numbersCharts {
+                try patch.writeCharts(sheet.numbersCharts, from: imported.numbersCharts)
+                renamedBack.numbersCharts = imported.numbersCharts
+            }
             if hasEdits {
                 try patch.updateFormulaRecords(
                     index: index, from: imported, table: table, workbook: workbook, source: source, calculator: calculator)
@@ -252,6 +256,33 @@ private struct Patch {
     mutating func change(_ identifier: UInt64, to message: ProtobufMessage) throws {
         guard !archive.patchedObjects.contains(identifier) else { throw NumbersWriter.Failure.unmergedChanges }
         changes[identifier] = message
+    }
+
+    mutating func writeCharts(_ charts: [NumbersChart], from originals: [NumbersChart]) throws {
+        guard NumbersChart.accepts(charts, from: originals) else { throw NumbersEditPolicy.Violation.structure }
+        for (chart, old) in zip(charts, originals) where chart != old {
+            if chart.title != old.title || chart.showsLegend != old.showsLegend {
+                guard var settings = self[old.settingsID], var options = settings.message(10000) else {
+                    throw NumbersEditPolicy.Violation.structure
+                }
+                if chart.title != old.title {
+                    options.set(21, bool: !chart.title.isEmpty)
+                    options.set(23, bytes: Array(chart.title.utf8))
+                }
+                if chart.showsLegend != old.showsLegend { options.set(20, bool: chart.showsLegend) }
+                settings.set(10000, message: options)
+                try change(old.settingsID, to: settings)
+            }
+            if chart.altText != old.altText {
+                guard var record = self[old.id], var drawable = record.message(1) else {
+                    throw NumbersEditPolicy.Violation.structure
+                }
+                if chart.altText.isEmpty { drawable.set(8, []) }
+                else { drawable.set(8, bytes: Array(chart.altText.utf8)) }
+                record.set(1, message: drawable)
+                try change(old.id, to: record)
+            }
+        }
     }
 
     mutating func noteChangedValues() {

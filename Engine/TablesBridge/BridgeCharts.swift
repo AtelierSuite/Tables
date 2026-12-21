@@ -6,6 +6,28 @@ extension Bridge {
     func performCharts(_ command: String, _ r: [String: Any]) throws -> Any? {
         func chartID() -> Chart.ID? { (r["chart"] as? String).flatMap(UUID.init(uuidString:)) }
         switch command {
+        case "numbersCharts":
+            let sheet = session.activeSheet
+            let items = sheet.numbersCharts.map { chart -> [String: Any] in
+                var item: [String: Any] = [
+                    "id": String(chart.id), "title": chart.title, "legend": chart.showsLegend,
+                    "alt": chart.altText, "editable": chart.isEditable
+                ]
+                if let preview = chart.preview { item["preview"] = charts(of: sheet, plots: [preview]).first }
+                return item
+            }
+            return ["charts": items]
+        case "updateNumbersChart":
+            guard let raw = r["chart"] as? String, let id = UInt64(raw),
+                  let index = session.activeSheet.numbersCharts.firstIndex(where: { $0.id == id && $0.isEditable }) else {
+                throw NumbersEditPolicy.Violation.structure
+            }
+            let sheet = session.activeIndex
+            var chart = session.activeSheet.numbersCharts[index]
+            if let title = r["title"] as? String { chart.title = title }
+            if let legend = r["legend"] as? Bool { chart.showsLegend = legend }
+            if let alt = r["alt"] as? String { chart.altText = alt }
+            session.change { session.workbook.sheets[sheet].numbersCharts[index] = chart }
         case "charts":
             let sheet = (r["id"] as? String).flatMap(UUID.init(uuidString:)).flatMap { session.workbook[$0] } ?? session.activeSheet
             return ["charts": charts(of: sheet), "objects": r["chartsOnly"] as? Bool == true ? [] : objects(of: sheet), "allowed": session.allowsCharts, "kinds": ChartKind.allCases.map { ["id": $0.rawValue, "label": $0.label] }]
@@ -49,8 +71,9 @@ extension Bridge {
         return nil
     }
 
-    private func charts(of sheet: Worksheet) -> [[String: Any]] {
-        guard !sheet.charts.isEmpty else { return [] }
+    private func charts(of sheet: Worksheet, plots: [Chart]? = nil) -> [[String: Any]] {
+        let charts = plots ?? sheet.charts
+        guard !charts.isEmpty else { return [] }
         let metrics = session.metrics(of: sheet)
         func numbers(_ values: [Double?]) -> [Any] { values.map { $0.map { $0.isFinite ? $0 as Any : NSNull() } ?? NSNull() } }
         func bound(_ value: Double?) -> Any { value.flatMap { $0.isFinite ? $0 as Any : nil } ?? NSNull() }
@@ -60,7 +83,7 @@ extension Bridge {
                 "minimum": bound(axis.minimum), "maximum": bound(axis.maximum), "reversed": axis.isReversed,
             ]
         }
-        return sheet.charts.map { chart in
+        return charts.map { chart in
             let resolved = chart.resolved(in: session.workbook)
             let frame = chart.placement.frame(in: metrics)
             return [

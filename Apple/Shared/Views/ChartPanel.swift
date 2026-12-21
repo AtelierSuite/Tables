@@ -8,11 +8,16 @@ struct InsertChartMenuItems: View {
     let state: EditorState
 
     var body: some View {
-        ForEach(ChartKind.creatable, id: \.self) { kind in
-            Button(kind.label, systemImage: kind.symbolName) {
-                state.insertChart(kind, in: &workbook)
+        if state.isNumbersDocument {
+            Button("Chart.Menu.Edit") { state.presentedPanel = .chart }
+                .disabled(state.activeSheet(in: workbook).numbersCharts.isEmpty)
+        } else {
+            ForEach(ChartKind.creatable, id: \.self) { kind in
+                Button(kind.label, systemImage: kind.symbolName) {
+                    state.insertChart(kind, in: &workbook)
+                }
+                .accessibilityIdentifier("insertChart.\(kind.rawValue)")
             }
-            .accessibilityIdentifier("insertChart.\(kind.rawValue)")
         }
     }
 }
@@ -25,7 +30,9 @@ struct ChartPanel: View {
     @Bindable var state: EditorState
 
     var body: some View {
-        if let chart = state.selectedChart(in: workbook) {
+        if state.isNumbersDocument {
+            NumbersChartForm(workbook: workbook, charts: $workbook.sheets[state.activeIndex(in: workbook)].numbersCharts)
+        } else if let chart = state.selectedChart(in: workbook) {
             ChartForm(chart: chart, workbook: $workbook, state: state)
                 // A fresh form per chart, so drafts typed for one never land
                 // on another.
@@ -559,3 +566,53 @@ private struct TextStyleControls: View {
         .accessibilityLabel(label)
     }
 }
+
+private struct NumbersChartForm: View {
+    let workbook: Workbook
+    @Binding var charts: [NumbersChart]
+
+    var body: some View {
+        Form {
+            ForEach($charts) { $item in
+                Section {
+                    if let chart = item.preview {
+                        ChartView(chart: chart, data: chart.resolved(in: workbook))
+                            .frame(height: 212)
+                            .accessibilityLabel(item.altText.isEmpty ? item.title : item.altText)
+                    }
+                    TextField("Chart.Title.Placeholder", text: $item.title)
+                    Toggle("Chart.Legend", isOn: $item.showsLegend)
+                    TextField("Chart.AltText.Placeholder", text: $item.altText, axis: .vertical)
+                        .lineLimit(2...5)
+                } header: {
+                    Text(item.title.isEmpty ? String(localized: "Panel.Chart.Title") : item.title)
+                }
+                .disabled(!item.isEditable)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+#if os(macOS)
+struct NumbersChartSheet: View {
+    let workbook: Workbook
+    @State var charts: [NumbersChart]
+    let finish: ([NumbersChart]?) -> Void
+
+    var body: some View {
+        VStack {
+            NumbersChartForm(workbook: workbook, charts: $charts)
+            HStack {
+                Spacer()
+                Button("Common.Cancel", role: .cancel) { finish(nil) }
+                    .keyboardShortcut(.cancelAction)
+                Button("Common.OK") { finish(charts) }
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding()
+        }
+        .frame(width: 540, height: 560)
+    }
+}
+#endif

@@ -490,7 +490,9 @@ export class WorkbookWindow {
         return [
           ...self.items("insertRowAbove", "insertRowBelow", "insertColumnBefore", "insertColumnAfter", "-", "addRow", "addColumn", "-", "newSheet", "newTable", "-", "comment", "note", "-", "link", "openLink"),
           { separator: true },
-          { label: t("Toolbar.InsertChart"), submenu: tools.chartKindItems(self) },
+          self.engine.info?.hasNumbersCharts
+            ? { label: t("Chart.Menu.Edit"), action: () => tools.showNumbersChart(self).catch((error) => self.showMessage(error.message, "error")) }
+            : { label: t("Toolbar.InsertChart"), submenu: tools.chartKindItems(self) },
           ...tools.objectItems(self),
           { label: t("Toolbar.InsertFunction"), submenu: self.aggregateItems() },
         ];

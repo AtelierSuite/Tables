@@ -268,6 +268,7 @@ public enum NumbersReader {
             guard let cells = tables[id]?.protectedCells, !cells.isEmpty else { continue }
             tables[id]?.protectedReferences = NumbersFormula.tables(referencedBy: cells.map { reader.formulas[$0] })
         }
+        NumbersChart.read(into: &workbook, archive: archive, tables: tables)
         let source = NumbersSource(
             layout: layout, entries: entries, container: container, package: package, archive: archive,
             tables: tables, imported: workbook,

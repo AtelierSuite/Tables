@@ -518,6 +518,21 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
     @objc func editChart(_ sender: Any?) {
         guard let document else { return }
         let state = document.state
+        if document.isNumbers {
+            if state.editingAddress != nil { grid.commitEditing(then: nil) }
+            let workbook = document.workbook
+            let index = state.activeIndex(in: workbook)
+            weak var sheet: NSViewController?
+            let panel = NumbersChartSheet(workbook: workbook, charts: workbook.sheets[index].numbersCharts) { [weak self, weak document] charts in
+                if let charts { document?.edit { $0.sheets[index].numbersCharts = charts } }
+                if let sheet { self?.dismiss(sheet) }
+            }
+            let host = NSHostingController(rootView: panel)
+            host.sizingOptions = .preferredContentSize
+            sheet = host
+            presentAsSheet(host)
+            return
+        }
         if state.selectedChartID == nil, document.activeSheet.isChartSheet {
             state.selectChart(document.activeSheet.charts.first?.id)
         }
@@ -886,7 +901,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
                 document.workbook.sheets[$0.sheet].preservedDrawingAnchors[$0.drawing].isEditable
             } ?? false
         case #selector(editChart(_:)):
-            return state.selectedChartID != nil || (sheet.isChartSheet && !sheet.charts.isEmpty)
+            return !sheet.numbersCharts.isEmpty || state.selectedChartID != nil || (sheet.isChartSheet && !sheet.charts.isEmpty)
         case #selector(moveChartToNewSheet(_:)):
             return isCells && state.selectedChartID != nil
         case #selector(deleteSheet(_:)), #selector(hideSheet(_:)):

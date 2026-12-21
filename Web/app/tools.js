@@ -1,6 +1,7 @@
 // The tools that work on a sheet's data from a form under the toolbar.
 
 import { t } from "./i18n.js";
+import { drawChart } from "./charts.js";
 import { dismissSheet } from "../design/sheets.js";
 import { columnName } from "./metrics.js";
 
@@ -1249,5 +1250,56 @@ export async function showChart(app, id) {
     const args = { chart: id, kind: field("kind").value, grouping: field("grouping").value, legend: field("legend").value };
     if (field("title").value !== chart.title) args.title = field("title").value;
     app.engine.call("updateChart", args).then(close, fail(app));
+  });
+}
+
+export async function showNumbersChart(app) {
+  const { charts } = await app.engine.call("numbersCharts");
+  if (!charts.length) return;
+  const { field, form, close } = openSheet(app, {
+    title: t("Chart.Menu.Edit"),
+    body: `
+      <div class="ds-form">
+        ${html.row(t("Panel.Chart.Title"), html.popup("chart", t("Panel.Chart.Title"), charts.map((item, index) => [item.id, `${index + 1}. ${item.title}`])))}
+      </div>
+      <canvas width="720" height="396" style="width:100%;height:auto"></canvas>
+      <div class="ds-form">
+        ${html.row(t("Chart.Section.Title"), html.input("title", t("Chart.Section.Title")))}
+        ${html.row("", html.check("legend", t("Chart.Legend")))}
+        ${html.row(t("Object.AltText"), html.input("alt", t("Object.AltText")))}
+      </div>`,
+    buttons: html.button(t("Common.Cancel"), "data-close") + html.primary(t("DataValidation.Done")),
+  });
+  const canvas = form.querySelector("canvas");
+  const selected = () => charts[field("chart").selectedIndex];
+  function render() {
+    const plot = selected().preview;
+    canvas.hidden = !plot;
+    if (!plot) return;
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(2, 0, 0, 2, 0, 0);
+    canvas.setAttribute("aria-label", field("alt").value || field("title").value);
+    drawChart(ctx, { ...plot, title: field("title").value, legend: field("legend").checked ? "b" : "" }, 360, 198, {
+      paper: "#fff", text: "#222", secondary: "#555", grid: "#ddd", emptyText: t("Chart.Empty"),
+    });
+  }
+  function load() {
+    const item = selected();
+    field("title").value = item.title;
+    field("alt").value = item.alt;
+    field("legend").checked = item.legend;
+    for (const name of ["title", "legend", "alt"]) field(name).disabled = !item.editable;
+    form.querySelector('[type="submit"]').disabled = !item.editable;
+    render();
+  }
+  field("chart").addEventListener("change", load);
+  for (const key of ["title", "legend", "alt"]) field(key).addEventListener("input", () => {
+    field("chart").disabled = field("title").value !== selected().title || field("alt").value !== selected().alt || field("legend").checked !== selected().legend;
+    render();
+  });
+  load();
+  form.addEventListener("submit", () => {
+    const args = { chart: selected().id, title: field("title").value, legend: field("legend").checked, alt: field("alt").value };
+    app.engine.call("updateNumbersChart", args).then(close, fail(app));
   });
 }

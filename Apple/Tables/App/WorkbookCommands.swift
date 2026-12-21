@@ -105,8 +105,13 @@ struct WorkbookCommands: Commands {
                     .disabled(!hasCells)
                 Button("Pivot.Menu") { edit { $0.beginEditingPivotTable(in: &$1) } }
                     .disabled(!hasCells || isEditing || state?.allowsDataValidation != true)
-                Button("Toolbar.InsertChart") { show(.chart) }
-                    .disabled(!hasCells)
+                if state?.isNumbersDocument == true {
+                    Button("Chart.Menu.Edit") { show(.chart) }
+                        .disabled(sheet?.numbersCharts.isEmpty != false)
+                } else {
+                    Button("Toolbar.InsertChart") { show(.chart) }
+                        .disabled(!hasCells)
+                }
                 Divider()
                 Button("CellMenu.NewComment") {
                     guard let context else { return }

@@ -232,6 +232,7 @@ public enum NumbersEditPolicy {
             guard sheet.isHidden == previous.isHidden, sheet.kind == previous.kind,
                   sheet.tabColorHex == previous.tabColorHex,
                   sheet.charts == previous.charts,
+                  NumbersChart.accepts(sheet.numbersCharts, from: previous.numbersCharts),
                   sheet.formControls == previous.formControls else { return .structure }
             if sheet.columnCount > previous.columnCount, sheet.columnCount > maximumColumnCount { return .structure }
             guard let table = source.tables[sheet.id], let imported = source.imported[sheet.id] else { continue }

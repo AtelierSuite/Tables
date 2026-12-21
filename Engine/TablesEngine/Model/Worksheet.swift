@@ -373,6 +373,7 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
     public var kind: Kind = .worksheet
     /// Charts floating over the grid; a chart sheet's single chart is the first.
     public var charts: [Chart] = []
+    public var numbersCharts: [NumbersChart] = []
     /// Everything else the sheet's drawing held — pictures, shapes, charts we
     /// cannot model — carried through untouched.
     public var preservedDrawingAnchors: [PreservedDrawingAnchor] = []

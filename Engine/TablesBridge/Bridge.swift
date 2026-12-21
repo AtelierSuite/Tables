@@ -536,6 +536,7 @@ final class Bridge {
             "allowsInsertDelete": session.allowsInsertingAndDeleting,
             "allowsComments": session.allowsComments, "allowsNotes": !document.isPlainText && !document.isNumbers,
             "allowsCharts": session.allowsCharts,
+            "hasNumbersCharts": !session.activeSheet.numbersCharts.isEmpty,
             "allowsFiltering": session.allowsFiltering, "allowsValidation": session.allowsDataValidation,
             "allowsConditionalRules": session.allowsConditionalRules,
             "hasLinks": document.workbook.hasWorkbookLinks,
