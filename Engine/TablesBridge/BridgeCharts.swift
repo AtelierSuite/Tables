@@ -8,7 +8,7 @@ extension Bridge {
         switch command {
         case "charts":
             let sheet = (r["id"] as? String).flatMap(UUID.init(uuidString:)).flatMap { session.workbook[$0] } ?? session.activeSheet
-            return ["charts": charts(of: sheet), "objects": objects(of: sheet), "allowed": session.allowsCharts, "kinds": ChartKind.allCases.map { ["id": $0.rawValue, "label": $0.label] }]
+            return ["charts": charts(of: sheet), "objects": r["chartsOnly"] as? Bool == true ? [] : objects(of: sheet), "allowed": session.allowsCharts, "kinds": ChartKind.allCases.map { ["id": $0.rawValue, "label": $0.label] }]
         case "addChart":
             guard let kind = ChartKind(rawValue: r["kind"] as? String ?? "") else { break }
             guard let id = session.addChart(kind) else {
@@ -68,6 +68,10 @@ extension Bridge {
                 "title": resolved.title ?? "", "ownTitle": chart.title?.text ?? "", "legend": chart.legend?.rawValue ?? "",
                 "frame": sheet.isChartSheet ? NSNull() : [Double(frame.minX), Double(frame.minY), Double(frame.width), Double(frame.height)] as Any,
                 "categories": resolved.categories,
+                "verticalMarks": resolved.verticalMarks(for: chart).map { mark -> [String: Any] in
+                    ["index": mark.category, "low": mark.low, "high": mark.high,
+                     "color": mark.color ?? "FF808080", "width": mark.width, "bar": mark.isBar, "dash": mark.dash]
+                },
                 "series": resolved.series.enumerated().map { index, series -> [String: Any] in
                     let source = chart.series.indices.contains(index) ? chart.series[index] : ChartSeries()
                     return [

@@ -17,7 +17,8 @@ public enum ChartPatcher {
     public static func patch(_ original: ChartOriginal, to chart: Chart, workbook: Workbook) -> String? {
         let base = original.baseline
         let sameFamily = chart.kind == base.kind || Set([chart.kind, base.kind]) == [.column, .bar]
-        guard sameFamily, chart.categoryAxis.isDateAxis == base.categoryAxis.isDateAxis,
+        guard sameFamily, chart.highLowLines == base.highLowLines, chart.dropLines == base.dropLines,
+              chart.upDownBars == base.upDownBars, chart.categoryAxis.isDateAxis == base.categoryAxis.isDateAxis,
               (chart.secondaryValueAxis == nil) == (base.secondaryValueAxis == nil),
               let root = try? XMLLite.parse(original.xml), root.name == "chartSpace",
               let chartElement = root.firstChild(named: "chart"),

@@ -85,6 +85,29 @@ test("draws a chart whose axis bounds are the wrong way round within its frame",
   }
 });
 
+test("draws high-low strokes and up-down bars without inventing markers", () => {
+  const { context } = recordingContext();
+  const lines = [], bars = [], dots = [], dashes = [];
+  context.setLineDash = (pattern) => dashes.push(pattern);
+  context.stroke = () => lines.push([context.strokeStyle, context.lineWidth]);
+  context.fillRect = (...args) => bars.push([context.fillStyle, ...args]);
+  context.arc = (...args) => dots.push(args);
+  const chart = chartOf("line", [2, 7], {
+    legend: "",
+    verticalMarks: [
+      { index: 0, low: 2, high: 7, color: "FFA80022", width: 2, dash: [4, 3], bar: false },
+      { index: 1, low: 3, high: 6, color: "FF2D0099", width: 0.5, bar: true },
+    ],
+  });
+  chart.series[0].line = false;
+  chart.series[0].markers = false;
+  drawChart(context, chart, 400, 300, theme);
+  assert.ok(lines.some(([color, width]) => color === "#A80022" && width === 2));
+  assert.ok(bars.some(([color, x, y, w, h]) => color === "#2D0099" && x > 200 && y > 0 && w > 0 && h > 0));
+  assert.equal(dots.length, 0);
+  assert.deepEqual(dashes, [[8, 6]]);
+});
+
 test("draws a series too long to spread into one call", () => {
   const values = Array.from({ length: 300_000 }, (_, index) => index % 100);
   for (const kind of ["line", "column", "scatter", "radar"]) {

@@ -42,12 +42,13 @@ public enum ChartReader {
             guard let kind = kind(of: group), !group.children(named: "ser").isEmpty || groups.count == 1 else {
                 return nil
             }
-            // Lines hung off the series are features we would not draw.
-            for unsupported in ["dropLines", "serLines"] where group.firstChild(named: unsupported) != nil {
-                return nil
+            guard group.firstChild(named: "serLines") == nil else { return nil }
+            if group.firstChild(named: "dropLines") != nil {
+                guard groups.count == 1, [.area, .line, .stock].contains(kind),
+                      grouping(of: group, kind: kind) == .standard else { return nil }
             }
             if kind != .stock, group.firstChild(named: "upDownBars") != nil || group.firstChild(named: "hiLowLines") != nil {
-                return nil
+                guard kind == .line, groups.count == 1, grouping(of: group, kind: kind) == .standard else { return nil }
             }
             if kind == .stock, !(3...4).contains(group.children(named: "ser").count) { return nil }
             plots.append(Plot(
@@ -130,9 +131,18 @@ public enum ChartReader {
         }
         chart.bubbleScale = integer(group.firstChild(named: "bubbleScale")) ?? 100
         chart.bubbleSizeIsWidth = group.firstChild(named: "sizeRepresents")?.attribute("val") == "w"
-        if let stock = plots.first(where: { $0.kind == .stock })?.element {
-            chart.hasHighLowLines = stock.firstChild(named: "hiLowLines") != nil
-            if let element = stock.firstChild(named: "upDownBars") {
+        func guide(_ element: XMLElement?) -> ChartGuideLine? {
+            guard let element else { return nil }
+            let line = element.firstChild(named: "spPr")?.firstChild(named: "ln")
+            let width = line?.attribute("w").flatMap(Int.init).map { Double(min(max($0, 0), 20_116_800)) / 12_700 }
+            let dash = line?.firstChild(named: "prstDash")?.attribute("val").flatMap(ChartGuideLine.Dash.init(rawValue:))
+            return ChartGuideLine(dash: dash ?? .solid, colorHex: fillColor(in: line, context: context), width: width,
+                                  isHidden: line?.firstChild(named: "noFill") != nil)
+        }
+        chart.dropLines = guide(group.firstChild(named: "dropLines"))
+        if let plot = plots.first(where: { $0.kind == .stock })?.element ?? (kind == .line ? group : nil) {
+            chart.highLowLines = guide(plot.firstChild(named: "hiLowLines"))
+            if let element = plot.firstChild(named: "upDownBars") {
                 chart.upDownBars = ChartUpDownBars(
                     gapWidth: integer(element.firstChild(named: "gapWidth")) ?? 150,
                     upColorHex: fillColor(in: element.firstChild(named: "upBars")?.firstChild(named: "spPr"), context: context),

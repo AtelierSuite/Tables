@@ -254,6 +254,55 @@ struct ChartFeatureTests {
         #expect(reread.resolved(in: workbook) == chart.resolved(in: workbook))
     }
 
+    @Test("Line charts keep drop lines, high-low lines and first-to-last bars when edited")
+    func lineGuides() throws {
+        let workbook = Self.workbook()
+        let xml = Self.stockChart.replacingOccurrences(of: "stockChart", with: "lineChart")
+            .replacingOccurrences(of: "<c:hiLowLines/>", with: """
+            <c:dropLines/><c:hiLowLines><c:spPr><a:ln w="25400"><a:solidFill><a:srgbClr val="112233"/>
+            </a:solidFill><a:prstDash val="dot"/></a:ln></c:spPr></c:hiLowLines>
+            """)
+        var chart = try read(xml, in: workbook)
+        let marks = chart.resolved(in: workbook).verticalMarks(for: chart)
+        #expect(marks.count == 15)
+        #expect(marks[0].low == 0 && marks[0].high == 12)
+        #expect(marks[1].low == 1 && marks[1].high == 12)
+        #expect(marks[1].dash == [1, 3])
+        #expect(marks[1].width == 2 && marks[1].color == "FF112233")
+        #expect(marks[2].isBar && marks[2].width == 0.5)
+        #expect(marks[2].low == 1 && marks[2].high == 3 && marks[2].color == "FF00B050")
+        let baseline = chart
+        chart.title = ChartTitle(text: "Range")
+        let saved = try patched(chart, from: xml, in: workbook, read: baseline)
+        #expect(saved.contains("prstDash"))
+        for output in [saved, ChartWriter.freshChartSpace(chart, workbook: workbook)] {
+            let again = try read(output, in: workbook)
+            #expect(again.title?.text == "Range")
+            #expect(again.resolved(in: workbook).verticalMarks(for: again) == marks)
+        }
+        var data = chart.resolved(in: workbook)
+        data.series[0].values[0] = nil
+        data.series[3].values[1] = -5
+        let changed = data.verticalMarks(for: chart)
+        #expect(!changed.contains { $0.category == 0 && $0.isBar })
+        #expect(changed.contains { $0.category == 1 && $0.isBar && $0.low == -5 && $0.color == "FFFF0000" })
+    }
+
+    @Test("Area drop lines follow the axis and preserve hidden strokes")
+    func areaDropLines() throws {
+        let workbook = Self.workbook()
+        let xml = Self.stockChart.replacingOccurrences(of: "stockChart", with: "areaChart")
+        let range = try #require(xml.range(of: "<c:hiLowLines/>.*?</c:upDownBars>", options: .regularExpression))
+        let hidden = xml.replacingCharacters(in: range, with: "<c:dropLines><c:spPr><a:ln><a:noFill/></a:ln></c:spPr></c:dropLines>")
+        let chart = try read(hidden, in: workbook)
+        #expect(chart.dropLines?.isHidden == true)
+        #expect(chart.resolved(in: workbook).verticalMarks(for: chart).isEmpty)
+        let fresh = try read(ChartWriter.freshChartSpace(chart, workbook: workbook), in: workbook)
+        #expect(fresh.dropLines == chart.dropLines)
+        let visible = try read(xml.replacingCharacters(in: range, with: "<c:dropLines/>"), in: workbook)
+        #expect(visible.resolved(in: workbook).verticalMarks(for: visible).count == 5)
+    }
+
     // MARK: - Combinations
 
     @Test("Columns with a line on a second axis read as one chart with two value axes")

@@ -626,3 +626,56 @@ extension Workbook {
         formControlsFollow(operation, axis: axis, on: sheetID)
     }
 }
+
+extension ResolvedChart {
+    public struct VerticalMark: Identifiable, Hashable, Sendable {
+        public var id: Int
+        public var category: Int
+        public var low: Double
+        public var high: Double
+        public var color: String?
+        public var width: Double
+        public var dash: [Double] = []
+        public var isBar: Bool
+        public var secondary: Bool
+    }
+
+    public func verticalMarks(for chart: Chart) -> [VerticalMark] {
+        guard chart.highLowLines != nil || chart.dropLines != nil || chart.upDownBars != nil else { return [] }
+        let stock = series.filter { $0.kind == .stock }
+        let selected = stock.isEmpty ? series.filter { $0.kind == chart.kind } : stock
+        guard let first = selected.first, let last = selected.last else { return [] }
+        var marks: [VerticalMark] = []
+        for index in categories.indices {
+            func value(_ item: Series) -> Double? {
+                guard item.values.indices.contains(index), let v = item.values[index], v.isFinite else { return nil }
+                return v
+            }
+            func line(_ style: ChartGuideLine?, _ low: Double, _ high: Double) {
+                guard let style, !style.isHidden, low != high else { return }
+                marks.append(VerticalMark(id: marks.count, category: index, low: low, high: high,
+                                          color: style.colorHex, width: max(0.5, style.width ?? 1),
+                                          dash: style.dash.pattern, isBar: false, secondary: first.usesSecondaryAxis))
+            }
+            let values = selected.compactMap(value)
+            guard let low = values.min(), let high = values.max() else { continue }
+            line(chart.dropLines, min(0, low), max(0, high))
+            if stock.count >= 3 {
+                let start = stock.count == 4 ? 1 : 0
+                if let top = value(stock[start]), let bottom = value(stock[start + 1]) {
+                    line(chart.highLowLines, bottom, top)
+                }
+            } else {
+                line(chart.highLowLines, low, high)
+            }
+            if let bars = chart.upDownBars, selected.count >= 2, stock.count != 3,
+               let open = value(first), let close = value(last) {
+                let color = close >= open ? bars.upColorHex ?? "FFD9D9D9" : bars.downColorHex ?? "FF404040"
+                marks.append(VerticalMark(id: marks.count, category: index, low: min(open, close), high: max(open, close),
+                                          color: color, width: 100 / (100 + Double(min(500, max(0, bars.gapWidth)))),
+                                          isBar: true, secondary: first.usesSecondaryAxis))
+            }
+        }
+        return marks
+    }
+}

@@ -266,7 +266,27 @@ struct ChartView: View, Equatable {
         case .percentStacked: .normalized
         }
         let stackOwn = chart.kind == .column || chart.kind == .area
+        let categories = categoryKeys
         return Charts.Chart {
+            ForEach(data.verticalMarks(for: chart)) { mark in
+                let category = categories[mark.category]
+                let low = plotted(mark.low, secondary: mark.secondary)
+                let high = plotted(mark.high, secondary: mark.secondary)
+                let color = Color(argbHex: mark.color) ?? Color.secondary
+                if mark.isBar {
+                    RectangleMark(
+                        x: .value("Category", category), yStart: .value("Value", low),
+                        yEnd: .value("Value", high), width: .ratio(mark.width)
+                    )
+                    .foregroundStyle(color)
+                } else {
+                    RuleMark(
+                        x: .value("Category", category), yStart: .value("Value", low), yEnd: .value("Value", high)
+                    )
+                    .foregroundStyle(color)
+                    .lineStyle(StrokeStyle(lineWidth: mark.width * zoom, dash: mark.dash.map { CGFloat($0 * mark.width * zoom) }))
+                }
+            }
             ForEach(points) { point in
                 let series = model(point.series)
                 switch point.kind {
@@ -308,66 +328,9 @@ struct ChartView: View, Equatable {
                         .annotation(position: .top) { dataLabel(point) }
                 }
             }
-            ForEach(stockDays) { day in
-                if chart.hasHighLowLines, let high = day.high, let low = day.low {
-                    RuleMark(
-                        x: .value("Category", day.category),
-                        yStart: .value("Value", low), yEnd: .value("Value", high)
-                    )
-                    .foregroundStyle(Color.secondary)
-                    .lineStyle(StrokeStyle(lineWidth: 1 * zoom))
-                }
-                if let bars = chart.upDownBars, let open = day.open, let close = day.close {
-                    RectangleMark(
-                        x: .value("Category", day.category),
-                        yStart: .value("Value", min(open, close)), yEnd: .value("Value", max(open, close)),
-                        width: .ratio(1 / (1 + Double(bars.gapWidth) / 100))
-                    )
-                    .foregroundStyle(close >= open ? upBarColor(bars) : downBarColor(bars))
-                }
-            }
             extras(xIsNumber: false)
         }
         .modifier(CartesianStyle(chart: self, categoryIsVertical: false))
-    }
-
-    /// One day of a stock chart, from its series in Excel's order: high,
-    /// low, close, with open first when there are four.
-    fileprivate struct StockDay: Identifiable {
-        var id: Int
-        var category: String
-        var open: Double?
-        var high: Double?
-        var low: Double?
-        var close: Double?
-    }
-
-    private var stockDays: [StockDay] {
-        let stock = data.series.filter { $0.kind == .stock }
-        guard stock.count >= 3 else { return [] }
-        let roles: [ResolvedChart.Series?] = stock.count >= 4
-            ? stock.prefix(4).map { $0 } : [nil] + stock.prefix(3).map { $0 }
-        let categories = categoryKeys
-        func value(_ series: ResolvedChart.Series?, _ index: Int) -> Double? {
-            guard let series, series.values.indices.contains(index), let value = series.values[index] else { return nil }
-            return plotted(value, secondary: series.usesSecondaryAxis)
-        }
-        return categories.indices.map { index in
-            StockDay(
-                id: index, category: categories[index], open: value(roles[0], index), high: value(roles[1], index),
-                low: value(roles[2], index), close: value(roles[3], index)
-            )
-        }
-    }
-
-    /// Excel's up bars are white and its down bars black; drawn without the
-    /// outline that makes a white bar visible, a light grey stands in.
-    private func upBarColor(_ bars: ChartUpDownBars) -> Color {
-        Color(argbHex: bars.upColorHex) ?? Color(white: 0.85)
-    }
-
-    private func downBarColor(_ bars: ChartUpDownBars) -> Color {
-        Color(argbHex: bars.downColorHex) ?? Color(white: 0.25)
     }
 
     // MARK: Scatter and bubble

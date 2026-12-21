@@ -422,6 +422,27 @@ function drawCartesian(ctx, chart, area, theme) {
     ctx.fillText(valueText.format(series.values[index]), x, y);
   };
 
+  for (const mark of chart.verticalMarks ?? []) {
+    const x = across(mark.index);
+    const a = along(Math.min(high, Math.max(low, mark.low)));
+    const b = along(Math.min(high, Math.max(low, mark.high)));
+    if (mark.bar) {
+      const width = slot * mark.width;
+      ctx.fillStyle = css(mark.color);
+      ctx.fillRect(x - width / 2, Math.min(a, b), width, Math.max(1, Math.abs(a - b)));
+    } else {
+      ctx.save();
+      ctx.setLineDash((mark.dash ?? []).map((length) => length * mark.width));
+      ctx.lineWidth = mark.width;
+      ctx.strokeStyle = css(mark.color);
+      ctx.beginPath();
+      ctx.moveTo(x, a);
+      ctx.lineTo(x, b);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   // Areas first, then bars, then lines and points over them.
   chart.series.forEach((series, at) => {
     if (kindOf(series) !== "area") return;
@@ -495,7 +516,7 @@ function drawCartesian(ctx, chart, area, theme) {
     }
     const dots = series.markers !== false && (kind !== "line" || points.length <= 60);
     for (const point of points.filter(Boolean)) {
-      if (dots || series.line === false) {
+      if (dots || (series.line === false && series.markers !== false)) {
         ctx.fillStyle = css(series.color);
         ctx.beginPath();
         ctx.arc(point[0], point[1], 3, 0, Math.PI * 2);
