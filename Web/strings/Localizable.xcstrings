@@ -4866,6 +4866,41 @@
         }
       }
     },
+    "DataValidation.Menu.Footer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter up to 250 distinct text or number choices, separated by commas."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重複しないテキストまたは数値をカンマで区切って、250 項目まで入力できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "중복되지 않는 텍스트 또는 숫자 항목을 쉼표로 구분하여 최대 250개까지 입력하십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入最多 250 个不重复的文本或数字选项，用英文逗号分隔。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輸入最多 250 個不重複的文字或數字選項，以半形逗號分隔。"
+          }
+        }
+      }
+    },
     "DataValidation.Source" : {
       "extractionState" : "manual",
       "localizations" : {

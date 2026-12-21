@@ -130,7 +130,7 @@ struct CellRulesPanel: View {
             }
         case .validation:
             if let binding = validationBinding {
-                ValidationRuleEditor(draft: binding, selection: draft.selection, snapshot: snapshot) {
+                ValidationRuleEditor(draft: binding, selection: draft.selection, snapshot: snapshot, listsOnly: draft.listsOnly) {
                     path.removeAll { $0 == .validation }
                     draft.validation = nil
                 }
@@ -174,7 +174,7 @@ struct CellRulesPanel: View {
                 }
             }
 
-            formattingSection
+            if !draft.listsOnly { formattingSection }
             validationSection
         }
         .formStyle(.grouped)

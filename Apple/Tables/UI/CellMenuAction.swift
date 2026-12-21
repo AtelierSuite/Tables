@@ -120,7 +120,7 @@ struct CellMenuBuilder {
                 },
             ]
         }
-        if state.allowsDataValidation {
+        if state.allowsValidationEditor {
             actions.append(.separator)
             // The cell's list, for when its arrow is out of reach.
             if state.selection.normalized == CellRange(address), state.dropDownRule(in: workbook.wrappedValue) != nil {
@@ -134,6 +134,8 @@ struct CellMenuBuilder {
                 target()
                 state.isEditingCellRules = true
             })
+        }
+        if state.allowsDataValidation {
             actions.append(HeaderMenuAction(title: String(localized: "Pivot.Menu"), symbol: "tablecells.badge.ellipsis") {
                 target()
                 state.beginEditingPivotTable(in: &workbook.wrappedValue)

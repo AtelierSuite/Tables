@@ -7,6 +7,51 @@ import Testing
 
 @Suite("Numbers saving")
 struct NumbersWriterTests {
+    @Test("Numbers pop-up menus survive export, selection, partial replacement and clearing")
+    func menuRoundTrip() throws {
+        let a = CellAddress(row: 0, column: 0), b = CellAddress(row: 1, column: 0)
+        let c = CellAddress(row: 2, column: 0)
+        var sheet = Worksheet(name: "Choices")
+        sheet[a] = Cell(value: .text("東京"))
+        sheet.dataValidations = [DataValidation(
+            ranges: [CellRange(start: a, end: c)], kind: .list, formula1: DataValidation.listFormula(items: ["東京", "West", "100"]))]
+        let data = try NumbersWriter.exportWorkbook(Workbook(sheets: [sheet]))
+        let (book, source) = try NumbersReader.document(from: data)
+        #expect(source.allowsMenus(in: book.sheets[0].id))
+        let rule = try #require(book.sheets[0].dataValidation(at: b))
+        #expect(book.dataValidationItems(for: rule, at: b, sheetIndex: 0) == ["東京", "West", "100"])
+        #expect(book.dataValidationFailure(entering: Cell(value: .text("East")), at: b, sheetIndex: 0) != nil)
+        #expect(book.dataValidationFailure(entering: Cell(value: .number(100)), at: b, sheetIndex: 0) == nil)
+        var edited = book
+        edited.sheets[0][b].value = .number(100)
+        edited.sheets[0].setDataValidation(nil, for: [CellRange(a)])
+        let other = DataValidation(ranges: [], kind: .list, formula1: DataValidation.listFormula(items: ["North", "South"]))
+        edited.sheets[0].setDataValidation(other, for: [CellRange(c)])
+        let (again, next) = try NumbersReader.document(from: save(edited, source))
+        #expect(again.sheets[0].dataValidation(at: a) == nil)
+        #expect(again.sheets[0][a].value == .text("東京"))
+        #expect(again.sheets[0][b].value == .number(100))
+        #expect(again.sheets[0].dataValidation(at: b)?.literalItems == rule.literalItems)
+        #expect(again.sheets[0].dataValidation(at: c)?.literalItems == other.literalItems)
+        var moved = again
+        moved.sheets[0].insertRows(1, at: 1)
+        moved.sheets[0].insertColumns(1, at: 1)
+        let (shifted, shiftedSource) = try NumbersReader.document(from: save(moved, next))
+        #expect(shifted.sheets[0].dataValidation(at: c)?.literalItems == rule.literalItems)
+        var deleted = shifted
+        deleted.sheets[0].removeRows(2...2)
+        let (remaining, _) = try NumbersReader.document(from: save(deleted, shiftedSource))
+        #expect(remaining.sheets[0].dataValidation(at: c)?.literalItems == other.literalItems)
+        var cleared = again
+        cleared.sheets[0].dataValidations = []
+        let (final, _) = try NumbersReader.document(from: save(cleared, next))
+        #expect(final.sheets[0].dataValidations.isEmpty)
+        #expect(final.sheets[0][b].value == .number(100))
+        var invalid = again
+        invalid.sheets[0].setDataValidation(DataValidation(ranges: [], kind: .list, formula1: "B1:B2"), for: [CellRange(c)])
+        #expect(NumbersEditPolicy.violation(in: invalid, source: next) == .structure)
+    }
+
     @Test("Numbers preserves threads on blank cells and removes deleted messages")
     func commentRoundTrip() throws {
         let a = CellAddress(row: 0, column: 0), b = CellAddress(row: 1, column: 1)

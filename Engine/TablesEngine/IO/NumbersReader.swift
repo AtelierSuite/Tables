@@ -772,6 +772,8 @@ private struct TableReader {
         guard let store = table.message(4) else { return }
         let strings = Self.dataList(store.message(4), in: archive) { $0.string(3) ?? "" }
         let richText = Self.dataList(store.message(17), in: archive) { Self.text(ofRichTextPayload: $0.message(9), in: archive) }
+        let menus = Self.dataList(store.message(21), in: archive) { NumbersMenu.rule($0, archive: archive) }
+        var menuCells: [UInt64: [CellAddress]] = [:]
         let comments = Self.dataList(store.message(19), in: archive) { NumbersComments.read($0, archive: archive) }
         let formulaNodes = Self.dataList(store.message(6), in: archive) { $0.message(5)?.message(1)?.messages(1) ?? [] }
         let styles = Self.dataList(store.message(5), in: archive) { $0.message(4)?.uint(1) }
@@ -809,6 +811,9 @@ private struct TableReader {
                         worksheet.comments[address] = comments[key] ?? nil
                     }
                     if parsed?.hasFormula ?? true { protectedCells.insert(address) }
+                    if let key = parsed?.key(of: NumbersCellStorage.Field.control), menus[key] ?? nil != nil {
+                        menuCells[key, default: []].append(address)
+                    }
                     if let key = parsed?.formulaKey, let nodes = formulaNodes[key] { formulas[address] = nodes }
                     if parsed?.type == NumbersCellStorage.CellType.richText { hasRichText = true }
                     if let key = parsed?.key(of: NumbersConditionalFormats.cellField), let set = ruleSets[key] ?? nil {
@@ -837,6 +842,11 @@ private struct TableReader {
                     worksheet[address] = cell
                 }
             }
+        }
+        for key in menuCells.keys.sorted() {
+            guard var rule = menus[key] ?? nil, let cells = menuCells[key] else { continue }
+            rule.ranges = NumbersConditionalFormats.ranges(covering: cells)
+            worksheet.dataValidations.append(rule)
         }
         formatHeadersAndFooters(&formatting)
 

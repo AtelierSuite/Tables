@@ -56,6 +56,7 @@ struct CellRulesDraft: Hashable {
     /// The selected ranges, which a new rule starts out covering.
     let selection: [CellRange]
 
+    var listsOnly = false
     private let originalRules: [ConditionalRule]
     private let originalValidation: DataValidation?
 
@@ -88,7 +89,8 @@ struct CellRulesDraft: Hashable {
     }
 
     var isComplete: Bool {
-        (validation?.isComplete ?? true) && rules.allSatisfy { !$0.rule.ranges.isEmpty }
+        if listsOnly { return validation?.edited.supportsNumbersMenu ?? true }
+        return (validation?.isComplete ?? true) && rules.allSatisfy { !$0.rule.ranges.isEmpty }
     }
 
     /// Whether a rule reaches any of the selected cells.
@@ -123,10 +125,12 @@ extension EditorState {
 
     /// A draft of the active sheet's rules and the selection's validation.
     func cellRulesDraft(in workbook: Workbook) -> CellRulesDraft {
-        CellRulesDraft(
+        var draft = CellRulesDraft(
             rules: activeSheet(in: workbook).conditionalRules,
             validation: selectedDataValidation(in: workbook),
             selection: selectedRangesExpanded(in: workbook))
+        draft.listsOnly = isNumbersDocument
+        return draft
     }
 
     /// Writes what the cell rules editor changed.

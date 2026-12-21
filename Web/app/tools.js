@@ -430,7 +430,7 @@ export async function showValidation(app) {
   const group = (title, body) => `<fieldset class="ds-group-box"><legend class="ds-group-box__title">${escapeHTML(title)}</legend><div class="ds-form">${body}</div></fieldset>`;
   const { backdrop, form, close, field } = openSheet(app, {
     title: t("DataValidation.Title"),
-    body: `
+    body: info.listsOnly ? `<div class="ds-form">${html.row(t("DataValidation.Source"), html.input("value1", t("DataValidation.Source"), rule.value1))}</div><p class="ds-caption">${escapeHTML(t("DataValidation.Menu.Footer"))}</p>` : `
       <div class="app__tool-stack">
         <div class="ds-form">
           ${html.row(t("DataValidation.Allow"), html.popup("kind", t("DataValidation.Allow"), VALIDATION_KINDS.map(([id, key]) => [id, t(`DataValidation.Kind.${key}`)]), rule.kind))}
@@ -462,6 +462,11 @@ export async function showValidation(app) {
       ${html.button(t("Common.Cancel"), "data-close")}
       ${html.primary(t("DataValidation.Done"))}`,
   });
+  if (info.listsOnly) {
+    backdrop.querySelector("[data-clear]")?.addEventListener("click", () => app.engine.call("clearValidation").then(close, fail(app)));
+    form.addEventListener("submit", () => app.engine.call("setValidation", { kind: "list", value1: field("value1").value }).then(close, fail(app)));
+    return;
+  }
   const show = (part, visible) => {
     for (const element of backdrop.querySelectorAll(`[data-part="${part}"]`)) element.hidden = !visible;
   };

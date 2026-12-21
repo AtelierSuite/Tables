@@ -537,6 +537,7 @@ final class Bridge {
             "allowsComments": session.allowsComments, "allowsNotes": !document.isPlainText && !document.isNumbers,
             "allowsCharts": session.allowsCharts,
             "allowsFiltering": session.allowsFiltering, "allowsValidation": session.allowsDataValidation,
+            "allowsConditionalRules": session.allowsConditionalRules,
             "hasLinks": document.workbook.hasWorkbookLinks,
             "hasPivots": !document.workbook.pivotTables.isEmpty,
             "allowsNumbersWorkbookExport": document.password == nil && NumbersWriter.canExportWorkbook(document.workbook),

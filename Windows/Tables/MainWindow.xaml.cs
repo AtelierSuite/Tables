@@ -288,7 +288,8 @@ public sealed partial class MainWindow : Window
         pivotsItem.IsEnabled = Allows("hasPivots");
         chartItem.IsEnabled = Allows("allowsCharts") && !info.GetProperty("sheets").EnumerateArray().Any(s => Text(s, "id") == state.Sheet && Flag(s, "chart"));
         pivotEditorItem.IsEnabled = Allows("allowsPassword");
-        validationItem.IsEnabled = rulesItem.IsEnabled = Allows("allowsValidation");
+        validationItem.IsEnabled = Allows("allowsValidation");
+        rulesItem.IsEnabled = Allows("allowsConditionalRules");
         protectSheetItem.IsEnabled = protectWorkbookItem.IsEnabled = Allows("allowsViewOptions");
         passwordItem.IsEnabled = Allows("allowsPassword");
         numbersWorkbookItem.IsEnabled = Allows("allowsNumbersWorkbookExport");

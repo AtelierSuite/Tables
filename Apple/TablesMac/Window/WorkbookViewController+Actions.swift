@@ -721,7 +721,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         menu.addItem(MainMenu.item(String(localized: "Format.Merge.Merge"), #selector(mergeCells(_:))))
         menu.addItem(MainMenu.item(String(localized: "Format.Merge.Unmerge"), #selector(unmergeCells(_:))))
         menu.addItem(MainMenu.item(String(localized: "CellMenu.ResetFormatting"), #selector(clearFormatting(_:))))
-        if let document, document.state.allowsDataValidation {
+        if let document, document.state.allowsValidationEditor {
             menu.addItem(.separator())
             menu.addItem(MainMenu.item(String(localized: "CellRules.Menu"), #selector(editCellRules(_:))))
         }
@@ -929,7 +929,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         case #selector(editPivotTable(_:)):
             return isCells && !document.isPlainText && !document.isNumbers
         case #selector(editCellRules(_:)):
-            return isCells && state.allowsDataValidation
+            return isCells && state.allowsValidationEditor
         case #selector(toggleGridLines(_:)), #selector(toggleHeadings(_:)), #selector(toggleZeros(_:)),
              #selector(toggleFormulas(_:)):
             return isCells && state.allowsFreezingPanes && !onCanvas

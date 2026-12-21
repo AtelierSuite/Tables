@@ -56,6 +56,18 @@ extension NumbersWriter {
                 }
                 target[address] = result
             }
+            target.dataValidations = sheet.dataValidations.filter(\.supportsNumbersMenu)
+            if !target.dataValidations.isEmpty {
+                if (try? NumbersMenu.cells(in: target)) != nil {
+                    target.dataValidations = target.dataValidations.filter { rule in
+                        !rule.ranges.contains { range in
+                            range.addresses.contains { target[$0].formula != nil || target.mergedRange(containing: $0) != nil }
+                        }
+                    }
+                } else {
+                    target.dataValidations = []
+                }
+            }
             copy.sheets[index] = target
         }
         copy.canvases = try canvases.map { original in

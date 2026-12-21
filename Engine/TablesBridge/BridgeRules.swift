@@ -72,7 +72,7 @@ extension Bridge {
             }
             return entry
         }
-        return ["allowed": session.allowsDataValidation, "rules": rules]
+        return ["allowed": session.allowsConditionalRules, "rules": rules]
     }
 
     private static let styles: [String: ConditionalStyle] = [
@@ -139,7 +139,7 @@ extension WebSession {
     }
 
     func editRules(_ body: (inout [ConditionalRule]) -> Void) {
-        guard allowsDataValidation else { return }
+        guard allowsConditionalRules else { return }
         let index = activeIndex
         var rules = workbook.sheets[index].conditionalRules
         body(&rules)

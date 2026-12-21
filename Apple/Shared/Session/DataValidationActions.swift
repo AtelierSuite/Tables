@@ -20,11 +20,17 @@ struct ValidationAlert: Equatable, Identifiable {
 }
 
 extension EditorState {
+    var allowsValidationEditor: Bool {
+        guard isNumbersDocument else { return allowsDataValidation }
+        guard let source = numbersSource, let id = activeSheetID ?? source.imported.sheets.first?.id else { return false }
+        return source.allowsMenus(in: id)
+    }
+
     // MARK: - The rule under the selection
 
     /// The rule the selected cell answers to, when the document keeps rules.
     func selectedDataValidation(in workbook: Workbook) -> DataValidation? {
-        guard allowsDataValidation else { return nil }
+        guard allowsValidationEditor else { return nil }
         return activeSheet(in: workbook).dataValidation(at: selectedAddress)
     }
 
@@ -68,7 +74,7 @@ extension EditorState {
     /// Turns away an entry its cell's rule fails, leaving the alert to show.
     /// True when the entry must not be written.
     func refuses(_ cell: Cell, typedAs text: String, at address: CellAddress, in workbook: Workbook) -> Bool {
-        guard allowsDataValidation else { return false }
+        guard allowsValidationEditor else { return false }
         let index = activeIndex(in: workbook)
         guard let rule = workbook.dataValidationFailure(entering: cell, at: address, sheetIndex: index) else {
             return false

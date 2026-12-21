@@ -253,6 +253,23 @@ public enum NumbersEditPolicy {
                 guard table.acceptsQuickFilter(sheet) else { return .structure }
             }
             let moved = sheet.origins?.hasMoved ?? false
+            if sheet.dataValidations != imported.dataValidations || moved && !imported.dataValidations.isEmpty {
+                guard source.allowsMenus(in: sheet.id),
+                      let before = try? NumbersMenu.cells(in: imported), let after = try? NumbersMenu.cells(in: sheet)
+                else { return .structure }
+                for address in after.keys {
+                    let file = fileAddress(of: address, in: sheet)
+                    let previousMenu = file.flatMap { before[$0] }
+                    if previousMenu == after[address] { continue }
+                    guard sheet[address].formula == nil, sheet.mergedRange(containing: address) == nil,
+                          !table.protectedCells.contains(address) else { return .protectedCell }
+                    if let file, let bytes = table.storage[file] {
+                        guard let cell = NumbersCellStorage(bytes),
+                              cell.key(of: NumbersCellStorage.Field.control) == nil || previousMenu != nil
+                        else { return .protectedCell }
+                    }
+                }
+            }
             if moved || previous.origins?.hasMoved ?? false {
                 if !canMoveCells(in: table, imported: imported, source: source) { return .movingCells }
                 if !keepsEdges(sheet, table: table) { return .movingCells }
@@ -260,7 +277,6 @@ public enum NumbersEditPolicy {
                 guard sheet.rowCount >= previous.rowCount, sheet.columnCount >= previous.columnCount else { return .structure }
                 // Nothing writes these into a Numbers document, so a change to them would be lost on save.
                 guard sheet.hyperlinks == previous.hyperlinks,
-                      sheet.dataValidations == previous.dataValidations,
                       sheet.rowOutline == previous.rowOutline, sheet.columnOutline == previous.columnOutline
                 else { return .structure }
             }

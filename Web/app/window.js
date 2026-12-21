@@ -338,8 +338,8 @@ export class WorkbookWindow {
       toggleFilter: { label: t("Mac.Menu.Filter"), checked: Boolean(state?.flags?.filter), enabled: hasDocument && info?.allowsFiltering, run: () => this.engine.call("toggleFilter") },
       filterColumn: { label: t("Filter.Show"), enabled: hasDocument && info?.allowsFiltering, run: () => tools.showFilter(this) },
       clearFilters: { label: t("Filter.ClearAll"), enabled: hasDocument && Boolean(state?.flags?.filtering), run: () => this.engine.call("clearFilters") },
-      rules: { label: `${t("CellRules.Formatting")}…`, enabled: hasDocument && formatting.styles, run: () => tools.showRules(this) },
-      validation: { label: `${t("DataValidation.Title")}…`, enabled: hasDocument, run: () => tools.showValidation(this) },
+      rules: { label: `${t("CellRules.Formatting")}…`, enabled: hasDocument && info?.allowsConditionalRules, run: () => tools.showRules(this) },
+      validation: { label: `${t("DataValidation.Title")}…`, enabled: hasDocument && info?.allowsValidation, run: () => tools.showValidation(this) },
       comment: {
         label: t(state?.flags?.comment ? "CellMenu.ShowComment" : "CellMenu.NewComment"), enabled: hasDocument && !!this.engine.info?.allowsComments,
         run: () => tools.showComment(this, { note: false }),

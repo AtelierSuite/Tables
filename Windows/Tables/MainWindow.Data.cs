@@ -81,7 +81,7 @@ public sealed partial class MainWindow
         Arrange();
 
         static TextBlock Section(string key) => new() { Text = Loc.T(key), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 0) };
-        var form = Form(kind, comparison, first, second, hint, blank, arrow,
+        var form = Flag(result.Result, "listsOnly") ? Form(first, Note(Loc.T("DataValidation.Menu.Footer"))) : Form(kind, comparison, first, second, hint, blank, arrow,
             Section("DataValidation.Input.Section"), showInput, inputTitle, inputMessage,
             Section("DataValidation.Error.Section"), showError, style, errorTitle, errorMessage);
         form.Margin = new Thickness(0, 0, 14, 0);

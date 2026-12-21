@@ -714,6 +714,10 @@ private struct TableWriter {
             let bytes = changedCells[address].map { $0.map { $0[...] } } ?? table.storage[address]
             changedCells.updateValue(settingComment(key, on: bytes), forKey: address)
         }
+        try writeMenus(store: store, patch: &patch) { address, key in
+            let bytes = changedCells[address].map { $0.map { $0[...] } } ?? table.storage[address]
+            changedCells.updateValue(settingMenu(key, on: bytes), forKey: address)
+        }
         if !changedCells.isEmpty { patch.noteChangedValues() }
 
         let rowCount = sheet.rowCount > imported.rowCount ? sheet.rowCount : table.rowCount
@@ -1116,6 +1120,9 @@ private extension TableWriter {
         }
         try writeComments(store: store, patch: &patch, moves: moves) { address, key in
             cells[address] = settingComment(key, on: cells[address]).map { $0[...] }
+        }
+        try writeMenus(store: store, patch: &patch, moves: moves) { address, key in
+            cells[address] = settingMenu(key, on: cells[address]).map { $0[...] }
         }
         patch.noteChangedValues()
 
@@ -2074,5 +2081,75 @@ private extension TableWriter {
         var storage = bytes.flatMap(NumbersCellStorage.init) ?? NumbersCellStorage(type: 0)
         storage.setKey(key, of: NumbersComments.field)
         return storage.isBare ? nil : storage.encoded
+    }
+}
+
+private extension TableWriter {
+    func settingMenu(_ key: UInt32?, on bytes: ArraySlice<UInt8>?) -> [UInt8]? {
+        var cell = bytes.flatMap(NumbersCellStorage.init) ?? NumbersCellStorage(type: 0)
+        cell.setKey(key, of: NumbersCellStorage.Field.control)
+        return cell.isBare ? nil : cell.encoded
+    }
+
+    func writeMenus(
+        store: ProtobufMessage, patch: inout Patch, moves: Moves? = nil, update: (CellAddress, UInt32?) -> Void
+    ) throws {
+        guard sheet.dataValidations != imported.dataValidations || moves != nil && !imported.dataValidations.isEmpty else { return }
+        let failure = NumbersEditPolicy.Violation.structure
+        guard let id = store.message(21)?.uint(1), var list = patch[id] else { throw failure }
+        let before = try NumbersMenu.cells(in: imported), after = try NumbersMenu.cells(in: sheet)
+        var removed: [UInt64: UInt64] = [:], additions: [NumbersMenu: [CellAddress]] = [:]
+        var pending = after
+        for (file, menu) in before {
+            let current: CellAddress?
+            if let moves {
+                if let row = moves.rowNow[file.row], let column = moves.columnNow[file.column] {
+                    current = CellAddress(row: row, column: column)
+                } else { current = nil }
+            } else { current = file }
+            if let current, pending[current] == menu {
+                pending[current] = nil
+                continue
+            }
+            guard let bytes = table.storage[file],
+                  let key = NumbersCellStorage(bytes)?.key(of: NumbersCellStorage.Field.control) else { throw failure }
+            removed[key, default: 0] += 1
+            if let current, pending[current] == nil { update(current, nil) }
+        }
+        for address in pending.keys.sorted() {
+            if let menu = pending[address] { additions[menu, default: []].append(address) }
+        }
+        let entries = list.messages(3)
+        let highest = entries.compactMap { $0.uint(1) }.max() ?? 0
+        guard highest < UInt64(UInt32.max) else { throw failure }
+        var next = max(list.uint(2) ?? 1, highest + 1)
+        var saved = try entries.compactMap { entry -> ProtobufMessage? in
+            guard let key = entry.uint(1), let count = removed.removeValue(forKey: key) else { return entry }
+            guard let refs = entry.uint(2), refs >= count else { throw failure }
+            if refs == count { return nil }
+            var updated = entry
+            updated.set(2, uint: refs - count)
+            return updated
+        }
+        guard removed.isEmpty else { throw failure }
+        for (menu, cells) in additions.sorted(by: { $0.value[0] < $1.value[0] }) {
+            guard next < UInt64(UInt32.max),
+                  let model = patch.addObject(menu.model, type: NumbersMenu.modelType, alongside: id) else { throw failure }
+            patch.addReference(from: id, to: model)
+            var reference = ProtobufMessage(), spec = ProtobufMessage(), entry = ProtobufMessage()
+            reference.set(1, uint: model)
+            spec.set(1, uint: 7)
+            spec.set(6, message: reference)
+            spec.set(7, bool: false)
+            entry.set(1, uint: next)
+            entry.set(2, uint: UInt64(cells.count))
+            entry.set(12, message: spec)
+            saved.append(entry)
+            for address in cells { update(address, UInt32(next)) }
+            next += 1
+        }
+        list.set(2, uint: next)
+        list.set(3, messages: saved)
+        try patch.change(id, to: list)
     }
 }

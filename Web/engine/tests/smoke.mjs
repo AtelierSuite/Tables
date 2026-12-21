@@ -503,6 +503,25 @@ test("exports editable Numbers cells without replacing the open workbook", () =>
   assert.ok(texts().some((op) => op.t === "34"));
 });
 
+test("edits and clears Numbers pop-up menus while retaining the selected value", () => {
+  call("new", { name: "Choices.xlsx" });
+  const { result, payload } = call("exportNumbersSheet");
+  const open = (bytes) => call("open", { name: result.fileName }, bytes).result;
+  const info = open(payload);
+  assert.ok(info.allowsValidation && !info.allowsConditionalRules);
+  assert.ok(call("validationInfo").result.listsOnly);
+  call("setValidation", { kind: "list", value1: "East,東京,100" });
+  call("enter", { text: "東京" });
+  open(call("save").payload);
+  assert.deepEqual(call("validationItems").result.items, ["East", "東京", "100"]);
+  call("enter", { text: "Invalid" });
+  assert.equal(call("cellTexts").result.rows[0].texts[0], "東京");
+  call("clearValidation");
+  open(call("save").payload);
+  assert.deepEqual(call("validationItems").result.items, []);
+  assert.equal(call("cellTexts").result.rows[0].texts[0], "東京");
+});
+
 test("edits paired Excel filter conditions and retains both through saves", () => {
   call("new", { name: "Scores" });
   ["Score", "10", "20", "30"].forEach((text, row) => call("commit", { row, column: 0, text }));
