@@ -351,6 +351,32 @@ struct PivotTableTests {
         #expect(pivot.blocker(in: cache) == .unsupported(.showValuesAs))
     }
 
+    @Test("Values on rows preserve each measure, its format and its axis on refresh")
+    func valuesOnRows() throws {
+        var workbook = try read()
+        let id = workbook.pivotTables[0].id
+        try workbook.updatePivotTable(id) { pivot in
+            pivot.rowFields.append(PivotTable.valuesField)
+            var count = PivotDataField(name: "Count", field: 2, aggregation: .count)
+            count.share = .ofRow
+            pivot.dataFields.append(count)
+        }
+        try workbook.refreshPivotTable(id)
+        let entries = try saved(workbook)
+        let xml = try text(entries, "xl/pivotTables/pivotTable1.xml")
+        #expect(xml.contains("dataOnRows=\"1\""))
+        let again = try XLSXReader.workbook(from: entries)
+        let pivot = again.pivotTables[0]
+        #expect(pivot.rowFields == [0, PivotTable.valuesField])
+        #expect(pivot.columnFields == [1])
+        let cells = try grid(again, pivot.location)
+        #expect(cells[2] == [.text("East"), .text("Sum of Amount"), .number(14), .number(5), .number(19)])
+        #expect(cells[3] == [.empty, .text("Count"), .number(2.0 / 3), .number(1.0 / 3), .number(1)])
+        #expect(cells.last?.last == .number(1))
+        let sheet = try #require(again[pivot.sheetID])
+        #expect(sheet[CellAddress(row: pivot.location.start.row + 3, column: 2)].style.numberFormat == PivotTable.shareFormat)
+    }
+
     // MARK: - Keeping
 
     @Test("An untouched PivotTable, its cache and its slicer come through a save byte for byte")

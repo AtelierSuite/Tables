@@ -606,6 +606,7 @@ public enum PivotParts {
             fieldList.insertChild(element, at: index)
         }
 
+        root.setAttribute("dataOnRows", pivot.rowFields.contains(PivotTable.valuesField) ? "1" : nil)
         root.setAttribute("rowGrandTotals", pivot.showsRowGrandTotals ? nil : "0")
         root.setAttribute("colGrandTotals", pivot.showsColumnGrandTotals ? nil : "0")
         root.setAttribute("rowHeaderCaption", pivot.rowHeaderCaption)
