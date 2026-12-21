@@ -7,6 +7,81 @@ import Testing
 
 @Suite("Numbers saving")
 struct NumbersWriterTests {
+    @Test("Workbook export assigns independent owners to every Numbers table")
+    func exportWorkbook() throws {
+        let first = CellAddress(row: 0, column: 0)
+        let second = CellAddress(row: 1, column: 0)
+        var summary = Worksheet(name: "Summary")
+        var source = Worksheet(name: "Source Data")
+        var rates = Worksheet(name: "Rates")
+        summary[first] = Cell(formula: "'Source Data'!A1*Rates!A1")
+        summary[second] = Cell(formula: "SUM('Source Data'!A1:A2)")
+        source[first] = Cell(value: .number(7))
+        source[second] = Cell(formula: "Rates!A1+1")
+        source.frozenRows = 1
+        source.hiddenRows = [3]
+        rates[first] = Cell(value: .number(6))
+        rates.rowCount = 500
+        let last = CellAddress(row: 499, column: 3)
+        rates[last] = Cell(value: .text("End"))
+        let original = Workbook(sheets: [summary, source, rates])
+        let data = try NumbersWriter.exportWorkbook(original)
+        let doc = try NumbersReader.document(from: data)
+        var copy = doc.workbook
+        #expect(copy.sheets.map(\.name) == original.sheets.map(\.name))
+        #expect(copy.sheets[0][first].value == .number(42))
+        #expect(copy.sheets[0][second].value == .number(14))
+        #expect(copy.sheets[1].frozenRows == 1)
+        #expect(copy.sheets[1].hiddenRows == [3])
+        #expect(copy.sheets[2][last].value == .text("End"))
+        let tables = doc.source.tables.values
+        #expect(Set(tables.compactMap(\.uuid)).count == 3)
+        #expect(Set(tables.compactMap(\.sheetIdentifier)).count == 3)
+        #expect(Set(tables.map(\.modelIdentifier)).count == 3)
+        let archive = doc.source.archive
+        let owners = archive.identifiers(ofType: NumbersReader.ObjectType.formulaOwnerDependencies)
+            .compactMap { archive[$0]?.message }.filter { $0.int(3) == MergeOwners.OwnerKind.table }
+        let ownerIDs = Set(owners.compactMap { $0.uint(2) })
+        #expect(ownerIDs.count == 3)
+        let host = try #require(doc.source.tables[copy.sheets[0].id]?.uuid)
+        let owner = try #require(owners.first { MergeOwners.UUID($0.message(1)) == host })
+        let edges = try #require(owner.message(4)?.messages(1).first?.message(6))
+        let hostID = try #require(owner.uint(2))
+        #expect(Set(edges.uints(5)) == ownerIDs.subtracting([hostID]))
+        let metadata = try #require(archive[2]?.message)
+        let components = metadata.messages(3)
+        #expect(Set(components.compactMap { $0.uint(1) }).count == components.count)
+        for component in components {
+            let locator = try #require(component.string(3) ?? component.string(2))
+            #expect(doc.source.entries.contains { $0.path == "Index/" + locator + ".iwa" })
+        }
+        copy.sheets[2][first] = Cell(value: .number(10))
+        let wrapper = try NumbersWriter.fileWrapper(
+            for: CalculationEngine.recalculated(copy), source: doc.source, existing: nil)
+        let again = try NumbersReader.workbook(from: #require(wrapper.regularFileContents))
+        #expect(again.sheets[0][first].formula == summary[first].formula)
+        #expect(again.sheets[0][first].value == .number(70))
+        #expect(again.sheets[0][second].value == .number(18))
+        #expect(again.sheets[1][first].value == .number(7))
+        #expect(again.sheets[1][second].value == .number(11))
+        #expect(again.sheets[2][last].value == .text("End"))
+    }
+
+    @Test("Workbook export refuses to expose hidden sheets or omit chart sheets")
+    func exportHiddenWorkbook() {
+        var hidden = Worksheet(name: "Private")
+        hidden.isHidden = true
+        var chart = Worksheet(name: "Chart")
+        chart.kind = .chart
+        for sheet in [hidden, chart] {
+            let workbook = Workbook(sheets: [Worksheet(name: "Public"), sheet])
+            #expect(!NumbersWriter.canExportWorkbook(workbook))
+            #expect(throws: NumbersEditPolicy.Violation.structure) {
+                try NumbersWriter.exportWorkbook(workbook)
+            }
+        }
+    }
+
     @Test func exportsIndependentEditableSheet() throws {
         let input = try #require(CellAddress(a1: "A2"))
         let total = try #require(CellAddress(a1: "B300"))

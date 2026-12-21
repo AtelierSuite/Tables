@@ -87,6 +87,11 @@ public struct IWAArchive: @unchecked Sendable {
         objects.keys.max() ?? 0
     }
 
+    func messageInfo(for identifier: UInt64) -> ProtobufMessage? {
+        guard let path = objects[identifier]?.path else { return nil }
+        return files[path]?.segments.first { $0.identifier == identifier }?.header.message(2)
+    }
+
     // MARK: - Writing
 
     /// An archive's bytes with `changes` made: changed objects take their
@@ -99,7 +104,8 @@ public struct IWAArchive: @unchecked Sendable {
         for path: String,
         changing changes: [UInt64: ProtobufMessage],
         adding additions: [(identifier: UInt64, type: Int, message: ProtobufMessage)] = [],
-        references: [UInt64: [UInt64]] = [:]
+        references: [UInt64: [UInt64]] = [:],
+        messageInfo: [UInt64: ProtobufMessage] = [:]
     ) -> Data {
         var stream: [UInt8] = []
         if let file = files[path] {
@@ -118,10 +124,10 @@ public struct IWAArchive: @unchecked Sendable {
             }
         }
         for addition in additions {
-            var info = ProtobufMessage()
+            var info = messageInfo[addition.identifier] ?? ProtobufMessage()
             let payload = addition.message.encoded()
             info.set(1, uint: UInt64(addition.type))
-            info.set(2, [.varint(1), .varint(0), .varint(5)])
+            if !info.has(2) { info.set(2, [.varint(1), .varint(0), .varint(5)]) }
             info.set(3, uint: UInt64(payload.count))
             Self.addReferences(references[addition.identifier] ?? [], to: &info)
             var header = ProtobufMessage()
