@@ -216,6 +216,44 @@ struct SavedResultTests {
         #expect(saved.sheets[1][a].formula == "ADDIN(Source!A1:A9)")
     }
 
+    @Test("Unparsed cached formulas track quoted ranges and ignore addresses inside strings")
+    func scannedInputs() throws {
+        var source = Worksheet(name: "Q 1")
+        let a = CellAddress(a1: "A1")!
+        let b = CellAddress(a1: "B1")!
+        let formula = #"ADDIN('Q 1'!$A$1:$A$3,"B1""#
+        source[a] = Cell(value: .number(7))
+        var output = Worksheet(name: "Output")
+        output[a] = Cell(value: .number(14), formula: formula)
+        let initial = Workbook(sheets: [source, output])
+        var book = try XLSXReader.workbook(from: XLSXWriter.data(from: initial))
+        book.sheets[1][b] = Cell(value: .number(9))
+        book.sheets[1][CellAddress(a1: "A2")!] = Cell(value: .number(3))
+        book.recalculate()
+        #expect(book.sheets[1][a].value == .number(14))
+        book.sheets[0][CellAddress(a1: "A2")!] = Cell(value: .number(3))
+        book.recalculate()
+        #expect(book.sheets[1][a].value == .error(.nameError))
+        let again = try XLSXReader.workbook(from: XLSXWriter.data(from: book))
+        #expect(again.sheets[1][a].formula == formula)
+        #expect(again.sheets[1][a].value == .error(.nameError))
+    }
+
+    @Test("A dynamic range in an unsupported call tracks the cells between its endpoints")
+    func dynamicRangeInputs() {
+        var sheet = Worksheet(name: "Data")
+        let result = CellAddress(a1: "B1")!
+        sheet[result] = Cell(value: .number(15), formula: "ADDIN(A1:OFFSET(A1,2,0))")
+        var book = Workbook(sheets: [sheet])
+        book.recalculate()
+        book.sheets[0][CellAddress(a1: "A4")!] = Cell(value: .number(4))
+        book.recalculate()
+        #expect(book.sheets[0][result].value == .number(15))
+        book.sheets[0][CellAddress(a1: "A2")!] = Cell(value: .number(5))
+        book.recalculate()
+        #expect(book.sheets[0][result].value == .error(.nameError))
+    }
+
     @Test("Dynamic inputs and cycles in unknown calls are bounded")
     func dynamicSavedResults() {
         var sheet = Worksheet(name: "Data")

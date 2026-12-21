@@ -314,7 +314,13 @@ public final class CalculationEngine: FormulaContext {
         case .unary(_, let operand), .postfixPercent(let operand), .intersect(let operand):
             return visit(operand, bound)
         case .binary(let symbol, let lhs, let rhs):
-            return symbol != ":" && visit(lhs, bound) && visit(rhs, bound)
+            if symbol == ":" {
+                guard forSavedResult, let address else { return false }
+                if let ref = resolvedReference(node, sheetIndex: sheet, at: address), let target = index(ref.sheet) {
+                    add(ref.range, on: target)
+                }
+            }
+            return visit(lhs, bound) && visit(rhs, bound)
         case .array(let rows):
             return rows.allSatisfy { $0.allSatisfy { visit($0, bound) } }
         case .union(let parts):
@@ -882,25 +888,35 @@ public final class CalculationEngine: FormulaContext {
         let sheet = workbook.sheets[sheetIndex]
         guard let cell = sheet.cells[address] else { return nil }
         let hasValue = !cell.value.isEmpty && cell.value != .error(.nameError)
-        if case .success(let node) = parsed(formula) {
-            guard callsUnknownFunction(formula, node) else { return nil }
-            // Native Numbers formulas may rely on the last stock price or exchange rate Numbers fetched.
-            if sheet.origins == nil {
-                let key = Key.cell(sheet: sheetIndex, address: address)
-                guard hasValue, cell.savedResultInputs != Cell.invalidatedInputs else {
+        let node: FormulaNode
+        switch parsed(formula) {
+        case .success(let parsedNode):
+            guard callsUnknownFunction(formula, parsedNode) else { return nil }
+            node = parsedNode
+        case .failure:
+            let text = "=" + formula
+            let characters = text.contains("]") ? Array(text) : []
+            node = .union(FormulaReferenceScanner.references(in: text).compactMap { reference in
+                if !characters.isEmpty && characters[reference.range.lowerBound - 1] == "]" { return nil }
+                return .range(sheet: reference.sheetName, start: reference.cells.start, end: reference.cells.end)
+            })
+        }
+        // Native Numbers formulas may rely on the last stock price or exchange rate Numbers fetched.
+        if sheet.origins == nil {
+            let key = Key.cell(sheet: sheetIndex, address: address)
+            guard hasValue, cell.savedResultInputs != Cell.invalidatedInputs else {
+                inputFingerprints[key] = .some(Cell.invalidatedInputs)
+                return nil
+            }
+            var hasher = Hasher()
+            hasher.combine(formula)
+            if hashInputs(node, sheetIndex: sheetIndex, address: address, into: &hasher) {
+                let signature = hasher.finalize()
+                if let recorded = cell.savedResultInputs, recorded != Cell.unverifiedInputs, recorded != signature {
                     inputFingerprints[key] = .some(Cell.invalidatedInputs)
                     return nil
                 }
-                var hasher = Hasher()
-                hasher.combine(formula)
-                if hashInputs(node, sheetIndex: sheetIndex, address: address, into: &hasher) {
-                    let signature = hasher.finalize()
-                    if let recorded = cell.savedResultInputs, recorded != Cell.unverifiedInputs, recorded != signature {
-                        inputFingerprints[key] = .some(Cell.invalidatedInputs)
-                        return nil
-                    }
-                    inputFingerprints[key] = .some(signature)
-                }
+                inputFingerprints[key] = .some(signature)
             }
         }
         guard hasValue else { return nil }
