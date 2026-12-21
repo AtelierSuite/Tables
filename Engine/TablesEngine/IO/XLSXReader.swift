@@ -956,7 +956,10 @@ public enum XLSXReader {
                 var look = TableElementStyle()
                 look.fillColorHex = formats[id].fillColorHex
                 look.textColorHex = formats[id].textColorHex
-                look.isBold = formats[id].isBold == true
+                look.bold = formats[id].isBold
+                look.isItalic = formats[id].isItalic
+                look.isUnderlined = formats[id].isUnderlined
+                look.isStruckThrough = formats[id].isStruckThrough
                 look.leading = side("left")
                 look.trailing = side("right")
                 look.top = side("top")
@@ -968,6 +971,10 @@ public enum XLSXReader {
                 case "wholeTable": definition.wholeTable = look
                 case "headerRow": definition.headerRow = look
                 case "totalRow": definition.totalRow = look
+                case "firstHeaderCell": definition.firstHeaderCell = look
+                case "lastHeaderCell": definition.lastHeaderCell = look
+                case "firstTotalCell": definition.firstTotalCell = look
+                case "lastTotalCell": definition.lastTotalCell = look
                 case "firstColumn": definition.firstColumn = look
                 case "lastColumn": definition.lastColumn = look
                 case "firstRowStripe":

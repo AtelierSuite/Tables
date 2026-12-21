@@ -206,6 +206,42 @@ struct TableStyleTests {
         }
     }
 
+    @Test("Custom header and total corners override inherited table fonts and borders")
+    func customCorners() throws {
+        var entries = try ZipArchive.entries(in: package(table: Self.tableXML(style: "Corner")))
+        let styles = try #require(entries["xl/styles.xml"].flatMap { String(data: $0, encoding: .utf8) })
+        let extra = """
+        <dxfs count="5"><dxf><font><b/><i/></font></dxf>
+        <dxf><font><b val="0"/><u/></font></dxf>
+        <dxf><font><i val="0"/><strike/></font></dxf>
+        <dxf><fill><patternFill><bgColor rgb="FF113355"/></patternFill></fill></dxf>
+        <dxf><border><top style="double"/></border></dxf></dxfs>
+        <tableStyles count="1"><tableStyle name="Corner" count="5">
+        <tableStyleElement type="headerRow" dxfId="0"/>
+        <tableStyleElement type="firstHeaderCell" dxfId="1"/>
+        <tableStyleElement type="lastHeaderCell" dxfId="2"/>
+        <tableStyleElement type="firstTotalCell" dxfId="3"/>
+        <tableStyleElement type="lastTotalCell" dxfId="4"/></tableStyle></tableStyles>
+        """
+        entries["xl/styles.xml"] = Data(styles.replacingOccurrences(of: "</styleSheet>", with: extra + "</styleSheet>").utf8)
+        let book = try XLSXReader.workbook(from: entries)
+        for workbook in [book, try XLSXReader.workbook(from: XLSXWriter.data(from: book))] {
+            let sheet = workbook.sheets[0]
+            let first = sheet.displayedCell(at: address("A1")).style
+            let middle = sheet.displayedCell(at: address("B1")).style
+            let last = sheet.displayedCell(at: address("C1")).style
+            #expect(!first.isBold && first.isItalic && first.isUnderlined)
+            #expect(middle.isBold && middle.isItalic && !middle.isUnderlined)
+            #expect(last.isBold && !last.isItalic && last.isStruckThrough)
+            #expect(sheet.displayedCell(at: address("A6")).style.fillColorHex == "FF113355")
+            #expect(sheet.displayedCell(at: address("B6")).style.fillColorHex == nil)
+            #expect(sheet.tableFormats.first?.look(at: address("C6"))?.borderSides[.top]?.lineStyle == .double)
+            var direct = CellStyle.default
+            direct.isBold = true
+            #expect(sheet.tableFormats.first?.applied(to: direct, at: address("A1")).isBold == true)
+        }
+    }
+
     @Test("Every built-in style name resolves, and no other")
     func builtInNames() {
         for (family, count) in [("Light", 21), ("Medium", 28), ("Dark", 11)] {

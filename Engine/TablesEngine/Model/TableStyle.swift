@@ -46,7 +46,14 @@ public struct TableColumnDetail: Hashable, Sendable {
 public struct TableElementStyle: Hashable, Sendable {
     public var fillColorHex: String?
     public var textColorHex: String?
-    public var isBold = false
+    var bold: Bool?
+    public var isBold: Bool {
+        get { bold ?? false }
+        set { bold = newValue }
+    }
+    public var isItalic: Bool?
+    public var isUnderlined: Bool?
+    public var isStruckThrough: Bool?
     public var top: BorderSide?
     public var bottom: BorderSide?
     public var leading: BorderSide?
@@ -75,6 +82,10 @@ public struct TableStyleDefinition: Hashable, Sendable {
     public var wholeTable = TableElementStyle()
     public var headerRow = TableElementStyle()
     public var totalRow = TableElementStyle()
+    public var firstHeaderCell = TableElementStyle()
+    public var lastHeaderCell = TableElementStyle()
+    public var firstTotalCell = TableElementStyle()
+    public var lastTotalCell = TableElementStyle()
     public var firstColumn = TableElementStyle()
     public var lastColumn = TableElementStyle()
     public var firstRowStripe = TableElementStyle()
@@ -229,6 +240,9 @@ public struct TableCellLook: Hashable, Sendable {
     public var fillColorHex: String?
     public var textColorHex: String?
     public var isBold = false
+    public var isItalic = false
+    public var isUnderlined = false
+    public var isStruckThrough = false
     public var borderSides: [BorderEdge: BorderSide] = [:]
 }
 
@@ -273,7 +287,10 @@ public struct TableFormat: Hashable, Sendable {
         func lay(_ part: TableElementStyle, rows: ClosedRange<Int>, columns: ClosedRange<Int>) {
             if let fill = part.fillColorHex { look.fillColorHex = fill }
             if let text = part.textColorHex { look.textColorHex = text }
-            if part.isBold { look.isBold = true }
+            if let bold = part.bold { look.isBold = bold }
+            if let italic = part.isItalic { look.isItalic = italic }
+            if let underlined = part.isUnderlined { look.isUnderlined = underlined }
+            if let struck = part.isStruckThrough { look.isStruckThrough = struck }
             let sides: [(BorderEdge, BorderSide?)] = [
                 (.top, address.row == rows.lowerBound ? part.top : part.innerHorizontal),
                 (.bottom, address.row == rows.upperBound ? part.bottom : part.innerHorizontal),
@@ -319,6 +336,16 @@ public struct TableFormat: Hashable, Sendable {
         } else if isTotal {
             lay(definition.totalRow, rows: (lastDataRow + 1)...range.end.row, columns: columns)
         }
+        if isHeader || isTotal {
+            let row = address.row...address.row
+            let column = address.column...address.column
+            if address.column == range.end.column {
+                lay(isHeader ? definition.lastHeaderCell : definition.lastTotalCell, rows: row, columns: column)
+            }
+            if address.column == range.start.column {
+                lay(isHeader ? definition.firstHeaderCell : definition.firstTotalCell, rows: row, columns: column)
+            }
+        }
         return look
     }
 
@@ -335,6 +362,9 @@ public struct TableFormat: Hashable, Sendable {
             result.textColorHex = text
         }
         if look.isBold { result.isBold = true }
+        if look.isItalic { result.isItalic = true }
+        if look.isUnderlined { result.isUnderlined = true }
+        if look.isStruckThrough { result.isStruckThrough = true }
         return result
     }
 }
