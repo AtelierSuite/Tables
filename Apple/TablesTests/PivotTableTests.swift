@@ -292,6 +292,20 @@ struct PivotTableTests {
         #expect(layout.columnItems.map(\.kind) == [nil, nil, "grand"])
     }
 
+    @Test("Index compares a cell with its row, column and grand totals")
+    func indexCalculation() throws {
+        let workbook = try read()
+        var pivot = try #require(workbook.pivotTables.first)
+        let cache = try #require(workbook.pivotCache(pivot.cacheID))
+        pivot.dataFields[0].showDataAs = "index"
+        #expect(pivot.blocker(in: cache) == nil)
+        let layout = pivot.layout(from: cache)
+        let east = try #require(layout.cells[2][1].number)
+        #expect(abs(east - 14.0 * 49 / (19 * 37)) < 1e-12)
+        #expect(layout.cells[5][3] == .number(1))
+        #expect(layout.cells[3][2] == .blank)
+    }
+
     // MARK: - Keeping
 
     @Test("An untouched PivotTable, its cache and its slicer come through a save byte for byte")

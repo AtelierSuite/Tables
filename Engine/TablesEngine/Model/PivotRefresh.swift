@@ -136,7 +136,7 @@ extension PivotTable {
         guard case .worksheet = cache.source else { return .externalSource }
         if cache.fields.contains(where: \.isDerived) { return .unsupported(.calculatedFields) }
         if rowFields.contains(Self.valuesField) { return .unsupported(.valuesOnRows) }
-        if dataFields.contains(where: { $0.showDataAs != nil && $0.share == nil }) { return .unsupported(.showValuesAs) }
+        if dataFields.contains(where: { $0.showDataAs != nil && $0.showDataAs != "index" && $0.share == nil }) { return .unsupported(.showValuesAs) }
         let placed = rowFields + columnFields
         if placed.contains(where: { fields.indices.contains($0) && fields[$0].hasCustomSubtotals }) {
             return .unsupported(.customSubtotals)
@@ -408,6 +408,19 @@ extension PivotTable {
                 guard let cell = totals[Key(row: line.path, column: entry.path)] else { continue }
                 let data = dataFields[entry.dataIndex]
                 let value = cell[entry.dataIndex].result(data.aggregation)
+                if data.showDataAs == "index" {
+                    func total(_ row: [Int], _ column: [Int]) -> Double? {
+                        totals[Key(row: row, column: column)]?[entry.dataIndex].result(data.aggregation).number
+                    }
+                    guard let part = value.number, let grand = total([], []),
+                          let rowTotal = total(line.path, []), let columnTotal = total([], entry.path) else {
+                        cells[row][labelColumns + column] = value
+                        continue
+                    }
+                    cells[row][labelColumns + column] = rowTotal == 0 || columnTotal == 0
+                        ? .error(CellError.divideByZero.rawValue) : .number((part / rowTotal) * (grand / columnTotal))
+                    continue
+                }
                 guard let share = data.share else {
                     cells[row][labelColumns + column] = value
                     continue
