@@ -311,6 +311,31 @@ test("keeps PivotTable values on rows through layout edits and a save", () => {
   assert.deepEqual(cells.slice(3, 7).map((r) => r.texts[2]), ["17", "2", "5", "1"]);
 });
 
+test("keeps the Values field above other row and column fields when editing a PivotTable", () => {
+  call("new", { name: "Measures.xlsx" });
+  const rows = [["Region", "Amount"], ["East", "10"], ["West", "5"], ["East", "7"]];
+  rows.forEach((pair, row) => pair.forEach((text, column) => call("commit", { row, column, text })));
+  call("select", { row: 0, column: 0 });
+  const { id } = call("pivotBegin").result;
+  const values = [{ field: 1, aggregation: "sum" }, { field: 1, aggregation: "count" }];
+  for (const onRows of [true, false]) {
+    const layout = { id, rows: onRows ? [0] : [], columns: onRows ? [] : [0], filters: [], values };
+    call("pivotApply", { ...layout, valuesOnRows: onRows, valuesPosition: 0 });
+    call("pivotApply", { ...layout, rowTotals: false });
+    call("pivotRefresh", { id });
+    const pivot = call("pivotBegin").result;
+    assert.equal(pivot.valuesPosition, 0);
+    assert.deepEqual(onRows ? pivot.rows : pivot.columns, [-2, 0]);
+    const cells = call("cellTexts").result.rows;
+    if (onRows) {
+      assert.deepEqual(cells[2].texts.slice(0, 2), ["Values", "Row Labels"]);
+      assert.equal(cells[7].texts[1], "Grand Total");
+    }
+    const numbers = onRows ? cells.slice(3, 7).map((r) => r.texts[2]) : cells[5].texts.slice(1, 5);
+    assert.deepEqual(numbers, ["17", "5", "2", "1"]);
+  }
+});
+
 test("keeps Numbers comments and replies on the right cell through moves and saves", () => {
   call("new", { name: "Thread.xlsx" });
   call("select", { row: 3, column: 1 });

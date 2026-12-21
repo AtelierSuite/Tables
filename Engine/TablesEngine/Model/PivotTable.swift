@@ -275,6 +275,23 @@ public struct PivotTable: Hashable, Sendable, Identifiable {
     /// Stands in `rowFields` or `columnFields` for the value fields.
     public static let valuesField = -2
 
+    public var valuesPosition: Int {
+        get {
+            let axis = valuesOnRows ? rowFields : columnFields
+            return axis.firstIndex(of: Self.valuesField) ?? axis.count
+        }
+        set {
+            let onRows = valuesOnRows
+            rowFields.removeAll { $0 == Self.valuesField }
+            columnFields.removeAll { $0 == Self.valuesField }
+            if onRows && !dataFields.isEmpty {
+                rowFields.insert(Self.valuesField, at: min(max(0, newValue), rowFields.count))
+            } else if dataFields.count > 1 {
+                columnFields.insert(Self.valuesField, at: min(max(0, newValue), columnFields.count))
+            }
+        }
+    }
+
     public var valuesOnRows: Bool {
         get { rowFields.contains(Self.valuesField) }
         set {

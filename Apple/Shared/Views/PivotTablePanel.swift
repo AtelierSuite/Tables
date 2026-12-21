@@ -175,6 +175,12 @@ struct PivotTablePanel: View {
 
     // MARK: - Values section
 
+    private func positionLabel(_ index: Int, axis: [Int]) -> String {
+        var names = axis.compactMap { pivot.fields.indices.contains($0) ? pivot.fields[$0].name : nil }
+        names.insert(String(localized: "Pivot.Area.Values"), at: min(index, names.count))
+        return names.joined(separator: " → ")
+    }
+
     private var valuesSection: some View {
         Section("Pivot.Area.Values") {
             if !pivot.dataFields.isEmpty {
@@ -183,6 +189,18 @@ struct PivotTablePanel: View {
                     set: { value in mutate { $0.valuesOnRows = value } }
                 ))
                 .accessibilityIdentifier("pivotValuesOnRows")
+                let axis = pivot.fields(in: pivot.valuesOnRows ? .rows : .columns)
+                if !axis.isEmpty && (pivot.valuesOnRows || pivot.dataFields.count > 1) {
+                    Picker("Pivot.ValuesPosition", selection: Binding(
+                        get: { pivot.valuesPosition },
+                        set: { value in mutate { $0.valuesPosition = value } }
+                    )) {
+                        ForEach(0...axis.count, id: \.self) { index in
+                            Text(verbatim: positionLabel(index, axis: axis)).tag(index)
+                        }
+                    }
+                    .accessibilityIdentifier("pivotValuesPosition")
+                }
             }
             ForEach(pivot.dataFields.indices, id: \.self) { index in
                 if pivot.dataFields.indices.contains(index) {

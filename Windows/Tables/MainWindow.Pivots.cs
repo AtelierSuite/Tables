@@ -27,6 +27,7 @@ public sealed partial class MainWindow
         var shares = pivot.GetProperty("shares").EnumerateArray().Select(x => (Text(x, "id"), Text(x, "label"))).ToList();
         shares.Insert(0, ("", Loc.T("Pivot.ShowAs.Value")));
 
+        Action? updatePosition = null;
         void AddMeasure(int field, int? from = null, string kind = "", string share = "")
         {
             var formula = Text(fields[field], "formula");
@@ -51,9 +52,10 @@ public sealed partial class MainWindow
                 ["field"] = field, ["from"] = from, ["aggregation"] = kinds[summary.SelectedIndex],
                 ["share"] = shares[show.SelectedIndex].Item1,
             };
-            remove.Click += (_, _) => { values.Children.Remove(panel); measures.Remove(read); };
+            remove.Click += (_, _) => { values.Children.Remove(panel); measures.Remove(read); updatePosition?.Invoke(); };
             values.Children.Add(panel);
             measures.Add(read);
+            updatePosition?.Invoke();
         }
 
         var content = Form(Note(Loc.T("Pivot.Fields")));
@@ -93,6 +95,32 @@ public sealed partial class MainWindow
             return box;
         }
         var onRows = Toggle("Pivot.ValuesOnRows", "valuesOnRows");
+        int[] Ordered(string area)
+        {
+            var previous = pivot.GetProperty(area).EnumerateArray().Select(x => x.GetInt32());
+            return previous.Concat(Enumerable.Range(0, fields.Length)).Distinct()
+                .Where(i => i >= 0 && i < fields.Length && areas[assignments[i].SelectedIndex] == area).ToArray();
+        }
+        var position = new ComboBox { Header = Loc.T("Pivot.ValuesPosition"), HorizontalAlignment = HorizontalAlignment.Stretch };
+        content.Children.Add(position);
+        void DrawPosition(int selected)
+        {
+            var rows = onRows.IsChecked == true;
+            var names = Ordered(rows ? "rows" : "columns").Select(i => Text(fields[i], "name")).ToList();
+            position.Items.Clear();
+            for (int i = 0; i <= names.Count; i++)
+            {
+                var order = names.ToList();
+                order.Insert(i, Loc.T("Pivot.Area.Values"));
+                position.Items.Add(string.Join(" → ", order));
+            }
+            position.SelectedIndex = Math.Clamp(selected, 0, names.Count);
+            position.Visibility = names.Count > 0 && measures.Count >= (rows ? 1 : 2) ? Visibility.Visible : Visibility.Collapsed;
+        }
+        DrawPosition(pivot.GetProperty("valuesPosition").GetInt32());
+        updatePosition = () => DrawPosition(position.SelectedIndex == position.Items.Count - 1 ? int.MaxValue : position.SelectedIndex);
+        onRows.Click += (_, _) => DrawPosition(int.MaxValue);
+        foreach (var assignment in assignments) assignment.SelectionChanged += (_, _) => updatePosition();
         var rowTotals = Toggle("Pivot.Totals.Rows", "rowTotals");
         var columnTotals = Toggle("Pivot.Totals.Columns", "columnTotals");
         var choice = await Ask(Loc.T("Pivot.Title"), new ScrollViewer { Content = content, MaxHeight = 480 },
@@ -101,18 +129,14 @@ public sealed partial class MainWindow
         var args = new JsonObject { ["id"] = Text(pivot, "id") };
         if (choice == ContentDialogResult.Secondary) { await Try("pivotRefresh", args); return; }
         foreach (var area in areas.Skip(1))
-        {
-            var previous = pivot.GetProperty(area).EnumerateArray().Select(x => x.GetInt32());
-            var ordered = previous.Concat(Enumerable.Range(0, fields.Length)).Distinct()
-                .Where(i => i >= 0 && i < fields.Length && areas[assignments[i].SelectedIndex] == area);
-            args[area] = JsonSerializer.SerializeToNode(ordered.ToArray());
-        }
+            args[area] = JsonSerializer.SerializeToNode(Ordered(area));
         var hidden = new JsonObject();
         foreach (var (index, items) in filters)
             if (areas[assignments[index].SelectedIndex] == Text(fields[index], "area"))
                 hidden[index.ToString()] = JsonSerializer.SerializeToNode(items.Where(x => x.Box.IsChecked != true).Select(x => x.Position).ToArray());
         args["hidden"] = hidden;
         args["values"] = new JsonArray(measures.Select(read => (JsonNode)read()).ToArray());
+        args["valuesPosition"] = position.SelectedIndex;
         args["valuesOnRows"] = onRows.IsChecked == true;
         args["rowTotals"] = rowTotals.IsChecked == true;
         args["columnTotals"] = columnTotals.IsChecked == true;

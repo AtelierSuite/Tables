@@ -29,6 +29,8 @@ extension Bridge {
             let cache = session.workbook.pivotCache(pivot.cacheID)
             let valid = { (field: Int) in pivot.fields.indices.contains(field) }
             let onRows = r["valuesOnRows"] as? Bool ?? pivot.valuesOnRows
+            let axis = onRows ? pivot.rowFields : pivot.columnFields
+            let position = Self.integer(r["valuesPosition"]) ?? axis.firstIndex(of: PivotTable.valuesField) ?? Int.max
             pivot.rowFields = Self.integers(r["rows"]).filter(valid)
             pivot.columnFields = Self.integers(r["columns"]).filter(valid)
             pivot.filters = Self.integers(r["filters"]).filter(valid).map { field in
@@ -50,6 +52,7 @@ extension Bridge {
                 if share != pivot.dataFields[index].share { pivot.dataFields[index].share = share }
             }
             pivot.valuesOnRows = onRows
+            pivot.valuesPosition = position
             pivot.showsRowGrandTotals = r["rowTotals"] as? Bool ?? pivot.showsRowGrandTotals
             pivot.showsColumnGrandTotals = r["columnTotals"] as? Bool ?? pivot.showsColumnGrandTotals
             for (key, value) in r["hidden"] as? [String: Any] ?? [:] {
@@ -145,7 +148,7 @@ extension Bridge {
                 ["name": data.name, "field": data.field, "aggregation": data.aggregation.rawValue,
                  "share": data.share?.rawValue ?? ""] as [String: Any]
             },
-            "valuesOnRows": pivot.valuesOnRows,
+            "valuesOnRows": pivot.valuesOnRows, "valuesPosition": pivot.valuesPosition,
             "rowTotals": pivot.showsRowGrandTotals, "columnTotals": pivot.showsColumnGrandTotals,
             "slicers": slicers, "sliceable": workbook.pivotFieldsWithoutSlicer(of: pivot),
             "shares": PivotShare.allCases.map { ["id": $0.rawValue, "label": $0.label] },

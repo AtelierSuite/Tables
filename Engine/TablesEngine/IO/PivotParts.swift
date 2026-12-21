@@ -617,6 +617,9 @@ public enum PivotParts {
         }
 
         root.setAttribute("dataOnRows", pivot.rowFields.contains(PivotTable.valuesField) ? "1" : nil)
+        if root.attribute("dataPosition") != nil {
+            root.setAttribute("dataPosition", pivot.dataFields.isEmpty ? nil : String(pivot.valuesPosition))
+        }
         root.setAttribute("rowGrandTotals", pivot.showsRowGrandTotals ? nil : "0")
         root.setAttribute("colGrandTotals", pivot.showsColumnGrandTotals ? nil : "0")
         root.setAttribute("rowHeaderCaption", pivot.rowHeaderCaption)

@@ -501,6 +501,66 @@ struct PivotTableTests {
         #expect(pivot.blocker(in: cache) == .unsupported(.showValuesAs))
     }
 
+    @Test("Measures before a row or column field retain their order and formatting across refresh")
+    func outerValues() throws {
+        for onRows in [true, false] {
+            var book = try read()
+            let id = book.pivotTables[0].id
+            try book.updatePivotTable(id) { pivot in
+                var count = PivotDataField(name: "Count", field: 2, aggregation: .count)
+                count.share = .ofRow
+                pivot.dataFields.append(count)
+                pivot.valuesOnRows = onRows
+                pivot.valuesPosition = 0
+                pivot.rowHeaderCaption = nil
+                pivot.grandTotalCaption = nil
+            }
+            let entries = try saved(book)
+            var reopened = try XLSXReader.workbook(from: entries)
+            let reopenedID = reopened.pivotTables[0].id
+            try reopened.refreshPivotTable(reopenedID)
+            let pivot = reopened.pivotTables[0]
+            #expect(pivot.valuesOnRows == onRows)
+            #expect(pivot.valuesPosition == 0)
+            var extended = pivot
+            extended.place(field: onRows ? 1 : 0, in: onRows ? .rows : .columns)
+            #expect((onRows ? extended.rowFields : extended.columnFields) == [PivotTable.valuesField, onRows ? 0 : 1, onRows ? 1 : 0])
+            let cells = try grid(reopened, pivot.location)
+            let sheet = try #require(reopened[pivot.sheetID])
+            if onRows {
+                #expect(cells[1][1] == .text("Row Labels"))
+                #expect(cells[8][1] == .text("Grand Total"))
+                #expect(cells[2] == [.text("Sum of Amount"), .text("East"), .number(14), .number(5), .number(19)])
+                #expect(cells[5] == [.text("Count"), .text("East"), .number(2.0 / 3), .number(1.0 / 3), .number(1)])
+                #expect(sheet[CellAddress(row: pivot.location.start.row + 5, column: 2)].style.numberFormat == PivotTable.shareFormat)
+            } else {
+                #expect(cells[1][1] == .text("Sum of Amount"))
+                #expect(cells[1][3] == .text("Count"))
+                #expect(cells[3] == [.text("East"), .number(14), .number(5), .number(2.0 / 3), .number(1.0 / 3), .number(19), .number(1)])
+            }
+        }
+    }
+
+    @Test("Measures inside a row hierarchy repeat inner labels without duplicating outer totals")
+    func middleValues() throws {
+        var book = try read()
+        let id = book.pivotTables[0].id
+        try book.updatePivotTable(id) { pivot in
+            pivot.rowFields = [0, PivotTable.valuesField, 1]
+            pivot.columnFields = []
+            pivot.fields[0].isOutline = false
+            pivot.dataFields.append(PivotDataField(name: "Count", field: 2, aggregation: .count))
+        }
+        let reopened = try XLSXReader.workbook(from: saved(book))
+        let pivot = reopened.pivotTables[0]
+        #expect(pivot.rowFields == [0, PivotTable.valuesField, 1])
+        let cells = try grid(reopened, pivot.location)
+        #expect(cells[1] == [.text("East"), .text("Sum of Amount"), .text("Apples"), .number(14)])
+        #expect(cells[3] == [.empty, .text("Count"), .text("Apples"), .number(2)])
+        #expect(cells[5].last == .number(19))
+        #expect(cells[6].last == .number(3))
+    }
+
     @Test("Values on rows preserve each measure, its format and its axis on refresh")
     func valuesOnRows() throws {
         var workbook = try read()
