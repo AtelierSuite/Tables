@@ -192,4 +192,24 @@ struct LegacyWorkbookTests {
         let sheet = try XLSReader.workbook(from: try book(nameReserved: 0xABCD)).sheets[0]
         #expect(sheet[at("B2")].formula == "Rate+0.5")
     }
+
+    @Test("Legacy array constants survive formula conversion and recalculation")
+    func arrayConstants() throws {
+        let array: [UInt8] = [0x60, 0, 0, 0, 0, 0, 0, 0]
+        let tokens = array + array + [0x24, 0, 0, 1, 0xC0, 0x42, 3, 4, 0]
+        let header = cell(6, 0) + f64(12.5) + u16(0) + u32(0) + u16(tokens.count)
+        var extra: [UInt8] = [1, 1, 0]
+        for value in 1...4 { extra += [1] + f64(Double(value)) }
+        extra += [0, 0, 0, 2, 2, 0, 1, 0xE5, 0x65, 34, 0]
+        let data = try book(extra: record(6, header + tokens + extra))
+        var workbook = try XLSReader.workbook(from: data)
+        #expect(workbook.sheets[0][at("A7")].formula == "SUM({1,2;3,4},{\"日\"\"\"},B1)")
+        workbook.sheets[0][at("B1")] = Cell(value: .number(8))
+        #expect(CalculationEngine.recalculated(workbook).sheets[0][at("A7")].value == .number(18))
+
+        let truncated = try book(extra: record(6, header + tokens + extra.dropLast()))
+        let fallback = try XLSReader.workbook(from: truncated).sheets[0][at("A7")]
+        #expect(fallback.formula == nil)
+        #expect(fallback.value == .number(12.5))
+    }
 }

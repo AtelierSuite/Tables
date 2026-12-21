@@ -491,12 +491,50 @@ public enum XLSReader {
 
         // MARK: Formulas
 
+        private func arrayLiteral(in record: Record, at offset: inout Int) -> String? {
+            guard offset + 3 <= record.count else { return nil }
+            let columns = record.byte(offset) + 1, rows = record.word(offset + 1) + 1
+            offset += 3
+            guard columns * rows <= (record.count - offset) / 4 else { return nil }
+            var text = "{"
+            for index in 0..<(columns * rows) {
+                if index > 0 { text += index % columns == 0 ? ";" : "," }
+                let kind = record.byte(offset)
+                offset += 1
+                if kind == 2 {
+                    let length = record.word(offset)
+                    let flags = record.byte(offset + 2)
+                    offset += 3
+                    guard flags <= 1, offset + length * (flags + 1) <= record.count else { return nil }
+                    let value = record.text(at: offset - 1, length: length)
+                    text += "\"" + value.text.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+                    offset = value.end
+                    continue
+                }
+                guard offset + 8 <= record.count else { return nil }
+                switch kind {
+                case 1:
+                    let value = record.double(offset)
+                    guard value.isFinite else { return nil }
+                    text += value == value.rounded() && abs(value) < 1e15 ? String(Int64(value)) : String(value)
+                case 4 where record.byte(offset) <= 1:
+                    text += record.byte(offset) == 1 ? "TRUE" : "FALSE"
+                case 16:
+                    text += XLSReader.error(record.byte(offset)).rawValue
+                default: return nil
+                }
+                offset += 8
+            }
+            return text + "}"
+        }
+
         /// The tokens at `start` as a formula's text, or nil when they hold something Tables doesn't write.
         func formula(in record: Record, at start: Int, size: Int, base: CellAddress?, wide: Bool = false) -> String? {
             var stack: [String] = []
             var at = start
             let end = start + size
             guard end <= record.count else { return nil }
+            var extra = end
 
             let rowBytes = wide ? 4 : 2
             let lastColumn = wide ? 0x3FFF : 0xFF
@@ -608,6 +646,10 @@ public enum XLSReader {
                     guard value.isFinite else { return nil }
                     stack.append(value == value.rounded() && abs(value) < 1e15 ? String(Int64(value)) : String(value))
                     at += 8
+                case 0x20:
+                    guard !wide, at + 7 <= end, let literal = arrayLiteral(in: record, at: &extra) else { return nil }
+                    at += 7
+                    stack.append(literal)
                 case 0x21:
                     let index = record.word(at)
                     at += 2
@@ -641,6 +683,7 @@ public enum XLSReader {
                     stack.append(text)
                     at += 2 * rowBytes + 4
                 case 0x26, 0x27, 0x28:
+                    if kind == 0x26 && !wide { extra += 2 + record.word(extra) * 8 }
                     at += 6
                 case 0x29, 0x2E, 0x2F:
                     at += 2
