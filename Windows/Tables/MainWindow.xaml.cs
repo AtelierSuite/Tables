@@ -129,7 +129,7 @@ public sealed partial class MainWindow : Window
 
     readonly MenuFlyoutSubItem numberFormatsItem = new(), hiddenSheetsItem = new();
     readonly ToggleMenuFlyoutItem gridLinesItem = new(), headingsItem = new(), zerosItem = new(), formulasItem = new(), filterItem = new();
-    readonly MenuFlyoutItem numbersSheetItem = new(), pivotEditorItem = new();
+    readonly MenuFlyoutItem numbersWorkbookItem = new(), numbersSheetItem = new(), pivotEditorItem = new();
     readonly MenuFlyoutItem protectSheetItem = new(), protectWorkbookItem = new(), pivotsItem = new(), passwordItem = new();
     readonly List<MenuFlyoutItem> linkItems = new(), commentItems = new(), filterItems = new();
 
@@ -154,6 +154,7 @@ public sealed partial class MainWindow : Window
             Command("Mac.Menu.New", "new", "Ctrl+N"), Command("Windows.Menu.NewWindow", "newWindow", "Ctrl+Shift+N"), Command("Mac.Menu.Open", "open", "Ctrl+O"), recentItem, Line(),
             Command("Web.Menu.Save", "save", "Ctrl+S"), Command("Web.Menu.SaveAs", "saveAs", "Ctrl+Shift+S"),
             Sub("Mac.Menu.ExportTo", Command("Mac.Menu.Export.Workbook", "export:xlsx"),
+                Configure(numbersWorkbookItem, "Mac.Menu.Export.NumbersWorkbook", "exportNumbersWorkbook"),
                 Configure(numbersSheetItem, "Mac.Menu.Export.NumbersSheet", "export:numbers"), Command("Mac.Menu.Export.CSV", "export:csv"), Command("Mac.Menu.Export.TSV", "export:tsv")),
             Line(), Command("Mac.Menu.PageSetup", "pageSetup"), Command("Mac.Menu.Print", "print", "Ctrl+P"),
             Line(), Configure(passwordItem, "Mac.Menu.SetPassword", "setPassword"), Command("Mac.Menu.Properties", "properties"),
@@ -284,6 +285,7 @@ public sealed partial class MainWindow : Window
         validationItem.IsEnabled = rulesItem.IsEnabled = Allows("allowsValidation");
         protectSheetItem.IsEnabled = protectWorkbookItem.IsEnabled = comments;
         passwordItem.IsEnabled = Allows("allowsPassword");
+        numbersWorkbookItem.IsEnabled = Allows("allowsNumbersWorkbookExport");
         numbersSheetItem.IsEnabled = !Allows("hasPassword");
     }
 
@@ -786,6 +788,7 @@ public sealed partial class MainWindow : Window
             case "print": _ = Print(); return;
             case "pageSetup": _ = ShowPageSetup(); return;
             case "save": _ = Save(false); break;
+            case "exportNumbersWorkbook": _ = Export("numbers", allSheets: true); break;
             case "saveAs": _ = Save(true); break;
             case "close": RequestClose(); return;
             case "unsupported": _ = ShowUnsupported(); return;
@@ -1055,7 +1058,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// Writes a copy in another format, leaving the document and what it is saved as alone.
-    async Task Export(string format)
+    async Task Export(string format, bool allSheets = false)
     {
         var picker = new FileSavePicker { SuggestedFileName = Path.GetFileNameWithoutExtension(fileName) };
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
@@ -1063,7 +1066,8 @@ public sealed partial class MainWindow : Window
         var file = await picker.PickSaveFileAsync();
         grid.FocusGrid();
         if (file == null) return;
-        var result = await engine.Call(format == "numbers" ? "exportNumbersSheet" : "save", new JsonObject { ["format"] = format, ["keep"] = true });
+        var command = allSheets ? "exportNumbersWorkbook" : format == "numbers" ? "exportNumbersSheet" : "save";
+        var result = await engine.Call(command, new JsonObject { ["format"] = format, ["keep"] = true });
         if (!result.Ok || result.Payload == null)
         {
             await ShowMessage(result.Error ?? "");

@@ -396,7 +396,14 @@ struct WorkbookView: View {
             .disabled(activeSheet.isChartSheet)
             .accessibilityIdentifier("print")
         if !document.isLocked && document.password == nil && !activeSheet.isChartSheet {
-            ShareLink(item: WorkbookExport.NumbersSheet(export: export),
+            if NumbersWriter.canExportWorkbook(document.workbook) {
+                ShareLink(item: WorkbookExport.NumbersCells(export: export, allSheets: true),
+                          preview: SharePreview(export.name, image: Image(systemName: "tablecells"))) {
+                    Label("Mac.Menu.Export.NumbersWorkbook", systemImage: "square.stack")
+                }
+                .accessibilityIdentifier("exportNumbersWorkbook")
+            }
+            ShareLink(item: WorkbookExport.NumbersCells(export: export, allSheets: false),
                       preview: SharePreview(export.name, image: Image(systemName: "tablecells"))) {
                 Label("Mac.Menu.Export.NumbersSheet", systemImage: "tablecells")
             }

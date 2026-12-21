@@ -69,6 +69,8 @@ enum MainMenu {
         let export = NSMenu(title: String(localized: "Mac.Menu.ExportTo"))
         export.addItem(item(String(localized: "Mac.Menu.Export.Workbook"),
                             #selector(WorkbookDocument.exportAsWorkbook(_:))))
+        export.addItem(item(String(localized: "Mac.Menu.Export.NumbersWorkbook"),
+                            #selector(WorkbookDocument.exportNumbersWorkbook(_:))))
         export.addItem(item(String(localized: "Mac.Menu.Export.NumbersSheet"),
                             #selector(WorkbookDocument.exportNumbersSheet(_:))))
         export.addItem(item(String(localized: "Mac.Menu.Export.CSV"), #selector(WorkbookDocument.exportAsCSV(_:))))

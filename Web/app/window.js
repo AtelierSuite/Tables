@@ -557,6 +557,8 @@ export class WorkbookWindow {
         label: t("Mac.Menu.ExportTo"),
         disabled: !this.document,
         submenu: [
+          { label: t("Mac.Menu.Export.NumbersWorkbook"), disabled: !this.engine.info?.allowsNumbersWorkbookExport,
+            action: () => this.exportAs("numbers", "exportNumbersWorkbook") },
           { label: t("Mac.Menu.Export.NumbersSheet"), disabled: !!this.engine.info?.hasPassword,
             action: () => this.exportAs("numbers", "exportNumbersSheet") },
           ...formats.map((format) => ({ label: exportLabels[format], action: () => this.exportAs(format) })),

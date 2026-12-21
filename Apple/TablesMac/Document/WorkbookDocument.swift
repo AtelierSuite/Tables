@@ -172,13 +172,14 @@ final class WorkbookDocument: NSDocument {
     // MARK: - Exporting
 
     @objc func exportAsWorkbook(_ sender: Any?) { export(as: .openXMLWorkbook) }
+    @objc func exportNumbersWorkbook(_ sender: Any?) { export(as: .numbersDocument, allSheets: true) }
     @objc func exportNumbersSheet(_ sender: Any?) { export(as: .numbersDocument) }
     @objc func exportAsCSV(_ sender: Any?) { export(as: .commaSeparatedText) }
     @objc func exportAsTSV(_ sender: Any?) { export(as: .tabSeparatedText) }
 
     /// Writes a copy in another format, leaving the document as it is. A
     /// delimited copy holds the sheet in front.
-    private func export(as type: UTType) {
+    private func export(as type: UTType, allSheets: Bool = false) {
         guard let window = windowControllers.first?.window else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [type]
@@ -190,7 +191,8 @@ final class WorkbookDocument: NSDocument {
                 let wrapper: FileWrapper
                 if type == .numbersDocument {
                     guard !self.file.isLocked, self.file.password == nil else { throw CocoaError(.fileWriteNoPermission) }
-                    let data = try NumbersWriter.exportSheet(in: self.workbook, at: index)
+                    let data = try allSheets ? NumbersWriter.exportWorkbook(self.workbook)
+                        : NumbersWriter.exportSheet(in: self.workbook, at: index)
                     wrapper = FileWrapper(regularFileWithContents: data)
                 } else {
                     wrapper = try self.file.fileWrapper(contentType: type, existing: nil, exportSheetIndex: index)
@@ -220,6 +222,9 @@ final class WorkbookDocument: NSDocument {
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(exportNumbersWorkbook(_:)) {
+            return !file.isLocked && file.password == nil && NumbersWriter.canExportWorkbook(workbook)
+        }
         if item.action == #selector(exportNumbersSheet(_:)) {
             return !file.isLocked && file.password == nil && !activeSheet.isChartSheet
         }

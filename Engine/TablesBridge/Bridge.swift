@@ -90,9 +90,13 @@ final class Bridge {
             session.document.password = password
             session.markChanged(layout: false)
             return nil
-        case "exportNumbersSheet":
+        case "exportNumbersSheet", "exportNumbersWorkbook":
             guard session.document.password == nil else { throw NumbersEditPolicy.Violation.structure }
-            output = try NumbersWriter.exportSheet(in: session.document.workbook, at: session.activeIndex)
+            if command == "exportNumbersWorkbook" {
+                output = try NumbersWriter.exportWorkbook(session.document.workbook)
+            } else {
+                output = try NumbersWriter.exportSheet(in: session.document.workbook, at: session.activeIndex)
+            }
             let base = (session.document.fileName as NSString).deletingPathExtension
             return ["fileName": "\(base.isEmpty ? "Untitled" : base).numbers", "format": "numbers"]
         case "save":
@@ -528,6 +532,7 @@ final class Bridge {
             "allowsCharts": session.allowsCharts,
             "allowsFiltering": session.allowsFiltering, "allowsValidation": session.allowsDataValidation,
             "hasPivots": !document.workbook.pivotTables.isEmpty,
+            "allowsNumbersWorkbookExport": document.password == nil && NumbersWriter.canExportWorkbook(document.workbook),
             "allowsPassword": document.allowsPassword, "hasPassword": document.password != nil,
             "imported": document.isImported,
             "allowsLayingOutTables": session.allowsLayingOutTables,

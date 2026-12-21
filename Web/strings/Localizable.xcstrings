@@ -10456,6 +10456,41 @@
         }
       }
     },
+    "Mac.Menu.Export.NumbersWorkbook" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All Sheets’ Cells to Numbers…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてのシートのセルをNumbersに書き出す…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모든 시트의 셀을 Numbers로 내보내기…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将所有工作表的单元格导出到 Numbers…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將所有工作表的儲存格輸出到 Numbers…"
+          }
+        }
+      }
+    },
     "Mac.Menu.Export.Workbook" : {
       "extractionState" : "manual",
       "localizations" : {

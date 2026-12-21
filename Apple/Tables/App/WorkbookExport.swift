@@ -45,13 +45,15 @@ struct WorkbookExport: Transferable, Sendable {
         .suggestedFileName { $0.name + ".tsv" }
     }
 
-    struct NumbersSheet: Transferable, Sendable {
+    struct NumbersCells: Transferable, Sendable {
         var export: WorkbookExport
+        var allSheets: Bool
 
         static var transferRepresentation: some TransferRepresentation {
             FileRepresentation(exportedContentType: .numbersDocument) { item in
                 SentTransferredFile(try item.export.write(extension: "numbers") {
-                    try NumbersWriter.exportSheet(in: item.export.workbook, at: item.export.sheetIndex)
+                    try item.allSheets ? NumbersWriter.exportWorkbook(item.export.workbook)
+                        : NumbersWriter.exportSheet(in: item.export.workbook, at: item.export.sheetIndex)
                 })
             }
             .suggestedFileName { $0.export.name + ".numbers" }

@@ -311,6 +311,39 @@ test("keeps PivotTable values on rows through layout edits and a save", () => {
   assert.deepEqual(cells.slice(3, 7).map((r) => r.texts[2]), ["17", "2", "5", "1"]);
 });
 
+test("exports all workbook sheets and keeps cross-sheet calculations live", () => {
+  call("new", { name: "Rates.xlsx" });
+  call("addSheet");
+  call("addSheet");
+  const original = call("info").result;
+  const names = ["Summary", "Source Data", "Rates"];
+  original.sheets.forEach(({ id }, i) => call("renameSheet", { id, name: names[i] }));
+  const set = (sheet, text) => {
+    call("selectSheet", { id: original.sheets[sheet].id });
+    call("commit", { row: 0, column: 0, text });
+  };
+  set(2, "6");
+  set(1, "7");
+  set(0, "='Source Data'!A1*Rates!A1");
+  const excel = call("save", { format: "xlsx" }).payload;
+  call("open", { name: "Rates.xlsx" }, excel);
+  const { result, payload } = call("exportNumbersWorkbook");
+  assert.equal(call("info").result.fileName, "Rates.xlsx");
+  assert.equal(result.fileName, "Rates.numbers");
+  const opened = call("open", { name: result.fileName }, payload).result;
+  assert.deepEqual(opened.sheets.map((s) => s.name), names);
+  call("selectSheet", { id: opened.sheets[2].id });
+  call("commit", { row: 0, column: 0, text: "10" });
+  const saved = call("save").payload;
+  const reopened = call("open", { name: result.fileName }, saved).result;
+  call("selectSheet", { id: reopened.sheets[0].id });
+  assert.equal(call("cellTexts").result.rows[0].texts[0], "70");
+  const source = call("open", { name: "Rates.xlsx" }, excel).result;
+  call("hideSheet", { id: source.sheets[2].id });
+  assert.equal(call("info").result.allowsNumbersWorkbookExport, false);
+  assert.equal(engine.call({ cmd: "exportNumbersWorkbook" }).response.ok, false);
+});
+
 test("exports editable Numbers cells without replacing the open workbook", () => {
   call("new", { name: "Cost.xlsx" });
   call("commit", { row: 0, column: 0, text: "21" });
