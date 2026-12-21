@@ -245,7 +245,7 @@ struct NumbersReaderTests {
         table.hasStyles = true
         styled.addSheet("Budget", tables: [table])
         let (_, styledSource) = try NumbersReader.document(from: styled.singleFile())
-        #expect(styledSource.features.noticeMessage.contains(UnsupportedFeature.fontsAndBorders.label))
+        #expect(!styledSource.features.noticeMessage.contains(UnsupportedFeature.fontsAndBorders.label))
         #expect(!styledSource.features.noticeMessage.contains(UnsupportedFeature.formatting.label))
         #expect(!styledSource.features.noticeMessage.contains(UnsupportedFeature.richTextFormatting.label))
 

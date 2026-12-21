@@ -767,7 +767,7 @@ private struct TableWriter {
         try writeRowHeaders(rowCount: rowCount, rowCellCounts: rowCellCounts, store: store, patch: &patch)
         try writeColumnHeaders(changedCells, columnCount: columnCount, store: store, patch: &patch)
 
-        if let id = model.message(49)?.uint(1) { try writeBorders(id, patch: &patch) }
+        try writeBorders(model: &model, patch: &patch)
         model.set(4, message: store)
         if rowCount != table.rowCount { model.set(6, uint: UInt64(rowCount)) }
         if columnCount != table.columnCount { model.set(7, uint: UInt64(columnCount)) }
@@ -1187,10 +1187,10 @@ private extension TableWriter {
         if let identifier = model.message(46)?.uint(1) {
             try rewriteIdentifiers(identifier, moves: moves, patch: &patch)
         }
-        if let identifier = model.message(49)?.uint(1) {
+        if table.hasStrokes, let identifier = model.message(49)?.uint(1) {
             try rewriteStrokes(identifier, moves: moves, patch: &patch)
-            try writeBorders(identifier, moves: moves, patch: &patch)
         }
+        try writeBorders(model: &model, moves: moves, patch: &patch)
 
         model.set(4, message: store)
         model.set(6, uint: UInt64(moves.rowCount))
@@ -1357,10 +1357,12 @@ private extension TableWriter {
         return stroke
     }
 
-    private func writeBorders(_ identifier: UInt64, moves: Moves? = nil, patch: inout Patch) throws {
-        guard var sidecar = patch[identifier] else { return }
+    private func writeBorders(model: inout ProtobufMessage, moves: Moves? = nil, patch: inout Patch) throws {
+        guard table.canWriteBorders else { return }
+        let identifier = model.message(49)?.uint(1)
+        var sidecar = identifier.flatMap { patch[$0] } ?? ProtobufMessage()
         var order = sidecar.uint(1) ?? 0
-        var changed = false
+        var addedLayers: [UInt64] = []
         var addresses = Set(sheet.cells.keys)
         if let moves {
             for address in imported.cells.keys where !imported[address].style.borderSides.isEmpty {
@@ -1380,6 +1382,7 @@ private extension TableWriter {
                 edits[edge, default: [:]][index, default: []].insert(field < 6 ? address.row : address.column)
             }
         }
+        guard !edits.isEmpty else { return }
         for (field, edge) in NumbersReader.strokeEdges {
             guard let layers = edits[edge] else { continue }
             var refs = sidecar.messages(field)
@@ -1433,24 +1436,35 @@ private extension TableWriter {
                 layer.set(2, messages: runs.sorted { ($0.int(1) ?? 0) < ($1.int(1) ?? 0) })
                 if let id = ids[index] { try patch.change(id, to: layer) }
                 else {
-                    guard let id = patch.addObject(layer, type: 6306, alongside: identifier) else {
+                    guard let id = patch.addObject(layer, type: 6306, alongside: identifier ?? table.modelIdentifier) else {
                         throw NumbersEditPolicy.Violation.structure
                     }
                     var ref = ProtobufMessage()
                     ref.set(1, uint: id)
                     refs.append(ref)
-                    patch.addReference(from: identifier, to: id)
+                    addedLayers.append(id)
                 }
-                changed = true
             }
             sidecar.set(field, messages: refs)
         }
-        if changed {
-            sidecar.set(1, uint: order)
-            sidecar.set(2, uint: UInt64(sheet.columnCount))
-            sidecar.set(3, uint: UInt64(sheet.rowCount))
+        sidecar.set(1, uint: order)
+        sidecar.set(2, uint: UInt64(sheet.columnCount))
+        sidecar.set(3, uint: UInt64(sheet.rowCount))
+        let owner: UInt64
+        if let identifier {
             try patch.change(identifier, to: sidecar)
+            owner = identifier
+        } else {
+            guard let id = patch.addObject(sidecar, type: 6305, alongside: table.modelIdentifier) else {
+                throw NumbersEditPolicy.Violation.structure
+            }
+            var ref = ProtobufMessage()
+            ref.set(1, uint: id)
+            model.set(49, message: ref)
+            patch.addReference(from: table.modelIdentifier, to: id)
+            owner = id
         }
+        for layer in addedLayers { patch.addReference(from: owner, to: layer) }
     }
 
     // MARK: Borders

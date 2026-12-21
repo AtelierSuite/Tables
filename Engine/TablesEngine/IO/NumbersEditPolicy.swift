@@ -117,7 +117,7 @@ public enum NumbersEditPolicy {
                         cell.style, imported: formattedLike.map { imported[$0].style } ?? Cell().style,
                         canFormat: table.canFormat, isRichText: origin.map { isRichText($0, in: table) } ?? false
                     )
-                    if table.hasStrokes && !table.isPivot { style.borderSides = cell.style.borderSides }
+                    if table.canWriteBorders && !table.isPivot { style.borderSides = cell.style.borderSides }
                     if origin == nil { style.showsCheckbox = cell.style.showsCheckbox }
                     if style != cell.style {
                         var coerced = cell
@@ -169,10 +169,11 @@ public enum NumbersEditPolicy {
     ) -> Violation? {
         let edited = cell.formula != original.formula
             || cell.formula == nil && cell.value != original.value
-            || table.hasStrokes && cell.style.borderSides != original.style.borderSides
             || cell.style.numberFormat != original.style.numberFormat
             || NumbersStyles.TextFormat(cell.style) != NumbersStyles.TextFormat(original.style)
             || NumbersStyles.CellFormat(cell.style) != NumbersStyles.CellFormat(original.style)
+        if table.isPivot && cell.style.borderSides != original.style.borderSides { return .protectedCell }
+        // Border layers are independent of the cell storage, including opaque formulas.
         guard edited else { return nil }
         if table.isPivot || table.protectedCells.contains(address) { return .protectedCell }
         if let formula = cell.formula, formula != original.formula {
@@ -383,7 +384,7 @@ public enum NumbersEditPolicy {
         if table.isPivot || table.hasUnmergedChanges { return [] }
         var kinds: FormattingKinds = table.canFormat ? [.numberFormats, .styles, .fonts, .indents] : .numberFormats
         kinds.insert(.merging)
-        if table.hasStrokes { kinds.insert(.borders) }
+        if table.canWriteBorders { kinds.insert(.borders) }
         return kinds
     }
 

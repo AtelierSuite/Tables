@@ -155,7 +155,8 @@ public enum NumbersReader {
             for model in models {
                 let reader = try TableReader(table: model.message, archive: archive, language: language)
                 var worksheet = reader.worksheet
-                let strokes = archive[model.message.message(49)]?.message
+                let record = archive[model.message.message(49)]
+                let strokes = record?.type == 6305 ? record?.message : nil
                 if let strokes { readStrokes(strokes, archive: archive, into: &worksheet) }
                 let trackedMerges = mergeOwners.ranges(for: model.message)
                 worksheet.mergedRanges += trackedMerges.filter { !worksheet.mergedRanges.contains($0) }
@@ -203,6 +204,7 @@ public enum NumbersReader {
                     canFormat: model.message.message(4)?.has(5) ?? false
                         && NumbersStyles.Regions(model: model.message).hasBodyStyles,
                     hasStrokes: strokes != nil,
+                    hasStrokeReference: model.message.has(49),
                     trackedMerges: Set(trackedMerges),
                     hasRichText: reader.hasRichText,
                     hasUnmergedChanges: !objects(rewrittenWith: model.identifier, archive)
@@ -381,7 +383,7 @@ public enum NumbersReader {
         // A table with no list of styles keeps all its formatting as it was.
         if tables.values.contains(where: { !$0.canFormat }) {
             report.record(.formatting, isPreserved: true)
-        } else if tables.values.contains(where: { !$0.hasStrokes }) {
+        } else if tables.values.contains(where: { !$0.canWriteBorders }) {
             report.record(.fontsAndBorders, isPreserved: true)
         }
         if tables.values.contains(where: { $0.canFormat && $0.hasRichText }) {
@@ -596,6 +598,8 @@ public final class NumbersSource: @unchecked Sendable {
         /// body, for formatting to go in.
         public var canFormat = false
         public var hasStrokes = false
+        var hasStrokeReference = false
+        var canWriteBorders: Bool { hasStrokes || canFormat && !hasStrokeReference }
         public var trackedMerges: Set<CellRange> = []
         /// Whether any cell holds rich text, whose runs keep their own text
         /// formatting.

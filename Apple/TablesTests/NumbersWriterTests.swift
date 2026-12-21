@@ -1775,6 +1775,57 @@ struct NumbersFormattingTests {
         #expect(dataLists.messages(6).contains { $0.uint(1) == 1 && $0.uint(2) == made })
     }
 
+    @Test("A border around an unread formula never rewrites its storage")
+    func borderOnProtectedFormula() throws {
+        var document = NumbersDocumentBuilder()
+        var table = NumbersDocumentBuilder.Table(name: "Table 1", rows: [[.formula(42)]])
+        table.hasStyles = true
+        document.addSheet("Formulas", tables: [table])
+        let (book, source) = try NumbersReader.document(from: document.singleFile())
+        let a = CellAddress(row: 0, column: 0)
+        let original = try #require(source.tables.values.first)
+        try #require(original.protectedCells.contains(a))
+        let side = BorderSide(lineStyle: .dashed, colorHex: "FF204060")
+        let edited = edit(book, "A1") { $0.borderSides[.top] = side }
+        let checked = NumbersEditPolicy.reconcile(edited, from: book, source: source)
+        #expect(checked.violation == nil)
+        let (again, saved) = try NumbersReader.document(from: save(checked.workbook, source))
+        #expect(again.sheets[0][a].style.borderSides[.top] == side)
+        #expect(saved.tables.values.first?.storage[a] == original.storage[a])
+        var replaced = edited
+        replaced.sheets[0][a].value = .number(17)
+        #expect(NumbersEditPolicy.violation(in: replaced, source: source) == .protectedCell)
+    }
+
+    @Test("A first border creates linked stroke layers and survives moving and clearing")
+    func firstBorders() throws {
+        let (workbook, source) = try document()
+        let table = try #require(source.tables.values.first)
+        #expect(!table.hasStrokes)
+        let fontOnly = edit(workbook, "B2") { $0.fontName = "Courier" }
+        let (_, unchanged) = try NumbersReader.document(from: save(fontOnly, source))
+        #expect(unchanged.archive[table.modelIdentifier]?.message.has(49) == false)
+        let line = BorderSide(lineStyle: .mediumDashDot, colorHex: "FF123456")
+        var edited = edit(fontOnly, "B2") { $0.borderSides[.bottom] = line }
+        edited = edit(edited, "A2") { $0.borderSides[.bottom] = line }
+        edited.sheets[0].insertRows(1, at: 1)
+        let (book, saved) = try NumbersReader.document(from: save(edited, source))
+        let model = try #require(saved.archive[table.modelIdentifier])
+        let owner = try #require(model.message.message(49)?.uint(1))
+        let layer = try #require(saved.archive[owner]?.message.message(7)?.uint(1))
+        #expect(saved.archive.messageInfo(for: table.modelIdentifier)?.uints(5).contains(owner) == true)
+        #expect(saved.archive.messageInfo(for: owner)?.uints(5).contains(layer) == true)
+        #expect(saved.archive[layer]?.message.message(2)?.int(2) == 2)
+        let a = CellAddress(row: 2, column: 0), b = CellAddress(row: 2, column: 1)
+        #expect(book.sheets[0][a].style.borderSides[.bottom] == line)
+        #expect(book.sheets[0][b].style.fontName == "Courier")
+        let cleared = edit(book, "A3") { $0.borderSides = [:] }
+        let (again, next) = try NumbersReader.document(from: save(cleared, saved))
+        #expect(again.sheets[0][a].style.borderSides.isEmpty)
+        #expect(again.sheets[0][b].style.borderSides[.bottom] == line)
+        #expect(next.archive.identifiers(ofType: 6305) == [owner])
+    }
+
     @Test("Formatting Numbers can't be given is put back, keeping what it can")
     func keepsWhatCanBeSaved() throws {
         let (workbook, source) = try document()
@@ -1782,18 +1833,22 @@ struct NumbersFormattingTests {
             $0.isBold = true
             $0.fontName = "Courier"
             $0.borders = .all
+            $0.textRotation = 30
         }
         let result = NumbersEditPolicy.reconcile(edited, from: workbook, source: source).workbook
         let style = result.sheets[0][CellAddress(a1: "B2")!].style
         #expect(style.isBold)
         #expect(style.fontName == "Courier")
-        #expect(style.borders.isEmpty)
+        #expect(style.borders == .all)
+        #expect(style.textRotation == 0)
     }
 
     @Test("Only the formatting a table can keep is offered for it")
     func offeredFormatting() throws {
         var table = try #require(document().1.tables.values.first)
-        #expect(NumbersEditPolicy.formatting(in: table) == [.numberFormats, .styles, .fonts, .indents, .merging])
+        #expect(NumbersEditPolicy.formatting(in: table) == [.numberFormats, .styles, .fonts, .indents, .merging, .borders])
+        table.hasStrokeReference = true
+        #expect(!NumbersEditPolicy.formatting(in: table).contains(.borders))
         table.canFormat = false
         #expect(NumbersEditPolicy.formatting(in: table) == [.numberFormats, .merging])
         table.hasUnmergedChanges = true
