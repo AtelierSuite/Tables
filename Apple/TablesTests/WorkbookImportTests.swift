@@ -42,6 +42,18 @@ struct WorkbookImportTests {
         #expect(file.workbook.unsupportedFeatures.lost.contains(.formulasAsValues))
         let same = try file.fileWrapper(contentType: .binaryWorkbook, existing: nil, exportSheetIndex: 0)
         #expect(same.regularFileContents == original)
+        var live = Array(sheet.dropLast(3))
+        live += [9, 37, 1, 0, 0, 0, 0, 0, 0, 0]
+        live += withUnsafeBytes(of: Double(-9).bitPattern.littleEndian, Array.init)
+        live += [0, 0, 11, 0, 0, 0, 0x44, 0, 0, 0, 0, 0, 0xC0, 0x1E, 2, 0, 5, 0, 0, 0, 0, 0x92, 1, 0]
+        var converted = try WorkbookImport.open(package(live)).workbook
+        let b1 = CellAddress(a1: "B1")!
+        #expect(converted.sheets[0][b1].formula == "A1*2")
+        converted.sheets[0][a1].value = .number(7)
+        converted.recalculate()
+        let reread = try XLSXReader.workbook(from: XLSXWriter.data(from: converted))
+        #expect(reread.sheets[0][b1].value == .number(14))
+        #expect(reread.sheets[0][b1].formula == "A1*2")
         let truncated = try package(Array(sheet.dropLast()))
         #expect(throws: WorkbookImport.Failure.self) { try WorkbookImport.open(truncated) }
     }

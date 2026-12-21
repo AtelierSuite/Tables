@@ -18,6 +18,19 @@ enum XLSBReader {
             return value
         }
 
+        func formula(kind: Int, at address: CellAddress) throws -> String? {
+            let offset: Int
+            switch kind {
+            case 8: offset = 14 + 2 * (try number(8))
+            case 9: offset = 18
+            default: offset = 11
+            }
+            let count = try number(offset)
+            guard count > 0, count <= 16384, count <= bytes.count - offset - 8 else { return nil }
+            let start = bytes.startIndex + offset + 4
+            return XLSReader.binaryFormula(bytes[start..<(start + count)], at: address)
+        }
+
         func string(_ offset: Int) throws -> String {
             let count = try number(offset)
             guard count <= (bytes.count - offset - 4) / 2 else { throw invalid }
@@ -83,7 +96,7 @@ enum XLSBReader {
                 }
             }
         }
-        var formulas = false
+        var keptAsValues = false, hasFormulas = false
         let worksheets = try sheets.map { info -> Worksheet in
             guard let data = entries[info.path] else { throw invalid }
             var sheet = Worksheet(name: info.name)
@@ -100,7 +113,7 @@ enum XLSBReader {
                 guard row >= 0, row < Worksheet.maximumRowCount, column < Worksheet.maximumColumnCount else { throw invalid }
                 var cell = Cell()
                 if styles.indices.contains(style), let format = formats[styles[style]] { cell.style.numberFormat = format }
-                if kind >= 8 { formulas = true }
+                let address = CellAddress(row: row, column: column)
                 switch kind {
                 case 2:
                     let rk = try record.bits(8, 4)
@@ -123,15 +136,21 @@ enum XLSBReader {
                 }
                 sheet.rowCount = max(sheet.rowCount, row + 1)
                 sheet.columnCount = max(sheet.columnCount, column + 1)
-                sheet.cells[CellAddress(row: row, column: column)] = cell
+                if kind >= 8 {
+                    cell.formula = try? record.formula(kind: kind, at: address)
+                    if cell.formula == nil { keptAsValues = true }
+                    else { hasFormulas = true }
+                }
+                sheet.cells[address] = cell
             }
             guard completed else { throw invalid }
             return sheet
         }
         var workbook = Workbook(sheets: worksheets)
         workbook.unsupportedFeatures.record(.formatting, isPreserved: false)
-        if formulas { workbook.unsupportedFeatures.record(.formulasAsValues, isPreserved: false) }
+        if keptAsValues { workbook.unsupportedFeatures.record(.formulasAsValues, isPreserved: false) }
         if entries["xl/vbaProject.bin"] != nil { workbook.unsupportedFeatures.record(.macros, isPreserved: false) }
+        if hasFormulas { workbook.recalculate() }
         return workbook
     }
 }

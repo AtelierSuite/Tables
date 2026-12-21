@@ -30,6 +30,11 @@ public enum XLSReader {
         return try reader.workbook()
     }
 
+    static func binaryFormula(_ tokens: ArraySlice<UInt8>, at address: CellAddress) -> String? {
+        let record = Record(type: 0, data: Array(tokens))
+        return Reader(bytes: []).formula(in: record, at: 0, size: record.count, base: address, wide: true)
+    }
+
     // MARK: - Records
 
     private struct Record {
@@ -487,15 +492,20 @@ public enum XLSReader {
         // MARK: Formulas
 
         /// The tokens at `start` as a formula's text, or nil when they hold something Tables doesn't write.
-        private func formula(in record: Record, at start: Int, size: Int, base: CellAddress?) -> String? {
+        func formula(in record: Record, at start: Int, size: Int, base: CellAddress?, wide: Bool = false) -> String? {
             var stack: [String] = []
             var at = start
             let end = start + size
             guard end <= record.count else { return nil }
 
+            let rowBytes = wide ? 4 : 2
+            let lastColumn = wide ? 0x3FFF : 0xFF
+            let lastRow = wide ? 0xFFFFF : 0xFFFF
+            func rowNumber(_ index: Int) -> Int { wide ? record.long(index) : record.word(index) }
             func columnName(_ index: Int) -> String { CellAddress.columnName(index) }
             func cell(row: Int, column: Int, relative: Bool) -> String? {
-                var r = row, c = column & 0xFF
+                guard (0...lastRow).contains(row), !wide || !relative else { return nil }
+                var r = row, c = column & lastColumn
                 let rowRelative = column & 0x8000 != 0, columnRelative = column & 0x4000 != 0
                 if relative {
                     guard let base else { return nil }
@@ -505,13 +515,13 @@ public enum XLSReader {
                 return (columnRelative ? "" : "$") + columnName(c) + (rowRelative ? "" : "$") + String(r + 1)
             }
             func area(_ offset: Int, relative: Bool) -> String? {
-                let top = record.word(offset), bottom = record.word(offset + 2)
-                let left = record.word(offset + 4), right = record.word(offset + 6)
-                if !relative, top == 0, bottom == 0xFFFF {
-                    return (left & 0x4000 != 0 ? "" : "$") + columnName(left & 0xFF) + ":"
-                        + (right & 0x4000 != 0 ? "" : "$") + columnName(right & 0xFF)
+                let top = rowNumber(offset), bottom = rowNumber(offset + rowBytes)
+                let left = record.word(offset + 2 * rowBytes), right = record.word(offset + 2 * rowBytes + 2)
+                if !relative, top == 0, bottom == lastRow {
+                    return (left & 0x4000 != 0 ? "" : "$") + columnName(left & lastColumn) + ":"
+                        + (right & 0x4000 != 0 ? "" : "$") + columnName(right & lastColumn)
                 }
-                if !relative, left & 0xFF == 0, right & 0xFF == 0xFF {
+                if !relative, left & lastColumn == 0, right & lastColumn == lastColumn {
                     return (left & 0x8000 != 0 ? "" : "$") + String(top + 1) + ":" + (right & 0x8000 != 0 ? "" : "$") + String(bottom + 1)
                 }
                 guard let first = cell(row: top, column: left, relative: relative),
@@ -566,6 +576,16 @@ public enum XLSReader {
                 case 0x16:
                     stack.append("")
                 case 0x17:
+                    if wide {
+                        let length = record.word(at)
+                        at += 2
+                        guard length <= (end - at) / 2, at <= end,
+                              let value = String(bytes: record.data[at..<(at + 2 * length)], encoding: .utf16LittleEndian)
+                        else { return nil }
+                        stack.append("\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\"")
+                        at += 2 * length
+                        continue
+                    }
                     let read = record.text(at: at + 1, length: record.byte(at))
                     stack.append("\"" + read.text.replacingOccurrences(of: "\"", with: "\"\"") + "\"")
                     at = read.end
@@ -613,23 +633,23 @@ public enum XLSReader {
                     guard index >= 1, index <= names.count, !names[index - 1].isEmpty else { return nil }
                     stack.append(names[index - 1])
                 case 0x24, 0x2C:
-                    guard let text = cell(row: record.word(at), column: record.word(at + 2), relative: kind == 0x2C) else { return nil }
+                    guard let text = cell(row: rowNumber(at), column: record.word(at + rowBytes), relative: kind == 0x2C) else { return nil }
                     stack.append(text)
-                    at += 4
+                    at += rowBytes + 2
                 case 0x25, 0x2D:
                     guard let text = area(at, relative: kind == 0x2D) else { return nil }
                     stack.append(text)
-                    at += 8
+                    at += 2 * rowBytes + 4
                 case 0x26, 0x27, 0x28:
                     at += 6
                 case 0x29, 0x2E, 0x2F:
                     at += 2
                 case 0x2A:
                     stack.append("#REF!")
-                    at += 4
+                    at += rowBytes + 2
                 case 0x2B:
                     stack.append("#REF!")
-                    at += 8
+                    at += 2 * rowBytes + 4
                 case 0x39:
                     let reference = record.word(at), index = record.word(at + 2)
                     at += 6
@@ -656,7 +676,7 @@ public enum XLSReader {
                     return nil
                 }
             }
-            guard stack.count == 1, let text = stack.first, !text.isEmpty,
+            guard at == end, stack.count == 1, let text = stack.first, !text.isEmpty,
                   (try? FormulaParser.parse(text)) != nil else { return nil }
             return text
         }
