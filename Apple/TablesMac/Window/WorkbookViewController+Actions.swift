@@ -916,12 +916,12 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         case #selector(openHyperlink(_:)):
             return isCells && state.hyperlink(at: state.selectedAddress, in: document.workbook) != nil
         case #selector(freezeTopRow(_:)), #selector(freezeFirstColumn(_:)):
-            return isCells && state.allowsFreezingPanes && !onCanvas
+            return isCells && state.allowsHeaderFreeze && !onCanvas
         case #selector(freezePanesAtSelection(_:)):
-            return isCells && state.allowsFreezingPanes && !onCanvas
+            return isCells && state.allowsHeaderFreeze && !onCanvas
                 && state.selection.normalized.start != CellAddress(row: 0, column: 0)
         case #selector(unfreezePanes(_:)):
-            return isCells && state.allowsFreezingPanes && !onCanvas && (sheet.frozenRows > 0 || sheet.frozenColumns > 0)
+            return isCells && state.allowsHeaderFreeze && !onCanvas && (sheet.frozenRows > 0 || sheet.frozenColumns > 0)
         case #selector(editPivotTable(_:)):
             return isCells && !document.isPlainText && !document.isNumbers
         case #selector(editCellRules(_:)):

@@ -625,6 +625,8 @@ private struct TableWriter {
 
     func write(into patch: inout Patch) throws {
         guard var model = patch[table.modelIdentifier], var store = model.message(4) else { return }
+        if sheet.frozenRows != imported.frozenRows { model.set(12, bool: sheet.frozenRows > 0) }
+        if sheet.frozenColumns != imported.frozenColumns { model.set(13, bool: sheet.frozenColumns > 0) }
         var strings = StringTable(reference: store.message(4), patch: patch)
         var formulas = FormulaTable(reference: store.message(6), patch: patch)
         var numberFormats = NumberFormatTable(store: store, patch: patch)

@@ -134,6 +134,12 @@ public enum NumbersReader {
                     headerRows: model.message.int(9) ?? 0, footerRows: model.message.int(11) ?? 0,
                     headerColumns: model.message.int(10) ?? 0
                 )
+                if model.message.bool(12) {
+                    worksheet.frozenRows = min(model.message.int(9) ?? 0, max(0, worksheet.rowCount - 1))
+                }
+                if model.message.bool(13) {
+                    worksheet.frozenColumns = min(model.message.int(10) ?? 0, max(0, worksheet.columnCount - 1))
+                }
                 workbook.sheets.append(worksheet)
                 readers[worksheet.id] = reader
                 tables[worksheet.id] = NumbersSource.Table(

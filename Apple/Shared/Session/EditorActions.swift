@@ -657,7 +657,7 @@ extension EditorState {
     /// Keeps the first `rows` rows and `columns` columns in view while the
     /// rest scrolls; zero for both lets go.
     func freezePanes(rows: Int, columns: Int, in workbook: inout Workbook) {
-        guard allowsFreezingPanes else { return }
+        guard allowsHeaderFreeze else { return }
         let index = activeIndex(in: workbook)
         let sheet = workbook.sheets[index]
         workbook.sheets[index].frozenRows = min(max(0, rows), max(0, sheet.rowCount - 1))

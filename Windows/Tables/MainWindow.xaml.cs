@@ -275,7 +275,7 @@ public sealed partial class MainWindow : Window
         linkItems[2].IsEnabled = state.HasLink;
         filterItem.IsEnabled = Allows("allowsFiltering");
         foreach (var item in filterItems) item.IsEnabled = state.HasFilter;
-        foreach (var item in new[] { gridLinesItem, headingsItem, zerosItem, formulasItem }) item.IsEnabled = Allows("allowsFreeze");
+        foreach (var item in new[] { gridLinesItem, headingsItem, zerosItem, formulasItem }) item.IsEnabled = Allows("allowsViewOptions");
         pivotsItem.IsEnabled = Allows("hasPivots");
         validationItem.IsEnabled = rulesItem.IsEnabled = Allows("allowsValidation");
         protectSheetItem.IsEnabled = protectWorkbookItem.IsEnabled = comments;

@@ -194,7 +194,10 @@ struct WorkbookCommands: Commands {
                 Button("Mac.Menu.FreezeFirstColumn") { edit { $0.freezePanes(rows: 0, columns: 1, in: &$1) } }
                 Button("Mac.Menu.FreezeAtSelection") { edit { $0.freezePanesAtSelection(in: &$1) } }
                 Button("Mac.Menu.Unfreeze") { edit { $0.freezePanes(rows: 0, columns: 0, in: &$1) } }
-                Divider()
+            }
+            .disabled(state?.allowsHeaderFreeze != true || !hasCells)
+            Divider()
+            Group {
                 Toggle("View.GridLines", isOn: viewOption(\.showsGridLines))
                 Toggle("View.Headings", isOn: viewOption(\.showsHeadings))
                 Toggle("View.ShowFormulas", isOn: viewOption(\.showsFormulas))

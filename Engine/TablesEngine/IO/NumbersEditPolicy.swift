@@ -194,9 +194,12 @@ public enum NumbersEditPolicy {
                 // Nothing writes these into a Numbers document, so a change to them would be lost on save.
                 guard sheet.hyperlinks == previous.hyperlinks,
                       sheet.dataValidations == previous.dataValidations, sheet.autoFilter == previous.autoFilter,
-                      sheet.rowOutline == previous.rowOutline, sheet.columnOutline == previous.columnOutline,
-                      sheet.frozenRows == previous.frozenRows, sheet.frozenColumns == previous.frozenColumns
+                      sheet.rowOutline == previous.rowOutline, sheet.columnOutline == previous.columnOutline
                 else { return .structure }
+            }
+            if sheet.frozenRows != previous.frozenRows || sheet.frozenColumns != previous.frozenColumns {
+                guard !table.isPivot, sheet.frozenRows == 0 || sheet.frozenRows == table.headerRows,
+                      sheet.frozenColumns == 0 || sheet.frozenColumns == table.headerColumns else { return .structure }
             }
             guard sheet.mergedRanges == previous.mergedRanges else { return .structure }
             if sheet.hiddenRows != previous.hiddenRows || sheet.hiddenColumns != previous.hiddenColumns {

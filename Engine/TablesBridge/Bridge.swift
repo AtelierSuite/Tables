@@ -517,6 +517,7 @@ final class Bridge {
                 "fonts": formatting.contains(.fonts),
             ],
             "allowsFreeze": session.allowsFreezingPanes,
+            "allowsViewOptions": !document.isPlainText && !document.isNumbers,
             "allowsInsertDelete": session.allowsInsertingAndDeleting,
             "allowsComments": session.allowsComments,
             "allowsCharts": session.allowsCharts,

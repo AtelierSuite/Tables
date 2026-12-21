@@ -135,9 +135,8 @@ final class EditorState {
     /// False for delimited text and Numbers documents, which have nowhere to
     /// keep defined names.
     var allowsDefinedNames = true
-    /// False for delimited text and Numbers documents, which have nowhere to
-    /// keep frozen rows and columns.
     var allowsFreezingPanes = true
+    var allowsHeaderFreeze: Bool { allowsFreezingPanes || isNumbersDocument }
     /// False for delimited text and Numbers documents, which have nowhere to
     /// keep data validation rules.
     var allowsDataValidation = true

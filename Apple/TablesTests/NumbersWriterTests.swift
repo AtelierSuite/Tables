@@ -282,6 +282,30 @@ struct NumbersWriterTests {
         #expect(reread.sheets[0][CellAddress(a1: "A2")!].value == .text("Rent"))
     }
 
+    @Test("Numbers freezes whole header groups and can unfreeze each axis independently")
+    func frozenHeaders() throws {
+        var document = NumbersDocumentBuilder()
+        var table = NumbersDocumentBuilder.Table(name: "Sales", rows: [
+            [.text("Product"), .text("Price")], [.text("Name"), .text("USD")], [.text("Pear"), .empty]
+        ])
+        table.headerRows = 2
+        table.headerColumns = 1
+        document.addSheet("Store", tables: [table])
+        var (book, source) = try NumbersReader.document(from: document.singleFile())
+        book.sheets[0].frozenRows = 1
+        #expect(NumbersEditPolicy.violation(in: book, source: source) == .structure)
+        book.sheets[0].frozenRows = 2
+        book.sheets[0].frozenColumns = 1
+        #expect(NumbersEditPolicy.violation(in: book, source: source) == nil)
+        (book, source) = try NumbersReader.document(from: save(book, source))
+        #expect(book.sheets[0].frozenRows == 2)
+        #expect(book.sheets[0].frozenColumns == 1)
+        book.sheets[0].frozenRows = 0
+        let reopened = try NumbersReader.workbook(from: save(book, source))
+        #expect(reopened.sheets[0].frozenRows == 0)
+        #expect(reopened.sheets[0].frozenColumns == 1)
+    }
+
     @Test("Reordering a Numbers sheet keeps its tables together and edits the correct table")
     func reorderSheets() throws {
         var document = NumbersDocumentBuilder()

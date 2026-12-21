@@ -64,9 +64,9 @@ struct HeaderMenuBuilder {
                 state.unhideEverything(in: &workbook.wrappedValue)
             })
         }
-        if state.allowsFreezingPanes {
-            actions.append(.separator)
-            actions += freezeActions()
+        if state.allowsHeaderFreeze, state.activeCanvas(in: workbook.wrappedValue) == nil {
+            let items = freezeActions()
+            if !items.isEmpty { actions += [.separator] + items }
         }
         actions.append(.separator)
         actions.append(HeaderMenuAction(
@@ -83,7 +83,8 @@ struct HeaderMenuBuilder {
         let sheet = activeSheet
         let frozen = axis == .row ? sheet.frozenRows : sheet.frozenColumns
         var actions: [HeaderMenuAction] = []
-        if frozen != index + 1 {
+        let headers = axis == .row ? sheet.tableEdges?.headerRows : sheet.tableEdges?.headerColumns
+        if frozen != index + 1, !state.isNumbersDocument || headers == index + 1 {
             actions.append(HeaderMenuAction(
                 title: String(localized: axis == .row ? "HeaderMenu.FreezeThroughRow" : "HeaderMenu.FreezeThroughColumn"),
                 symbol: axis == .row ? "rectangle.topthird.inset.filled" : "rectangle.leadingthird.inset.filled"

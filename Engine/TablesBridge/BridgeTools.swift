@@ -363,7 +363,7 @@ extension WebSession {
     // MARK: - View options
 
     func setViewOption(_ option: String, to isOn: Bool) {
-        guard allowsFreezingPanes else { return }
+        guard !document.isPlainText && !document.isNumbers else { return }
         let path: WritableKeyPath<Worksheet, Bool>
         switch option {
         case "gridLines": path = \.showsGridLines
