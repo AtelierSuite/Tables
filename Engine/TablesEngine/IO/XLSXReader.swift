@@ -1320,7 +1320,7 @@ public enum XLSXReader {
             "xl/vbaProject", "xl/ctrlProps/", "xl/activeX/",
             "xl/pivotCache/", "xl/pivotTables/", "xl/slicers/", "xl/slicerCaches/", "xl/timelines/", "xl/timelineCaches/",
             "xl/richData/", "xl/model/",
-            "xl/externalLinks/", "xl/connections.xml", "xl/queryTables/", "customXml/", "xl/webextensions/",
+            "xl/externalLinks/", "xl/connections.xml", "xl/queryTables/", "customXml/", "xl/webextensions/", "customUI/",
         ]
 
         /// PivotTables and their caches. A cache is bound to the workbook by
@@ -1470,7 +1470,7 @@ public enum XLSXReader {
             note(.documentProperties) { $0.hasPrefix("docProps/") && !DocumentPropertiesParts.isModelled($0) }
             note(.macros) { $0.hasPrefix("xl/vbaProject") }
             note(.dataConnections) { $0.hasPrefix("xl/connections.xml") || $0.hasPrefix("xl/queryTables/") }
-            note(.addIns) { $0.hasPrefix("xl/webextensions/") }
+            note(.addIns) { $0.hasPrefix("xl/webextensions/") || $0.hasPrefix("customUI/") }
             note(.dataModel) { $0.hasPrefix("xl/model/") }
             note(.cellPictures) { $0.hasPrefix("xl/richData/") }
         }

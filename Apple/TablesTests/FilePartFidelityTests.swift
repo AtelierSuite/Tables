@@ -45,6 +45,40 @@ struct FilePartFidelityTests {
         String(decoding: try #require(entries[path], "\(path) is missing"), as: UTF8.self)
     }
 
+    @Test("Excel ribbon definitions retain their icon relationships and report missing dependencies")
+    func customRibbon() throws {
+        let ribbon = "customUI/customUI14.xml"
+        let links = "customUI/_rels/customUI14.xml.rels"
+        let icon = "customUI/images/icon.png"
+        let type = "http://schemas.microsoft.com/office/2007/relationships/ui/extensibility"
+        var parts = [
+            ribbon: """
+            <customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui"><ribbon><tabs>\
+            <tab id="Tools" label="Tools"><group id="Orders" label="Orders">\
+            <button id="Update" label="Update" image="icon" onAction="UpdateOrders"/>\
+            </group></tab></tabs></ribbon></customUI>
+            """,
+            links: """
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\
+            <Relationship Id="icon" Type="\(Self.relationships)/image" Target="images/icon.png"/></Relationships>
+            """,
+            icon: "image data",
+        ]
+        func file() throws -> Data {
+            try package(parts: parts, overrides: [ribbon: "application/xml", icon: "image/png"],
+                        rootRelationships: #"<Relationship Id="ui" Type="\#(type)" Target="\#(ribbon)"/>"#)
+        }
+        let (book, entries) = try roundTrip(file())
+        #expect(book.unsupportedFeatures.preserved.contains(.addIns))
+        for (path, value) in parts { #expect(entries[path] == Data(value.utf8)) }
+        #expect(try text(entries, "_rels/.rels").contains(type))
+        parts.removeValue(forKey: icon)
+        let (incomplete, saved) = try roundTrip(file())
+        #expect(incomplete.unsupportedFeatures.lost.contains(.addIns))
+        #expect(saved[ribbon] == nil)
+        #expect(try !text(saved, "_rels/.rels").contains(type))
+    }
+
     @Test("A chosen link source refreshes referenced cells and keeps formulas live after saving")
     func refreshExternalLink() throws {
         let path = "xl/externalLinks/externalLink1.xml"
