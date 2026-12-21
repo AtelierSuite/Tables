@@ -355,32 +355,37 @@ public enum XLSXReader {
         } ?? []
     }
 
-    /// Keeps the workbook's links to other files only when every one survived:
-    /// formulas name them by position, so losing one renumbers the rest.
+    // Formulas number links by position, so stop at the first missing slot.
     private static func keepExternalLinks(
         workbookXML: XMLElement, entries: [String: Data], into preserved: inout PreservedPackage,
         report: inout UnsupportedFeatureReport
     ) {
         let relationships = PackagePreservation.relationships(in: entries["xl/_rels/workbook.xml.rels"])
-        let ids = workbookXML.firstChild(named: "externalReferences")?.children(named: "externalReference")
-            .compactMap { $0.attribute("id") } ?? []
-        let paths = ids.map { id in
-            relationships.first { $0.id == id }
-                .flatMap { PackagePreservation.packagePath(of: $0, relativeTo: "xl") }
+        let references = workbookXML.firstChild(named: "externalReferences")?.children(named: "externalReference") ?? []
+        let prefix = "xl/externalLinks/"
+        guard !references.isEmpty || entries.keys.contains(where: { $0.hasPrefix(prefix) }) else { return }
+        var kept: Set<String> = []
+        for reference in references {
+            guard let id = reference.attribute("id"),
+                  let link = relationships.first(where: { $0.id == id && $0.type.hasSuffix("/externalLink") }),
+                  let path = PackagePreservation.packagePath(of: link, relativeTo: "xl"),
+                  path.hasPrefix(prefix), preserved.parts[path] != nil else { break }
+            preserved.externalLinkPaths.append(path)
+            kept.insert(path)
+            kept.insert(PackagePreservation.relationshipsPath(for: path))
         }
-        let linkParts = Set(entries.keys.filter { $0.hasPrefix("xl/externalLinks/") && !PackagePreservation.isRelationshipsPart($0) })
-        guard !paths.isEmpty || !linkParts.isEmpty else { return }
-        let resolved = paths.compactMap { $0 }
-        if resolved.count == paths.count, !resolved.isEmpty, resolved.allSatisfy({ preserved.parts[$0] != nil }) {
-            preserved.externalLinkPaths = resolved
+        if !references.isEmpty && preserved.externalLinkPaths.count == references.count {
             report.record(.externalLinks, isPreserved: true)
             return
         }
-        for path in preserved.parts.keys where path.hasPrefix("xl/externalLinks/") {
+        for path in preserved.parts.keys where path.hasPrefix(prefix) && !kept.contains(path) {
             preserved.parts[path] = nil
             preserved.contentTypeOverrides["/" + path] = nil
         }
-        preserved.workbookRelationships.removeAll { $0.target.hasPrefix("externalLinks/") }
+        preserved.workbookRelationships.removeAll {
+            let path = PackagePreservation.absolutePath($0.target, relativeTo: "xl")
+            return path.hasPrefix(prefix) && !kept.contains(path)
+        }
         report.record(.externalLinks, isPreserved: false)
     }
 

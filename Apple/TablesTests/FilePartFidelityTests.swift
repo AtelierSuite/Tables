@@ -76,6 +76,28 @@ struct FilePartFidelityTests {
         #expect(try text(entries, "[Content_Types].xml").contains("/xl/externalLinks/externalLink1.xml"))
     }
 
+    @Test("A missing external link never renumbers a later workbook")
+    func missingLink() throws {
+        let paths = ["externalLinks/first.xml", "externalLinks/last.xml"]
+        let type = "application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml"
+        let data = try package(
+            parts: Dictionary(uniqueKeysWithValues: paths.map { ("xl/" + $0, "<externalLink/>") }),
+            overrides: Dictionary(uniqueKeysWithValues: paths.map { ("xl/" + $0, type) }),
+            workbookRelationships: paths.enumerated().map { index, path in
+                "<Relationship Id=\"link\(index)\" Type=\"\(Self.relationships)/externalLink\" Target=\"\(path)\"/>"
+            }.joined(),
+            workbookElements: """
+            <externalReferences><externalReference r:id="link0"/><externalReference/>\
+            <externalReference r:id="link1"/></externalReferences>
+            """)
+        let (book, entries) = try roundTrip(data)
+        #expect(book.unsupportedFeatures.lost.contains(.externalLinks))
+        #expect(book.preservedPackage.externalLinkPaths == ["xl/" + paths[0]])
+        let reopened = try XLSXReader.workbook(from: entries)
+        #expect(reopened.preservedPackage.externalLinkPaths == book.preservedPackage.externalLinkPaths)
+        #expect(entries["xl/" + paths[1]] == nil)
+    }
+
     @Test("Data connections and the query tables that use them are kept")
     func connections() throws {
         let connections = """
