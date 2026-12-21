@@ -167,6 +167,186 @@ struct FilePartFidelityTests {
         #expect(entries["xl/" + paths[1]] == nil)
     }
 
+    private func queryWorkbook(external: Bool = false) throws -> Data {
+        let source = external ? #"File.Contents("other.xlsx")"# : #"Excel.CurrentWorkbook(){[Name="Sales"]}[Content]"#
+        let formula = """
+        section Section1;
+        shared Base = let
+            Source = \(source),
+            #"Changed Type" = Table.TransformColumnTypes(Source, {{"Item", type text}, {"Qty", Int64.Type}})
+        in #"Changed Type";
+        shared #"Top Sales" = let
+            Kept = Table.SelectRows(Base, each [Qty] >= 5 and [Item] <> null),
+            Ordered = Table.Sort(Kept, {{"Qty", Order.Descending}}),
+            Renamed = Table.RenameColumns(Ordered, {{"Qty", "Units"}})
+        in Renamed;
+        """
+        let zip = try ZipArchive.archive(entries: [("Formulas/Section1.m", Data(formula.utf8))])
+        var size = UInt32(zip.count).littleEndian
+        var bytes = Data(repeating: 0, count: 4)
+        withUnsafeBytes(of: &size) { bytes.append(contentsOf: $0) }
+        bytes.append(zip)
+        let xml = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        let rels = "http://schemas.openxmlformats.org/package/2006/relationships"
+        let type = "application/vnd.openxmlformats-officedocument.spreadsheetml."
+        let parts = [
+            "customXml/item1.xml": "<DataMashup xmlns=\"http://schemas.microsoft.com/DataMashup\">\(bytes.base64EncodedString())</DataMashup>",
+            "xl/connections.xml": """
+            <connections xmlns="\(xml)"><connection id="1" name="Query - Top Sales" type="5" refreshedVersion="8">\
+            <dbPr connection="Provider=Microsoft.Mashup.OleDb.1;Data Source=$Workbook$;Location=Top Sales;Extended Properties=&quot;&quot;" \
+            command="SELECT * FROM [Top Sales]"/></connection></connections>
+            """,
+            "xl/worksheets/_rels/sheet1.xml.rels": """
+            <Relationships xmlns="\(rels)"><Relationship Id="t1" Type="\(Self.relationships)/table" Target="../tables/table1.xml"/>\
+            <Relationship Id="t2" Type="\(Self.relationships)/table" Target="../tables/table2.xml"/></Relationships>
+            """,
+            "xl/tables/table1.xml": """
+            <table xmlns="\(xml)" id="1" name="Sales" displayName="Sales" ref="A1:B4"><tableColumns count="2">\
+            <tableColumn id="1" name="Item"/><tableColumn id="2" name="Qty"/></tableColumns></table>
+            """,
+            "xl/tables/table2.xml": """
+            <table xmlns="\(xml)" id="2" name="TopSales" displayName="TopSales" tableType="queryTable" ref="D1:E2">\
+            <autoFilter ref="D1:E2"/><tableColumns count="2"><tableColumn id="1" name="Item" queryTableFieldId="1"/>\
+            <tableColumn id="2" name="Units" queryTableFieldId="2"/></tableColumns>\
+            <tableStyleInfo name="TableStyleMedium2" showRowStripes="1"/></table>
+            """,
+            "xl/tables/_rels/table2.xml.rels": """
+            <Relationships xmlns="\(rels)"><Relationship Id="q" Type="\(Self.relationships)/queryTable" Target="../queryTables/queryTable1.xml"/></Relationships>
+            """,
+            "xl/queryTables/queryTable1.xml": """
+            <queryTable xmlns="\(xml)" connectionId="1" name="TopSales"><queryTableRefresh nextId="3"><queryTableFields count="2">\
+            <queryTableField id="1" name="Item" tableColumnId="1"/><queryTableField id="2" name="Units" tableColumnId="2"/>\
+            </queryTableFields></queryTableRefresh></queryTable>
+            """,
+        ]
+        return try package(sheet: { sheet in
+            sheet.columnCount = 8
+            for (row, items) in [["Item", "Qty"], ["Pear", "5"], ["Apple", "10"], ["Lime", "3"]].enumerated() {
+                for (column, text) in items.enumerated() { sheet[CellAddress(row: row, column: column)].value = .text(text) }
+            }
+            sheet[CellAddress(row: 0, column: 3)].value = .text("Item")
+            sheet[CellAddress(row: 0, column: 4)].value = .text("Units")
+            sheet[CellAddress(row: 1, column: 3)].value = .text("Cached")
+            sheet[CellAddress(row: 1, column: 4)].value = .number(1)
+            sheet[CellAddress(row: 0, column: 6)] = Cell(value: .number(1), formula: "SUM(TopSales[Units])")
+        }, parts: parts, overrides: [
+            "customXml/item1.xml": "application/xml", "xl/connections.xml": type + "connections+xml",
+            "xl/tables/table1.xml": type + "table+xml", "xl/tables/table2.xml": type + "table+xml",
+            "xl/queryTables/queryTable1.xml": type + "queryTable+xml",
+        ], workbookRelationships: """
+        <Relationship Id="c" Type="\(Self.relationships)/connections" Target="connections.xml"/>\
+        <Relationship Id="m" Type="\(Self.relationships)/customXml" Target="../customXml/item1.xml"/>
+        """, sheetXML: {
+            $0.replacingOccurrences(of: "</worksheet>", with: """
+            <tableParts xmlns:r="\(Self.relationships)" count="2"><tablePart r:id="t1"/><tablePart r:id="t2"/></tableParts></worksheet>
+            """)
+        })
+    }
+
+    @Test("The nested query package reader limits the formula part and rejects duplicates")
+    func queryPackageLimit() throws {
+        let name = "Formulas/Section1.m"
+        let data = Data(repeating: 65, count: 1024)
+        for compress in [true, false] {
+            let zip = try ZipArchive.archive(entries: [(name, data)], compressing: compress)
+            #expect(try ZipArchive.entry(name, in: zip, limit: data.count) == data)
+            #expect(throws: ZipError.self) { try ZipArchive.entry(name, in: zip, limit: data.count - 1) }
+        }
+        let duplicate = try ZipArchive.archive(entries: [(name, data), (name, data)])
+        #expect(throws: ZipError.self) { try ZipArchive.entry(name, in: duplicate, limit: data.count) }
+    }
+
+    @Test("Power Query refresh resizes linked tables and recalculates structured references")
+    func localQuery() throws {
+        let data = try queryWorkbook()
+        var parts = try ZipArchive.entries(in: data)
+        let path = "customXml/item1.xml"
+        let xml = try text(parts, path)
+        parts[path] = ("<?xml version=\"1.0\" encoding=\"utf-16\"?>" + xml).data(using: .utf16)
+        var book = try XLSXReader.workbook(from: parts)
+        #expect(book.hasQueryTables)
+        try book.refreshQueries()
+        #expect(book.sheets[0].tableFormats.first?.range.a1 == "D1:E3")
+        let saved = try XLSXWriter.data(from: book)
+        let (loaded, entries) = try roundTrip(saved)
+        #expect(loaded.sheets[0][CellAddress(row: 1, column: 3)].value == .text("Apple"))
+        #expect(loaded.sheets[0][CellAddress(row: 2, column: 4)].value == .number(5))
+        #expect(loaded.sheets[0][CellAddress(row: 0, column: 6)].value == .number(15))
+        #expect(loaded.tables.first { $0.name == "TopSales" }?.range.a1 == "D1:E3")
+        #expect(loaded.sheets[0].tableFilters.keys.first?.a1 == "D1:E3")
+        for key in [path, "xl/connections.xml", "xl/queryTables/queryTable1.xml", "xl/tables/_rels/table2.xml.rels"] {
+            #expect(entries[key] == parts[key])
+        }
+        var changed = loaded
+        changed.sheets[0][CellAddress(row: 1, column: 1)].value = .text("1")
+        try changed.refreshQueries()
+        #expect(changed.tables.first { $0.name == "TopSales" }?.range.a1 == "D1:E2")
+        #expect(changed.sheets[0][CellAddress(row: 2, column: 4)].isBlank)
+        #expect(changed.sheets[0][CellAddress(row: 0, column: 6)].value == .number(10))
+    }
+
+    @Test("Unsupported Power Query sources, formulas and occupied cells leave the workbook intact")
+    func queryGuards() throws {
+        let original = try XLSXReader.workbook(from: queryWorkbook())
+        var blocked = original
+        blocked.sheets[0][CellAddress(row: 2, column: 4)].value = .text("Other")
+        var formula = original
+        formula.sheets[0][CellAddress(row: 1, column: 4)] = Cell(value: .number(42), formula: "6*7")
+        let external = try XLSXReader.workbook(from: queryWorkbook(external: true))
+        var protected = original
+        protected.sheets[0].protection = SheetProtection()
+        var header = original
+        header.sheets[0][CellAddress(row: 0, column: 3)].value = .text("Manual")
+        for before in [blocked, formula, external, protected, header] {
+            var copy = before
+            #expect(throws: Workbook.QueryError.self) { try copy.refreshQueries() }
+            #expect(copy == before)
+        }
+    }
+
+    @Test("Local query steps support append, distinct, projection and typed sorting")
+    func querySteps() throws {
+        let query = """
+        section Section1;
+        shared T = Excel.CurrentWorkbook(){[Name="Sales"]}[Content];
+        shared Output = let
+          Both = Table.Combine({T, T}),
+          Unique = Table.Distinct(Both),
+          Project = Table.SelectColumns(Unique, {"Amount", "Region"}),
+          Sort = Table.Sort(Project, {"Amount", Order.Ascending}),
+          Top = Table.FirstN(Table.Skip(Sort, 1), 1)
+        in Top;
+        """
+        var program = try PowerQueryM(query) { _ in
+            QueryRows(columns: ["Region", "Amount"], rows: [[.text("A"), .number(5)], [.text("B"), .number(2)]])
+        }
+        let result = try program.evaluate("Output")
+        #expect(result.columns == ["Amount", "Region"])
+        #expect(result.rows == [[.number(5), .text("A")]])
+        let totals = """
+        section Section1;
+        shared Output = let
+          Source = Excel.CurrentWorkbook(){[Name="Sales"]}[Content],
+          Added = Table.AddColumn(Source, "Total", each [Price] * [Qty] + 1, type number),
+          Groups = Table.Group(Added, {"Region"}, {{"Sales", each List.Sum([Total]), type nullable number},
+              {"Count", each Table.RowCount(_), Int64.Type}})
+        in Groups;
+        """
+        var grouped = try PowerQueryM(totals) { _ in
+            QueryRows(columns: ["Region", "Qty", "Price"], rows: [
+                [.text("A"), .number(3), .number(4)], [.text("B"), .number(1), .number(6)],
+                [.text("A"), .number(4), .number(2)],
+            ])
+        }
+        #expect(try grouped.evaluate("Output").rows == [
+            [.text("A"), .number(22), .number(2)], [.text("B"), .number(7), .number(1)],
+        ])
+        var cyclic = try PowerQueryM("section Section1; shared A = B; shared B = A;") { _ in
+            throw Workbook.QueryError.unsupported
+        }
+        #expect(throws: Workbook.QueryError.self) { try cyclic.evaluate("A") }
+    }
+
     @Test("Data connections and the query tables that use them are kept")
     func connections() throws {
         let connections = """

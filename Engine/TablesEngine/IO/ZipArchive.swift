@@ -99,6 +99,23 @@ public enum ZipArchive {
         return result
     }
 
+    static func entry(_ name: String, in data: Data, limit: Int) throws -> Data {
+        let bytes = [UInt8](data)
+        guard var offset = locateCentralDirectory(bytes) else { throw ZipError.notAnArchive }
+        var found: DirectoryRecord?
+        while offset + 46 <= bytes.count, readUInt32(bytes, offset) == centralDirectorySignature {
+            let record = try directoryRecord(bytes, at: offset)
+            if record.name == name {
+                guard found == nil, record.flags & 1 == 0, record.uncompressedSize > 0,
+                      record.uncompressedSize <= limit else { throw ZipError.corruptEntry(name) }
+                found = record
+            }
+            offset += record.length
+        }
+        guard let record = found else { throw ZipError.corruptEntry(name) }
+        return try extract(bytes, record: record, exactSize: true)
+    }
+
     /// Everything one central directory record says about a single entry.
     private struct DirectoryRecord {
         var name: String
@@ -129,9 +146,9 @@ public enum ZipArchive {
             flags: readUInt16(bytes, offset + 8),
             method: readUInt16(bytes, offset + 10),
             crc: readUInt32(bytes, offset + 16),
-            compressedSize: Int(compressed),
-            uncompressedSize: Int(uncompressed),
-            localHeaderOffset: Int(localOffset),
+            compressedSize: Int(exactly: compressed) ?? -1,
+            uncompressedSize: Int(exactly: uncompressed) ?? -1,
+            localHeaderOffset: Int(exactly: localOffset) ?? -1,
             length: 46 + nameLength + extraLength + commentLength
         )
 
@@ -150,6 +167,8 @@ public enum ZipArchive {
                 record.localHeaderOffset = try readZip64Value(bytes, at: &cursor, name: name)
             }
         }
+        guard record.compressedSize >= 0, record.uncompressedSize >= 0, record.localHeaderOffset >= 0
+        else { throw ZipError.corruptEntry(name) }
         return record
     }
 
@@ -181,16 +200,16 @@ public enum ZipArchive {
         return Int(value)
     }
 
-    private static func extract(_ bytes: [UInt8], record: DirectoryRecord) throws -> Data {
+    private static func extract(_ bytes: [UInt8], record: DirectoryRecord, exactSize: Bool = false) throws -> Data {
         let name = record.name
-        guard record.localHeaderOffset >= 0, record.localHeaderOffset + 30 <= bytes.count,
+        guard record.localHeaderOffset >= 0, record.localHeaderOffset <= bytes.count - 30,
               readUInt32(bytes, record.localHeaderOffset) == localHeaderSignature else {
             throw ZipError.corruptEntry(name)
         }
         let nameLength = Int(readUInt16(bytes, record.localHeaderOffset + 26))
         let extraLength = Int(readUInt16(bytes, record.localHeaderOffset + 28))
         let start = record.localHeaderOffset + 30 + nameLength + extraLength
-        guard record.compressedSize >= 0, start + record.compressedSize <= bytes.count else {
+        guard record.compressedSize >= 0, record.compressedSize <= bytes.count - start else {
             throw ZipError.corruptEntry(name)
         }
         let payload = Data(bytes[start..<(start + record.compressedSize)])
@@ -205,6 +224,11 @@ public enum ZipArchive {
             // zero size with a real CRC means the writer just omitted the size.
             if record.uncompressedSize == 0, record.crc == 0 {
                 content = Data()
+            } else if exactSize {
+                guard let inflated = decode(payload, into: record.uncompressedSize + 1) else {
+                    throw ZipError.decompressionFailed(name)
+                }
+                content = inflated
             } else if let inflated = inflate(payload, expectedSize: record.uncompressedSize) {
                 content = inflated
             } else {
@@ -216,7 +240,7 @@ public enum ZipArchive {
 
         // The CRC is the only thing that catches a stream which merely stopped
         // early: a truncated DEFLATE body still decodes, just to fewer bytes.
-        guard crc32(content) == record.crc else { throw ZipError.corruptEntry(name) }
+        guard (!exactSize || content.count == record.uncompressedSize), crc32(content) == record.crc else { throw ZipError.corruptEntry(name) }
         return content
     }
 
@@ -234,7 +258,7 @@ public enum ZipArchive {
                 let start = readUInt32(bytes, offset + 16)
                 // A saturated offset with no usable ZIP64 record behind it is a lie.
                 guard start != zip64Placeholder else { return nil }
-                return Int(start)
+                return offsetWithin(bytes, UInt64(start))
             }
             offset -= 1
         }

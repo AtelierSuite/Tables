@@ -2171,6 +2171,76 @@
         }
       }
     },
+    "Query.Unsupported" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This workbook uses a query or data source that Tables can’t refresh. Existing results were kept."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このブックには、Tables で更新できないクエリまたはデータソースがあります。既存の結果は保持されました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tables에서 새로 고칠 수 없는 쿼리 또는 데이터 원본이 있습니다. 기존 결과를 유지했습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此工作簿包含 Tables 无法刷新的查询或数据源。已保留原有结果。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此活頁簿使用 Tables 無法重新整理的查詢或資料來源。已保留原有結果。"
+          }
+        }
+      }
+    },
+    "Query.Conflict" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refreshing would overwrite other data or protected cells. Existing results were kept."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新すると他のデータや保護されたセルが上書きされます。既存の結果は保持されました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새로 고치면 다른 데이터나 보호된 셀이 덮어써집니다. 기존 결과를 유지했습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刷新将覆盖其他数据或受保护的单元格。已保留原有结果。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新整理會覆寫其他資料或受保護的儲存格。已保留原有結果。"
+          }
+        }
+      }
+    },
     "LinkRefresh.Unmatched" : {
       "extractionState" : "manual",
       "localizations" : {
