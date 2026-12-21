@@ -120,6 +120,9 @@ public enum NumbersWriter {
         if let violation = NumbersEditPolicy.violation(in: workbook, source: source) { throw violation }
 
         var patch = Patch(archive: source.archive)
+        for sheet in source.imported.sheets {
+            for thread in sheet.comments.values { patch.commentIDs.formUnion(thread.entries.map(\.id)) }
+        }
         let sheetNames = NumbersSource.sheetNames(of: workbook, tables: source.tables)
         let hasEdits = workbook.sheets != source.imported.sheets
         let calculator = CalculationEngine(workbook: workbook)
@@ -214,6 +217,9 @@ private struct Patch {
     private(set) var changedValues = false
     /// How many more cells hold formulas than did.
     private(set) var formulaCountChange = 0
+    var removedComments = Set<UInt64>()
+    var commentAuthors: [String: UInt64] = [:]
+    var commentIDs = Set<String>()
     private var nextIdentifier: UInt64
 
     init(archive: IWAArchive) {
@@ -604,7 +610,7 @@ private struct Patch {
             guard changesByPath[entry.path] != nil || additions[entry.path] != nil else { return entry }
             let data = archive.data(
                 for: entry.path, changing: changesByPath[entry.path] ?? [:],
-                adding: additions[entry.path] ?? [], references: references
+                adding: additions[entry.path] ?? [], references: references, removing: removedComments
             )
             return (entry.path, data)
         }
@@ -668,6 +674,10 @@ private struct TableWriter {
                 strings: &strings, formulas: &formulas, numberFormats: &numberFormats, formatting: &formatting, patch: &patch
             )
             changedCells.updateValue(updated, forKey: address)
+        }
+        try writeComments(store: store, patch: &patch) { address, key in
+            let bytes = changedCells[address].map { $0.map { $0[...] } } ?? table.storage[address]
+            changedCells.updateValue(settingComment(key, on: bytes), forKey: address)
         }
         if !changedCells.isEmpty { patch.noteChangedValues() }
 
@@ -1053,6 +1063,9 @@ private extension TableWriter {
                 patch: &patch, keepingFormula: false
             )
             cells[address] = updated.map { $0[...] }
+        }
+        try writeComments(store: store, patch: &patch, moves: moves) { address, key in
+            cells[address] = settingComment(key, on: cells[address]).map { $0[...] }
         }
         patch.noteChangedValues()
 
@@ -1889,5 +1902,127 @@ private struct FormulaTable {
         list.set(3, messages: entries)
         list.set(2, uint: UInt64(nextKey))
         try patch.change(identifier, to: list)
+    }
+}
+
+private extension Patch {
+    mutating func commentAuthor(_ name: String) throws -> UInt64 {
+        if let id = commentAuthors[name] { return id }
+        guard let manager = archive.identifiers(ofType: NumbersComments.authorStorage).first,
+              var storage = self[manager] else { throw NumbersEditPolicy.Violation.structure }
+        for reference in storage.messages(1) {
+            if let id = reference.uint(1), archive[id]?.message.string(1) == name {
+                commentAuthors[name] = id
+                return id
+            }
+        }
+        var author = ProtobufMessage(), color = ProtobufMessage()
+        color.set(1, uint: 1)
+        color.set(3, float: 0.35)
+        color.set(4, float: 0.64)
+        color.set(5, float: 0.92)
+        color.set(6, float: 1)
+        color.set(12, uint: 1)
+        author.set(1, bytes: Array(name.utf8))
+        author.set(2, message: color)
+        author.set(4, bool: false)
+        guard let id = addObject(author, type: NumbersComments.author, alongside: manager) else {
+            throw NumbersEditPolicy.Violation.structure
+        }
+        storage.append(1, message: NumbersComments.reference(id))
+        try change(manager, to: storage)
+        commentAuthors[name] = id
+        return id
+    }
+
+    mutating func addComment(_ entry: CellComment.Entry, in list: UInt64, replies: [UInt64] = []) throws -> UInt64 {
+        let author = try commentAuthor(entry.author)
+        var message = ProtobufMessage()
+        message.set(1, bytes: Array(entry.text.utf8))
+        if let date = entry.date {
+            var timestamp = ProtobufMessage()
+            timestamp.set(1, [.fixed64(date.timeIntervalSinceReferenceDate.bitPattern)])
+            message.set(2, message: timestamp)
+        }
+        message.set(3, message: NumbersComments.reference(author))
+        message.set(4, messages: replies.map(NumbersComments.reference))
+        let unique = commentIDs.insert(entry.id).inserted ? entry.id : CellComment.newIdentifier()
+        message.set(5, message: NumbersComments.uuid(unique))
+        guard let id = addObject(message, type: NumbersComments.comment, alongside: list) else {
+            throw NumbersEditPolicy.Violation.structure
+        }
+        addReference(from: id, to: author)
+        for reply in replies { addReference(from: id, to: reply) }
+        return id
+    }
+}
+
+private extension TableWriter {
+    func writeComments(
+        store: ProtobufMessage, patch: inout Patch, moves: Moves? = nil,
+        update: (CellAddress, UInt32?) -> Void
+    ) throws {
+        guard sheet.comments != imported.comments || moves != nil && !imported.comments.isEmpty else { return }
+        let failure = NumbersEditPolicy.Violation.structure
+        guard let listID = store.message(19)?.uint(1), var list = patch[listID] else { throw failure }
+        var items = list.messages(3)
+        let highest = items.compactMap { $0.uint(1) }.max() ?? 0
+        guard highest < UInt64(UInt32.max) else { throw failure }
+        var next = max(list.uint(2) ?? 1, highest + 1)
+        var pending = sheet.comments
+        var deleted = Set<UInt64>()
+        for (address, old) in imported.comments {
+            guard let bytes = table.storage[address], let key = NumbersCellStorage(bytes)?.key(of: NumbersComments.field),
+                  let item = items.first(where: { $0.uint(1) == key }),
+                  let id = item.message(10)?.uint(1), var message = patch[id] else { throw failure }
+            let current: CellAddress?
+            if let moves {
+                if let row = moves.rowNow[address.row], let column = moves.columnNow[address.column] {
+                    current = CellAddress(row: row, column: column)
+                } else { current = nil }
+            } else { current = address }
+            if let current, let thread = pending[current], thread.entries.starts(with: old.entries) {
+                pending[current] = nil
+                if thread == old { continue }
+                for entry in thread.entries.dropFirst(old.entries.count) {
+                    let reply = try patch.addComment(entry, in: listID)
+                    message.append(4, message: NumbersComments.reference(reply))
+                    patch.addReference(from: id, to: reply)
+                }
+                try patch.change(id, to: message)
+                continue
+            }
+            if let current { update(current, nil) }
+            deleted.insert(key)
+            patch.removedComments.insert(id)
+            patch.removedComments.formUnion(message.messages(4).compactMap { $0.uint(1) })
+        }
+        items.removeAll { deleted.contains($0.uint(1) ?? 0) }
+        for address in pending.keys.sorted() {
+            guard let thread = pending[address], let first = thread.entries.first,
+                  let key = UInt32(exactly: next) else { throw failure }
+            var replies: [UInt64] = []
+            for entry in thread.entries.dropFirst() { replies.append(try patch.addComment(entry, in: listID)) }
+            let root = try patch.addComment(first, in: listID, replies: replies)
+            patch.addReference(from: listID, to: root)
+            var item = ProtobufMessage()
+            item.set(1, uint: next)
+            item.set(2, uint: 1)
+            item.set(10, message: NumbersComments.reference(root))
+            items.append(item)
+            next += 1
+            update(address, key)
+        }
+        if !pending.isEmpty || !deleted.isEmpty {
+            list.set(2, uint: next)
+            list.set(3, messages: items)
+            try patch.change(listID, to: list)
+        }
+    }
+
+    func settingComment(_ key: UInt32?, on bytes: ArraySlice<UInt8>?) -> [UInt8]? {
+        var storage = bytes.flatMap(NumbersCellStorage.init) ?? NumbersCellStorage(type: 0)
+        storage.setKey(key, of: NumbersComments.field)
+        return storage.isBare ? nil : storage.encoded
     }
 }

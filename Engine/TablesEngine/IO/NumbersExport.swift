@@ -43,6 +43,7 @@ extension NumbersWriter {
             target.hiddenRows = sheet.hiddenRows
             target.hiddenColumns = sheet.hiddenColumns
             target.mergedRanges = sheet.mergedRanges
+            target.comments = sheet.comments.mapValues { CellComment(kind: .thread, entries: $0.entries) }
             for (address, cell) in sheet.cells {
                 var result = Cell(value: cell.value, style: cell.style)
                 if let formula = cell.formula {

@@ -181,12 +181,24 @@ public enum NumbersEditPolicy {
             }
             guard sheet.isHidden == previous.isHidden, sheet.kind == previous.kind,
                   sheet.tabColorHex == previous.tabColorHex,
-                  sheet.charts == previous.charts, sheet.comments == previous.comments,
+                  sheet.charts == previous.charts,
                   sheet.formControls == previous.formControls else { return .structure }
             if sheet.columnCount > previous.columnCount, sheet.columnCount > maximumColumnCount { return .structure }
             guard let table = source.tables[sheet.id], let imported = source.imported[sheet.id] else { continue }
             if let violation = unmergedViolation(sheet, from: previous, table: table, source: source) { return violation }
 
+            if sheet.comments != previous.comments {
+                guard source.allowsComments(in: sheet.id) else { return .structure }
+                for (address, comment) in sheet.comments where previous.comments[address] != comment {
+                    guard sheet.contains(address), comment.kind == .thread, !comment.isResolved, !comment.isAlwaysVisible,
+                          !comment.entries.isEmpty else { return .structure }
+                    if let file = fileAddress(of: address, in: sheet), let bytes = table.storage[file] {
+                        guard let cell = NumbersCellStorage(bytes),
+                              cell.key(of: NumbersComments.field) == nil || imported.comments[file] != nil
+                        else { return .protectedCell }
+                    }
+                }
+            }
             let moved = sheet.origins?.hasMoved ?? false
             if moved || previous.origins?.hasMoved ?? false {
                 if !canMoveCells(in: table, imported: imported, source: source) { return .movingCells }

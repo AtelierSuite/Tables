@@ -667,6 +667,7 @@ private struct TableReader {
         guard let store = table.message(4) else { return }
         let strings = Self.dataList(store.message(4), in: archive) { $0.string(3) ?? "" }
         let richText = Self.dataList(store.message(17), in: archive) { Self.text(ofRichTextPayload: $0.message(9), in: archive) }
+        let comments = Self.dataList(store.message(19), in: archive) { NumbersComments.read($0, archive: archive) }
         let formulaNodes = Self.dataList(store.message(6), in: archive) { $0.message(5)?.message(1)?.messages(1) ?? [] }
         let styles = Self.dataList(store.message(5), in: archive) { $0.message(4)?.uint(1) }
         let ruleSets = Self.dataList(store.message(TableStoreField.ruleSets), in: archive) { $0.message(4)?.uint(1) }
@@ -699,6 +700,9 @@ private struct TableReader {
                     let parsed = NumbersCellStorage(bytes)
                     // A cell that can't be taken apart can't be rewritten
                     // either; guarding it like a formula keeps it as it is.
+                    if let key = parsed?.key(of: NumbersComments.field), worksheet.contains(address) {
+                        worksheet.comments[address] = comments[key] ?? nil
+                    }
                     if parsed?.hasFormula ?? true { protectedCells.insert(address) }
                     if let key = parsed?.formulaKey, let nodes = formulaNodes[key] { formulas[address] = nodes }
                     if parsed?.type == NumbersCellStorage.CellType.richText { hasRichText = true }

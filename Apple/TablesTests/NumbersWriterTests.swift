@@ -7,6 +7,118 @@ import Testing
 
 @Suite("Numbers saving")
 struct NumbersWriterTests {
+    @Test("Numbers preserves threads on blank cells and removes deleted messages")
+    func commentRoundTrip() throws {
+        let a = CellAddress(row: 0, column: 0), b = CellAddress(row: 1, column: 1)
+        let c = CellAddress(row: 2, column: 2)
+        var sheet = Worksheet(name: "Feedback")
+        sheet[a] = Cell(value: .number(7))
+        sheet.comments[a] = .thread(author: "Ada", text: "Question")
+        sheet.comments[b] = .note(author: "Lin", text: "Remove this")
+        let data = try NumbersWriter.exportWorkbook(Workbook(sheets: [sheet]))
+        let (book, source) = try NumbersReader.document(from: data)
+        #expect(source.allowsComments(in: book.sheets[0].id))
+        #expect(book.sheets[0].comments[a] == sheet.comments[a])
+        #expect(book.sheets[0].comments[b]?.kind == .thread)
+        #expect(book.sheets[0].comments[b]?.text == "Remove this")
+        var edited = book
+        let reply = CellComment.Entry(author: "Lin", text: "答え", date: Date(timeIntervalSinceReferenceDate: 23.25))
+        edited.sheets[0].comments[a]?.entries.append(reply)
+        edited.sheets[0].comments[b] = nil
+        edited.sheets[0].comments[c] = .thread(author: "Ada", text: "Blank cell")
+        edited.sheets[0][a].value = .number(12)
+        let updated = try save(edited, source)
+        let (again, next) = try NumbersReader.document(from: updated)
+        #expect(again.sheets[0].comments == edited.sheets[0].comments)
+        #expect(again.sheets[0][a].value == .number(12))
+        #expect(again.sheets[0][c].value.isEmpty)
+        #expect(next.archive.identifiers(ofType: 212).count == 2)
+        let messages = next.archive.identifiers(ofType: 3056)
+        #expect(messages.count == 3)
+        #expect(!messages.contains { next.archive[$0]?.message.string(1) == "Remove this" })
+        let table = try #require(next.tables.values.first)
+        let reference = try #require(next.archive[table.modelIdentifier]?.message.message(4)?.message(19))
+        let list = try #require(next.archive[reference])
+        #expect(list.message.messages(3).count == 2)
+        var deleted = again
+        deleted.sheets[0].comments.removeAll()
+        let empty = try NumbersReader.document(from: save(deleted, next))
+        #expect(empty.workbook.sheets[0].comments.isEmpty)
+        #expect(empty.source.archive.identifiers(ofType: 3056).isEmpty)
+        #expect(empty.workbook.sheets[0][a].value == .number(12))
+    }
+
+    @Test("Copied comment threads have independent identifiers")
+    func copiedComments() throws {
+        let first = CellAddress(row: 0, column: 0), second = CellAddress(row: 1, column: 0)
+        var sheet = Worksheet(name: "Notes")
+        sheet.comments[first] = .thread(author: "A", text: "Copy")
+        let data = try NumbersWriter.exportWorkbook(Workbook(sheets: [sheet]))
+        let original = try NumbersReader.document(from: data)
+        var copy = original.workbook
+        copy.sheets[0].comments[second] = copy.sheets[0].comments[first]
+        let saved = try NumbersReader.workbook(from: save(copy, original.source))
+        let comments = saved.sheets[0].comments
+        #expect(comments[first]?.entries.first?.id != comments[second]?.entries.first?.id)
+        #expect(comments[second]?.text == "Copy")
+    }
+
+    @Test("Shared or incomplete comment records remain readable without allowing destructive edits")
+    func guardedComments() throws {
+        var sheet = Worksheet(name: "Feedback")
+        let address = CellAddress(row: 1, column: 1)
+        sheet.comments[address] = .thread(author: "A", text: "Keep")
+        let data = try NumbersWriter.exportWorkbook(Workbook(sheets: [sheet]))
+        let original = try NumbersReader.document(from: data)
+        let archive = original.source.archive
+        let table = try #require(original.source.tables.values.first)
+        let id = try #require(archive[table.modelIdentifier]?.message.message(4)?.message(19)?.uint(1))
+        let list = try #require(archive[id])
+        let item = try #require(list.message.messages(3).first)
+        for count in [2, 0] {
+            var changed = list.message, entry = item
+            entry.set(2, uint: UInt64(count))
+            changed.set(3, messages: [entry])
+            var entries = original.source.entries
+            let index = try #require(entries.firstIndex { $0.path == list.path })
+            entries[index].data = archive.data(for: list.path, changing: [id: changed])
+            let doc = try NumbersReader.document(entries: entries, layout: .singleFile)
+            #expect(!doc.source.allowsComments(in: doc.workbook.sheets[0].id))
+            #expect(doc.workbook.sheets[0].comments[address]?.text == "Keep")
+            var copy = doc.workbook
+            copy.sheets[0].comments[address] = nil
+            #expect(NumbersEditPolicy.violation(in: copy, source: doc.source) == .structure)
+            copy = doc.workbook
+            copy.sheets[0][address] = Cell(value: .number(17))
+            let saved = try NumbersReader.document(from: save(copy, doc.source))
+            #expect(saved.workbook.sheets[0].comments[address]?.text == "Keep")
+            #expect(saved.workbook.sheets[0][address].value == .number(17))
+        }
+    }
+
+    @Test("Numbers moves threads with rows and rejects unrepresentable comment states")
+    func moveComments() throws {
+        var sheet = Worksheet(name: "Changes")
+        let b = CellAddress(row: 3, column: 1), after = CellAddress(row: 4, column: 1)
+        sheet.comments[b] = .thread(author: "A", text: "Follow")
+        let data = try NumbersWriter.exportWorkbook(Workbook(sheets: [sheet]))
+        let (book, source) = try NumbersReader.document(from: data)
+        var copy = book
+        copy.sheets[0].comments[b]?.isResolved = true
+        #expect(NumbersEditPolicy.violation(in: copy, source: source) == .structure)
+        copy = book
+        copy.sheets[0].insertRows(1, at: 2)
+        copy.sheets[0].comments[after]?.entries.append(.init(author: "B", text: "Moved"))
+        let moved = try NumbersReader.document(from: save(copy, source))
+        #expect(moved.workbook.sheets[0].comments[after]?.entries.map(\.text) == ["Follow", "Moved"])
+        #expect(moved.workbook.sheets[0].comments.count == 1)
+        copy = moved.workbook
+        copy.sheets[0].removeRows(4...4)
+        let deleted = try NumbersReader.document(from: save(copy, moved.source))
+        #expect(deleted.workbook.sheets[0].comments.isEmpty)
+        #expect(deleted.source.archive.identifiers(ofType: 3056).isEmpty)
+    }
+
     @Test("Workbook export assigns independent owners to every Numbers table")
     func exportWorkbook() throws {
         let first = CellAddress(row: 0, column: 0)
