@@ -889,6 +889,7 @@ export async function showPivotTable(app) {
             `${html.popup(`area${index}`, entry.name, entry.formula ? areas.slice(0, 1) : areas, entry.area)} ${html.button("Σ", `data-add="${index}" title="${escapeHTML(t("Pivot.AddValue"))}" aria-label="${escapeHTML(t("Pivot.AddValue"))}"`)}`)).join("")}</div>
         </fieldset>
         <fieldset class="ds-group-box"><legend class="ds-group-box__title">${escapeHTML(t("Pivot.Area.Values"))}</legend>
+          ${html.check("valuesOnRows", t("Pivot.ValuesOnRows"), pivot.valuesOnRows)}
           <div class="ds-form" data-values></div>
         </fieldset>
         ${pivot.fields.map((entry, index) => (entry.items.length ? `
@@ -955,6 +956,7 @@ export async function showPivotTable(app) {
     app.engine.call("pivotApply", {
       id: pivot.id, rows: ordered("rows"), columns: ordered("columns"), filters: ordered("filters"),
       values: values.map((value) => ({ field: value.field, from: value.from ?? null, aggregation: value.aggregation || null, share: value.share || null })),
+      valuesOnRows: field("valuesOnRows").checked,
       rowTotals: field("rowTotals").checked, columnTotals: field("columnTotals").checked, hidden, slicers,
       newSlicers: checked("newSlicer"),
     }).then(close, fail(app));

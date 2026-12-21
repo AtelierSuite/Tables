@@ -290,6 +290,27 @@ test("charts the selection, reads the chart's data back and keeps it through a s
   assert.equal(engine.call({ cmd: "addChart", kind: "pie" }).response.ok, false);
 });
 
+test("keeps PivotTable values on rows through layout edits and a save", () => {
+  call("new", { name: "Pivot.xlsx" });
+  const rows = [["Region", "Amount"], ["East", "10"], ["West", "5"], ["East", "7"]];
+  rows.forEach((pair, row) => pair.forEach((text, column) => call("commit", { row, column, text })));
+  call("select", { row: 0, column: 0 });
+  const { result: pivot } = call("pivotBegin");
+  const values = [{ field: 1, aggregation: "sum" }, { field: 1, aggregation: "count" }];
+  const layout = { id: pivot.id, rows: [0], columns: [], filters: [], values };
+  call("pivotApply", { ...layout, valuesOnRows: true });
+  call("pivotApply", { ...layout, rowTotals: false });
+  const { payload } = call("save", { format: "xlsx" });
+  const { result } = call("open", { name: "Pivot.xlsx" }, payload);
+  call("selectSheet", { id: result.sheets[1].id });
+  call("select", { row: 2, column: 0 });
+  const again = call("pivotBegin").result;
+  assert.equal(again.valuesOnRows, true);
+  assert.equal(again.rowTotals, false);
+  const cells = call("cellTexts").result.rows;
+  assert.deepEqual(cells.slice(3, 7).map((r) => r.texts[2]), ["17", "2", "5", "1"]);
+});
+
 test("exports editable Numbers cells without replacing the open workbook", () => {
   call("new", { name: "Cost.xlsx" });
   call("commit", { row: 0, column: 0, text: "21" });

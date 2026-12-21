@@ -474,7 +474,7 @@ struct PivotTableTests {
         var workbook = try read()
         let id = workbook.pivotTables[0].id
         try workbook.updatePivotTable(id) { pivot in
-            pivot.rowFields.append(PivotTable.valuesField)
+            pivot.valuesOnRows = true
             var count = PivotDataField(name: "Count", field: 2, aggregation: .count)
             count.share = .ofRow
             pivot.dataFields.append(count)
@@ -486,6 +486,10 @@ struct PivotTableTests {
         let again = try XLSXReader.workbook(from: entries)
         let pivot = again.pivotTables[0]
         #expect(pivot.rowFields == [0, PivotTable.valuesField])
+        var moved = pivot
+        moved.valuesOnRows = false
+        #expect(moved.rowFields == [0])
+        #expect(moved.columnFields == [1, PivotTable.valuesField])
         #expect(pivot.columnFields == [1])
         let cells = try grid(again, pivot.location)
         #expect(cells[2] == [.text("East"), .text("Sum of Amount"), .number(14), .number(5), .number(19)])

@@ -274,6 +274,16 @@ public struct PivotTable: Hashable, Sendable, Identifiable {
 
     /// Stands in `rowFields` or `columnFields` for the value fields.
     public static let valuesField = -2
+
+    public var valuesOnRows: Bool {
+        get { rowFields.contains(Self.valuesField) }
+        set {
+            rowFields.removeAll { $0 == Self.valuesField }
+            columnFields.removeAll { $0 == Self.valuesField }
+            if newValue && !dataFields.isEmpty { rowFields.append(Self.valuesField) }
+            normalizeAreas()
+        }
+    }
     public static let blankCaption = "(blank)"
 
     /// The cells the filters take, above the PivotTable, if it has any.

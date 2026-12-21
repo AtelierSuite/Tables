@@ -177,6 +177,13 @@ struct PivotTablePanel: View {
 
     private var valuesSection: some View {
         Section("Pivot.Area.Values") {
+            if !pivot.dataFields.isEmpty {
+                Toggle("Pivot.ValuesOnRows", isOn: Binding(
+                    get: { pivot.valuesOnRows },
+                    set: { value in mutate { $0.valuesOnRows = value } }
+                ))
+                .accessibilityIdentifier("pivotValuesOnRows")
+            }
             ForEach(pivot.dataFields.indices, id: \.self) { index in
                 if pivot.dataFields.indices.contains(index) {
                     let data = pivot.dataFields[index]
