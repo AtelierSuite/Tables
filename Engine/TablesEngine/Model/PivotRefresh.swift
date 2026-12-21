@@ -585,17 +585,23 @@ extension Workbook {
         guard let pivot = pivotTable(id), let at = pivotCaches.firstIndex(where: { $0.cacheID == pivot.cacheID })
         else { throw PivotRefreshError.missing }
         var copy = self
-        for other in pivotTables where other.cacheID == pivot.cacheID {
-            if let blocker = other.blocker(in: pivotCaches[at]) { throw blocker }
-        }
-        try copy.readPivotSource(cacheAt: at)
-        for index in copy.pivotTables.indices where copy.pivotTables[index].cacheID == pivot.cacheID {
-            try copy.applySlicers(toPivotAt: index, cacheAt: at)
-            try copy.layOutPivotTable(at: index, rewritesFilters: copy.pivotTables[index].hasChangedLayout)
-        }
-        try copy.writePivotCacheParts(at: at)
+        try copy.refreshPivotCache(at: at)
         copy.recalculate()
         self = copy
+    }
+
+    mutating func refreshPivotCache(at: Int, linkedWorkbook: Workbook? = nil) throws {
+        let cacheID = pivotCaches[at].cacheID
+        for other in pivotTables where other.cacheID == cacheID {
+            if let blocker = other.blocker(in: pivotCaches[at]) { throw blocker }
+        }
+        try readPivotSource(cacheAt: at, linkedWorkbook: linkedWorkbook)
+        for index in pivotTables.indices where pivotTables[index].cacheID == cacheID {
+            try applySlicers(toPivotAt: index, cacheAt: at)
+            try layOutPivotTable(at: index, rewritesFilters: pivotTables[index].hasChangedLayout,
+                                linkedWorkbook: linkedWorkbook)
+        }
+        try writePivotCacheParts(at: at)
     }
 
     public mutating func refreshChangedPivotSources(from old: Workbook) throws {
@@ -699,13 +705,15 @@ extension Workbook {
 
     /// Reads the source's rows into the cache, matching its columns to the
     /// cache's fields by their headings.
-    mutating func readPivotSource(cacheAt at: Int) throws {
+    mutating func readPivotSource(cacheAt at: Int, linkedWorkbook: Workbook? = nil) throws {
         let cache = pivotCaches[at]
         guard case .worksheet = cache.source else { throw PivotRefreshError.externalSource }
-        guard let source = pivotSourceRange(of: cache), let sheet = self[source.sheetID] else {
+        let input = linkedWorkbook ?? self
+        guard let source = input.pivotSourceRange(of: cache), let sheet = input[source.sheetID] else {
             throw PivotRefreshError.sourceNotFound
         }
         let range = source.range
+        if linkedWorkbook != nil, range.cellCount > 1_048_576 { throw Workbook.LinkError.unsupported }
         var headings: [String] = []
         for column in range.columnRange {
             let heading = sheet[CellAddress(row: range.start.row, column: column)].value.stringValue
@@ -884,7 +892,9 @@ extension Workbook {
     }
 
     /// Works one PivotTable out and puts it on its sheet and into its part.
-    mutating func layOutPivotTable(at index: Int, rewritesFilters: Bool, previous: PivotTable? = nil) throws {
+    mutating func layOutPivotTable(
+        at index: Int, rewritesFilters: Bool, previous: PivotTable? = nil, linkedWorkbook: Workbook? = nil
+    ) throws {
         guard let at = pivotCaches.firstIndex(where: { $0.cacheID == pivotTables[index].cacheID }),
               let sheetIndex = self.index(of: pivotTables[index].sheetID) else { throw PivotRefreshError.missing }
         pivotTables[index].normalizeAreas()
@@ -954,7 +964,7 @@ extension Workbook {
         let firstData = CellAddress(
             row: old.location.start.row + old.firstDataRow, column: old.location.start.column + old.firstDataColumn)
         let template = old.location.contains(firstData) ? sheet[firstData].style : nil
-        let dateFormat = pivotDateFormats(of: cache)
+        let dateFormat = (linkedWorkbook ?? self).pivotDateFormats(of: cache)
         for range in cleared {
             for address in sheet.storedAddresses(in: range) {
                 var cell = sheet[address]

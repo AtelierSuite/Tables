@@ -25,7 +25,7 @@ struct ExternalFormula {
 struct ExternalWorkbook {
     typealias Values = [String: [CellAddress: CellValue]]
     let path: String
-    let fileName: String
+    let target: String
     let root: XMLElement
     let book: XMLElement
     let names: [String]
@@ -40,11 +40,11 @@ struct ExternalWorkbook {
               let link = Parts.relationships(in: package.parts[Parts.relationshipsPath(for: path)]).first(where: {
                   $0.id == id && $0.type.hasSuffix("/externalLinkPath") && $0.targetMode == "External"
               }),
-              let last = link.target.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last else { return nil }
+              !link.target.isEmpty else { return nil }
         self.path = path
         self.root = root
         self.book = book
-        fileName = String(last).removingPercentEncoding ?? String(last)
+        target = link.target
         prefix = "[\(index + 1)]"
         names = sheets.compactMap { $0.attribute("val") }
         guard names.count == sheets.count, Set(names.map { $0.lowercased() }).count == names.count else { return nil }
@@ -162,27 +162,74 @@ struct ExternalWorkbook {
 }
 
 extension Workbook {
-    public enum LinkError: LocalizedError {
-        case unmatched, unsupported
+    public enum LinkError: LocalizedError, Equatable {
+        case unmatched, unsupported, pivot(PivotRefreshError)
         public var errorDescription: String? {
             switch self {
+            case .pivot(let error): return error.message
             case .unmatched: return String(localized: "LinkRefresh.Unmatched", bundle: .engine)
             case .unsupported: return String(localized: "LinkRefresh.Unsupported", bundle: .engine)
             }
         }
     }
 
-    public var hasWorkbookLinks: Bool { !preservedPackage.externalLinkPaths.isEmpty }
+    private struct LinkedPivot {
+        let index: Int
+        let target: String
+        let source: PivotSource
+    }
+
+    private var linkedPivots: [LinkedPivot] {
+        typealias Parts = XLSXReader.PackagePreservation
+        return pivotCaches.indices.compactMap { index in
+            let cache = pivotCaches[index]
+            guard case .other("worksheet") = cache.source,
+                  pivotTables.contains(where: { $0.cacheID == cache.cacheID }),
+                  let xml = preservedPackage.parts[cache.partPath], let root = try? XMLLite.parse(xml),
+                  let sheet = root.firstDescendant(atPath: "cacheSource/worksheetSource"),
+                  let id = sheet.attribute("id"),
+                  let link = Parts.relationships(in: preservedPackage.parts[Parts.relationshipsPath(for: cache.partPath)])
+                    .first(where: { $0.id == id && $0.targetMode == "External" }) else { return nil }
+            let source = PivotSource.worksheet(sheet: sheet.attribute("sheet"), reference: sheet.attribute("ref"),
+                                                name: sheet.attribute("name"))
+            return LinkedPivot(index: index, target: link.target, source: source)
+        }
+    }
+
+    public var hasWorkbookLinks: Bool { !preservedPackage.externalLinkPaths.isEmpty || !linkedPivots.isEmpty }
 
     public mutating func refreshLink(fileName: String, data: Data) throws {
+        func matches(_ target: String) -> Bool {
+            guard let last = target.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last else { return false }
+            let name = String(last).removingPercentEncoding ?? String(last)
+            return name.lowercased() == fileName.lowercased()
+        }
         let links = preservedPackage.externalLinkPaths.indices.compactMap { ExternalWorkbook(preservedPackage, index: $0) }
-            .filter { $0.fileName.lowercased() == fileName.lowercased() }
-        guard links.count == 1, let link = links.first else { throw LinkError.unmatched }
+            .filter { matches($0.target) }
+        let pivots = linkedPivots.filter { matches($0.target) }
+        guard Set(links.map(\.target) + pivots.map(\.target)).count == 1 else { throw LinkError.unmatched }
         let source = try WorkbookImport.open(data).workbook
-        let formulas = sheets.flatMap { $0.cells.values.compactMap(\.formula) } + definedNames.map(\.formula)
-        let updated = try link.updated(from: source, formulas: formulas)
-        preservedPackage.parts[link.path] = updated
-        calculationMemo = CalculationMemoBox()
-        recalculate()
+        var copy = self
+        if !links.isEmpty {
+            let formulas = sheets.flatMap { $0.cells.values.compactMap(\.formula) } + definedNames.map(\.formula)
+            for link in links {
+                copy.preservedPackage.parts[link.path] = try link.updated(from: source, formulas: formulas)
+            }
+        }
+        for pivot in pivots {
+            let cache = pivotCaches[pivot.index]
+            guard !pivotTables.contains(where: { $0.cacheID == cache.cacheID && self[$0.sheetID]?.isProtected == true })
+            else { throw LinkError.unsupported }
+            copy.pivotCaches[pivot.index].source = pivot.source
+            do {
+                try copy.refreshPivotCache(at: pivot.index, linkedWorkbook: source)
+            } catch let error as PivotRefreshError {
+                throw LinkError.pivot(error)
+            }
+            copy.pivotCaches[pivot.index].source = cache.source
+        }
+        copy.calculationMemo = CalculationMemoBox()
+        copy.recalculate()
+        self = copy
     }
 }

@@ -645,6 +645,46 @@ struct PivotTableTests {
 
     // MARK: - Refreshing
 
+    @Test("Refreshing a linked PivotTable reads the selected file and retains its external relationship")
+    func refreshLinkedPivot() throws {
+        let definition = "xl/pivotCache/pivotCacheDefinition1.xml"
+        let rels = "xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels"
+        var parts = try ZipArchive.orderedEntries(in: PivotFixture.data(withSlicer: false))
+        for i in parts.indices where parts[i].path == definition || parts[i].path == rels {
+            var xml = String(decoding: parts[i].data, as: UTF8.self)
+            xml = xml.replacingOccurrences(of: "<worksheetSource ", with: "<worksheetSource r:id=\"external\" ")
+            xml = xml.replacingOccurrences(of: "</Relationships>", with:
+                "<Relationship Id=\"external\" Type=\"\(PivotFixture.rel)/externalLinkPath\""
+                + " Target=\"../Sales.xlsx\" TargetMode=\"External\"/></Relationships>")
+            parts[i].data = Data(xml.utf8)
+        }
+        let data = try ZipArchive.archive(entries: parts)
+        var book = try XLSXReader.workbook(from: data)
+        var sales = try read(withSlicer: false)
+        try setAmount(&sales, row: 1, 100)
+        let source = try XLSXWriter.data(from: sales)
+        #expect(book.hasWorkbookLinks)
+        let before = book
+        #expect(throws: Workbook.LinkError.unmatched) {
+            try book.refreshLink(fileName: "Other.xlsx", data: source)
+        }
+        #expect(throws: Workbook.LinkError.pivot(.sourceNotFound)) {
+            try book.refreshLink(fileName: "Sales.xlsx", data: XLSXWriter.data(from: Workbook()))
+        }
+        #expect(book == before)
+        try book.refreshLink(fileName: "Sales.xlsx", data: source)
+        let output = try XLSXWriter.data(from: book)
+        let reopened = try XLSXReader.workbook(from: output)
+        #expect(reopened.hasWorkbookLinks)
+        #expect(reopened.pivotCaches.first?.source == .other("worksheet"))
+        #expect(reopened.pivotCaches.first?.records.first?.last == .number(100))
+        #expect(reopened.sheet(named: "Data")?[CellAddress(row: 1, column: 2)].value == .number(10))
+        #expect(reopened.sheet(named: "Pivot")?[CellAddress(row: 7, column: 3)].value == .number(139))
+        let entries = try ZipArchive.entries(in: output)
+        #expect(try text(entries, definition).contains("r:id=\"external\""))
+        #expect(try text(entries, rels).contains("../Sales.xlsx"))
+    }
+
     @Test("Refreshing works the cells out again from the changed source and writes them back")
     func refreshUpdatesCellsAndParts() throws {
         var workbook = try read(withSlicer: false)
