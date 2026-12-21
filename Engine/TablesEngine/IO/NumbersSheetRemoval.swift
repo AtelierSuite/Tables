@@ -46,10 +46,11 @@ struct NumbersSheetRemoval {
         return id
     }
 
-    private mutating func collect(_ roots: [UInt64]) throws {
+    private mutating func collect(_ roots: [UInt64], excluding retained: Set<UInt64> = []) throws {
         var pending = roots
         let shared: Set<Int> = [212, 2022, 2023, 2025, 6003, 6004, 12050]
         while let id = pending.popLast() {
+            if retained.contains(id) { continue }
             guard let object = archive[id] else { throw Violation.structure }
             guard !shared.contains(object.type), removed.insert(id).inserted else { continue }
             guard object.path == "Index/Document.iwa" || object.path.hasPrefix("Index/CalculationEngine")
@@ -125,6 +126,10 @@ struct NumbersSheetRemoval {
         changes[documentID] = document
         try updateEngine(engineID, owners: owners, ownerIDs: ownerIDs, count: count, uuids: uuids)
         try updateHeaders(uuids)
+        return try rewritten()
+    }
+
+    private mutating func rewritten(replacing references: [UInt64: [UInt64]] = [:]) throws -> [(path: String, data: Data)] {
         try updateMetadata()
         guard removed.isDisjoint(with: archive.patchedObjects), archive.patchedObjects.isDisjoint(with: changes.keys)
         else { throw Violation.unmergedChanges }
@@ -133,7 +138,7 @@ struct NumbersSheetRemoval {
         return source.entries.compactMap { entry in
             guard paths.contains(entry.path) else { return entry }
             guard retained.contains(entry.path) else { return nil }
-            return (entry.path, archive.data(for: entry.path, changing: changes, removing: removed))
+            return (entry.path, archive.data(for: entry.path, changing: changes, removing: removed, replacingReferences: references))
         }
     }
 
@@ -237,5 +242,94 @@ struct NumbersSheetRemoval {
         }
         metadata.set(3, messages: components)
         changes[id] = metadata
+    }
+}
+
+extension NumbersSheetRemoval {
+    mutating func regroup(_ groups: [UInt64: [Worksheet.ID]]) throws -> [(path: String, data: Data)] {
+        let documentID = NumbersReader.documentIdentifier
+        guard let sidebarID = source.sheetSidebar, var sidebar = archive[sidebarID]?.message,
+              var document = archive[documentID]?.message else { throw Violation.structure }
+        var nodes: [UInt64: UInt64] = [:]
+        var children: [UInt64: Message] = [:]
+        var drawings: [UInt64: Message] = [:]
+        var headers: [UInt64: [UInt64]] = [:]
+        for item in sidebar.messages(2) {
+            guard let node = item.uint(1), let entry = archive[node]?.message,
+                  let sheet = entry.message(3)?.uint(1), let page = archive[sheet]?.message,
+                  nodes.updateValue(node, forKey: sheet) == nil else { throw Violation.structure }
+            for child in entry.messages(2) {
+                guard let info = archive[child]?.message.message(3)?.uint(1),
+                      children.updateValue(child, forKey: info) == nil else { throw Violation.structure }
+            }
+            for drawing in page.messages(2) {
+                guard let info = drawing.uint(1), archive[info]?.type == NumbersReader.ObjectType.tableInfo,
+                      drawings.updateValue(drawing, forKey: info) == nil else { throw Violation.structure }
+            }
+        }
+        guard drawings.count == source.tables.count, Set(drawings.keys) == Set(children.keys),
+              Set(groups.keys).isSubset(of: nodes.keys) else { throw Violation.structure }
+        let retained = Set(drawings.keys).union(children.values.compactMap { $0.uint(1) })
+        for (sheet, node) in nodes {
+            guard var page = archive[sheet]?.message, var entry = archive[node]?.message else { throw Violation.structure }
+            guard let group = groups[sheet] else {
+                if page.messages(2).isEmpty { continue }
+                for field in [18, 19] {
+                    for ref in page.messages(field) {
+                        let text = archive[ref]?.message.string(3) ?? ""
+                        guard text.isEmpty || text == "\u{fffc}" else { throw Violation.structure }
+                    }
+                }
+                try collect([sheet, node], excluding: retained)
+                continue
+            }
+            let infos = group.compactMap { source.tables[$0]?.infoIdentifier }
+            guard infos.count == group.count, !infos.isEmpty else { throw Violation.structure }
+            if page.messages(2).compactMap({ $0.uint(1) }) == infos { continue }
+            let refs = infos.compactMap { drawings[$0] }
+            let items = infos.compactMap { children[$0] }
+            guard refs.count == group.count, items.count == group.count,
+                  let first = group.first, let name = source.imported[first]?.name else { throw Violation.structure }
+            if group.count == 1 { page.set(1, bytes: Array(name.utf8)) }
+            page.set(2, messages: refs)
+            entry.set(2, messages: items)
+            changes[sheet] = page
+            changes[node] = entry
+            for (id, refs) in [(sheet, refs), (node, items)] {
+                let existing = archive.messageInfo(for: id)?.uints(5) ?? []
+                headers[id] = existing.filter { !retained.contains($0) } + refs.compactMap { $0.uint(1) }
+            }
+            for info in infos {
+                guard var message = archive[info]?.message, var drawable = message.message(1),
+                      var parent = drawable.message(2), let old = parent.uint(1), nodes[old] != nil
+                else { throw Violation.structure }
+                if old == sheet { continue }
+                parent.set(1, uint: sheet)
+                drawable.set(2, message: parent)
+                message.set(1, message: drawable)
+                if group.count == 1 {
+                    guard let placed = NumbersWriter.placing(message, atX: SheetCanvas.margin,
+                                                            y: SheetCanvas.margin + SheetCanvas.nameHeight) else { throw Violation.structure }
+                    message = placed
+                }
+                changes[info] = message
+            }
+        }
+        guard removed.isDisjoint(with: retained), removed.isDisjoint(with: [sidebarID, documentID]) else { throw Violation.structure }
+        sidebar.set(2, messages: keeping(sidebar.messages(2)))
+        document.set(1, messages: keeping(document.messages(1)))
+        changes[sidebarID] = sidebar
+        changes[documentID] = document
+        guard let first = document.messages(1).first?.uint(1) else { throw Violation.structure }
+        for (id, object) in archive.objects where !removed.contains(id) && id != sidebarID && id != documentID {
+            guard removed.isDisjoint(with: headers[id] ?? archive.messageInfo(for: id)?.uints(5) ?? []) else { throw Violation.structure }
+            if object.type == 12028, var ref = object.message.message(1), let target = ref.uint(1), removed.contains(target) {
+                var view = object.message
+                ref.set(1, uint: first)
+                view.set(1, message: ref)
+                changes[id] = view
+            }
+        }
+        return try rewritten(replacing: headers)
     }
 }

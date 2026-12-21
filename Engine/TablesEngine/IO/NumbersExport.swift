@@ -18,10 +18,10 @@ extension NumbersWriter {
         guard canExportWorkbook(workbook) else {
             throw NumbersEditPolicy.Violation.structure
         }
-        return try export(CalculationEngine.recalculated(workbook).sheets)
+        return try export(CalculationEngine.recalculated(workbook).sheets, canvases: workbook.canvases)
     }
 
-    private static func export(_ sheets: [Worksheet]) throws -> Data {
+    private static func export(_ sheets: [Worksheet], canvases: [SheetCanvas] = []) throws -> Data {
         guard !sheets.isEmpty else { throw NumbersEditPolicy.Violation.structure }
         for sheet in sheets {
             guard (1...NumbersEditPolicy.maximumColumnCount).contains(sheet.columnCount),
@@ -57,6 +57,17 @@ extension NumbersWriter {
                 target[address] = result
             }
             copy.sheets[index] = target
+        }
+        copy.canvases = try canvases.map { original in
+            var canvas = original
+            for i in canvas.tables.indices {
+                guard let index = sheets.firstIndex(where: { $0.id == original.tables[i].sheetID }) else {
+                    throw NumbersEditPolicy.Violation.structure
+                }
+                canvas.tables[i].sheetID = copy.sheets[index].id
+                if canvas.tables[i].name == nil { canvas.tables[i].name = sheets[index].name }
+            }
+            return canvas
         }
         let checked = NumbersEditPolicy.reconcile(copy, from: source.imported, source: source)
         if let violation = checked.violation { throw violation }

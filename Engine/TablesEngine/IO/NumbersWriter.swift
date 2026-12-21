@@ -29,9 +29,10 @@ public enum NumbersWriter {
     /// other than the index are carried over from it.
     public static func fileWrapper(for workbook: Workbook, source: NumbersSource, existing: FileWrapper?) throws -> FileWrapper {
         let deleted = source.imported.sheets.contains { workbook[$0.id] == nil }
+        let original = source
         let source = try source.includingSheets(of: workbook)
         let patched = try patchedEntries(for: workbook, source: source)
-        guard deleted || patched != nil else { return try unchanged(source, existing: existing) }
+        guard original !== source || patched != nil else { return try unchanged(source, existing: existing) }
         var entries = patched ?? source.entries
         let obsolete = deleted ? Set(NumbersPreview.names) : []
         switch source.layout {
@@ -141,7 +142,7 @@ public enum NumbersWriter {
         let calculator = CalculationEngine(workbook: workbook)
         for (index, sheet) in workbook.sheets.enumerated() {
             guard let table = source.tables[sheet.id], let imported = source.imported[sheet.id] else { continue }
-            if sheet.name != imported.name, let identifier = table.sheetIdentifier, var numbersSheet = patch[identifier] {
+            if !table.sharesSheet, sheet.name != imported.name, let identifier = table.sheetIdentifier, var numbersSheet = patch[identifier] {
                 numbersSheet.set(1, bytes: Array(sheet.name.utf8))
                 try patch.change(identifier, to: numbersSheet)
             }
@@ -168,8 +169,7 @@ public enum NumbersWriter {
 
 extension NumbersWriter {
     /// How the tables sit on their sheets: where each one is, its name and
-    /// whether Numbers shows it, and the sheet's own name. Which tables a
-    /// sheet holds can't change; see `NumbersEditPolicy`.
+    /// whether Numbers shows it, and the sheet's own name.
     fileprivate static func writeCanvases(of workbook: Workbook, source: NumbersSource, into patch: inout Patch) throws {
         for canvas in workbook.canvases {
             guard let original = source.imported.canvases.first(where: { $0.id == canvas.id }) else { continue }

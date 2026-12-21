@@ -380,6 +380,49 @@ test("adds editable Numbers sheets, undoes additions and saves references in bot
   assert.equal(call("cellTexts").result.rows[1].texts[0], "19");
 });
 
+test("saves linked Numbers tables together and separates a middle table", () => {
+  const first = call("new", { name: "Tables.xlsx" }).result.sheets[0];
+  call("renameSheet", { id: first.id, name: "Budget" });
+  call("commit", { row: 0, column: 0, text: "4" });
+  call("addTable");
+  call("commit", { row: 0, column: 0, text: "=Budget!A1*3" });
+  const { result, payload } = call("exportNumbersWorkbook");
+  const open = data => call("open", { name: result.fileName }, data).result;
+  const saved = () => open(call("save").payload);
+  const opened = open(payload);
+  assert.ok(opened.allowsArrangingCanvases);
+  assert.equal(opened.canvases[0].tables.length, 2);
+  call("addTable");
+  call("undo");
+  assert.equal(call("info").result.sheets.length, 2);
+  call("redo");
+  const third = call("info").result.sheets[2];
+  call("renameTable", { id: third.id, name: "Tax" });
+  call("moveTable", { id: third.id, x: 80, y: 900 });
+  const together = saved();
+  assert.equal(together.canvases[0].tables[2].name, "Tax");
+  assert.equal(together.canvases[0].tables[2].y, 900);
+  call("removeFromCanvas", { id: together.sheets[1].id });
+  const split = saved();
+  assert.equal(split.canvases[0].tables.length, 2);
+  call("selectSheet", { id: split.sheets[0].id });
+  call("commit", { row: 0, column: 0, text: "7" });
+  call("renameSheet", { id: split.sheets[2].id, name: "Totals" });
+  call("placeSheet", { id: split.sheets[2].id, target: split.sheets[0].id });
+  const joined = saved();
+  assert.equal(joined.canvases[0].tables.length, 3);
+  assert.equal(joined.canvases[0].tables[2].name, "Totals");
+  call("selectSheet", { id: joined.sheets[2].id });
+  assert.equal(call("cellTexts").result.rows[0].texts[0], "21");
+  call("deleteSheet", { id: joined.sheets[0].id });
+  assert.equal(call("info").result.sheets.length, 3);
+  call("deleteSheet", { id: joined.sheets[1].id });
+  const reduced = saved();
+  assert.equal(reduced.canvases[0].tables.length, 2);
+  call("selectSheet", { id: reduced.sheets[1].id });
+  assert.equal(call("cellTexts").result.rows[0].texts[0], "21");
+});
+
 test("deletes independent Numbers sheets and protects sheets used by formulas", () => {
   call("new", { name: "Summary.xlsx" });
   call("addSheet");

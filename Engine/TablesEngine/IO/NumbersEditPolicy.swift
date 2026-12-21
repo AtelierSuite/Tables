@@ -66,9 +66,27 @@ public enum NumbersEditPolicy {
             guard original.tables[sheet.id] == nil, let blank = source.imported[sheet.id] else { return (old, .structure) }
             baseline.sheets.append(blank)
         }
+        if !source.matchesCanvases(of: baseline) {
+            for index in baseline.sheets.indices {
+                let id = baseline.sheets[index].id
+                if old.canvas(containing: id) == nil, source.tables[id]?.sharesSheet == true,
+                   let alias = source.imported[id]?.name {
+                    baseline.sheets[index].name = alias
+                }
+            }
+            baseline.canvases = source.imported.canvases
+        }
         if let violation = structuralViolation(new, from: baseline, source: source) { return (old, violation) }
 
         var result = new
+        for i in result.canvases.indices {
+            for j in result.canvases[i].tables.indices where result.canvases[i].tables[j].name == nil {
+                let id = result.canvases[i].tables[j].sheetID
+                let native = source.tables[id]?.tableName ?? ""
+                let renamed = original.imported[id].map { $0.name != new[id]?.name } ?? false
+                result.canvases[i].tables[j].name = renamed || native.isEmpty ? new[id]?.name : native
+            }
+        }
         var violation: Violation?
         let sheetNames = NumbersSource.sheetNames(of: new, tables: source.tables)
         // Rows and columns moving rewrite the formulas reading them, and
@@ -177,12 +195,12 @@ public enum NumbersEditPolicy {
     private static func structuralViolation(_ new: Workbook, from old: Workbook, source: NumbersSource) -> Violation? {
         let ids = new.sheets.map(\.id)
         guard new.definedNames == old.definedNames else { return .structure }
-        if ids != old.sheets.map(\.id) {
+        if ids != old.sheets.map(\.id) || ids != source.imported.sheets.map(\.id) {
             guard ids.count == old.sheets.count, Set(ids) == Set(old.sheets.map(\.id)) else { return .structure }
             guard !source.archive.patchedObjects.contains(NumbersReader.documentIdentifier) else { return .unmergedChanges }
             if let sidebar = source.sheetSidebar, source.archive.patchedObjects.contains(sidebar) { return .unmergedChanges }
             var groups: [UInt64: [Worksheet.ID]] = [:]
-            for sheet in old.sheets {
+            for sheet in source.imported.sheets {
                 guard let id = source.tables[sheet.id]?.sheetIdentifier else { return .structure }
                 groups[id, default: []].append(sheet.id)
             }
@@ -264,10 +282,6 @@ public enum NumbersEditPolicy {
         return nil
     }
 
-    /// Why a change to how tables sit on their sheets can't be saved, if
-    /// it can't. Tables can move, be named and have their names shown or
-    /// not, and a sheet of several can be renamed; which tables a sheet
-    /// holds stays as Numbers has it.
     private static func canvasViolation(_ new: Workbook, from old: Workbook, source: NumbersSource) -> Violation? {
         guard new.canvases.map(\.id) == old.canvases.map(\.id) else { return .structure }
         for (canvas, previous) in zip(new.canvases, old.canvases) where canvas != previous {
@@ -279,7 +293,7 @@ public enum NumbersEditPolicy {
                 if table.x != before.x || table.y != before.y, read.canvasOrigin == nil || read.infoIdentifier == nil {
                     return .structure
                 }
-                if table.name != before.name, table.name?.isEmpty ?? true { return .structure }
+                if table.name != before.name, table.name?.isEmpty == true { return .structure }
                 let rewrites = [read.modelIdentifier, read.infoIdentifier, read.sheetIdentifier].compactMap { $0 }
                 if rewrites.contains(where: source.archive.patchedObjects.contains) { return .unmergedChanges }
             }

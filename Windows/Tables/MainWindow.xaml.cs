@@ -726,7 +726,7 @@ public sealed partial class MainWindow : Window
     MenuFlyout SheetMenu(string id, string name)
     {
         var menu = new MenuFlyout();
-        void Add(string key, string command, JsonObject? arguments = null) => menu.Items.Add(Item(Loc.T(key), async () =>
+        async Task Execute(string command, JsonObject? arguments = null)
         {
             var request = arguments ?? new JsonObject();
             request["id"] = id;
@@ -734,8 +734,44 @@ public sealed partial class MainWindow : Window
             await engine.Call(command, request);
             await RefreshInfo();
             grid.FocusGrid();
-        }));
+        }
+        void Add(string key, string command, JsonObject? arguments = null) =>
+            menu.Items.Add(Item(Loc.T(key), () => _ = Execute(command, arguments)));
         menu.Items.Add(Item(Loc.T("SheetTabBar.Menu.Rename"), () => _ = RenameSheet(id, name)));
+        var current = CanvasFor(id);
+        if (current.ValueKind == JsonValueKind.Object && Flag(info, "allowsLayingOutTables"))
+        {
+            var table = current.GetProperty("tables").EnumerateArray().First(t => t.GetProperty("id").GetString() == id);
+            var shown = table.GetProperty("showsName").GetBoolean();
+            menu.Items.Add(Item(Loc.T("Canvas.RenameTable"), () => _ = RenameSheet(id, table.GetProperty("name").GetString() ?? "", true)));
+            var toggle = new ToggleMenuFlyoutItem { Text = Loc.T("Canvas.ShowTableName"), IsChecked = shown };
+            toggle.Click += async (_, _) => await Execute("showTableName", new JsonObject { ["shown"] = toggle.IsChecked });
+            menu.Items.Add(toggle);
+        }
+        var sheets = info.GetProperty("sheets").EnumerateArray();
+        if (Flag(info, "allowsArrangingCanvases") && sheets.Any(s => s.GetProperty("id").GetString() == id && !Flag(s, "chart")))
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            Add("Canvas.NewTable", "addTable");
+            var targets = new MenuFlyoutSubItem { Text = Loc.T("Canvas.MoveToSheet") };
+            var members = new HashSet<string>();
+            foreach (var canvas in info.GetProperty("canvases").EnumerateArray())
+            {
+                var group = canvas.GetProperty("tables").EnumerateArray().Select(t => t.GetProperty("id").GetString() ?? "").ToArray();
+                members.UnionWith(group);
+                if (group.Contains(id)) Add("Canvas.MoveToOwnSheet", "removeFromCanvas");
+                else if (group.Length > 0) Target(group[0], canvas.GetProperty("name").GetString() ?? "");
+            }
+            foreach (var sheet in sheets)
+            {
+                var target = sheet.GetProperty("id").GetString() ?? "";
+                if (target != id && !members.Contains(target) && !Flag(sheet, "hidden") && !Flag(sheet, "chart"))
+                    Target(target, sheet.GetProperty("name").GetString() ?? "");
+            }
+            if (targets.Items.Count > 0) menu.Items.Add(targets);
+            void Target(string target, string label) => targets.Items.Add(Item(label, () =>
+                _ = Execute("placeSheet", new JsonObject { ["target"] = target })));
+        }
         menu.Items.Add(new MenuFlyoutSeparator());
         Add("SheetTabBar.Menu.Duplicate", "duplicateSheet");
         Add("SheetTabBar.Menu.Hide", "hideSheet", new JsonObject { ["hidden"] = true });
@@ -758,17 +794,23 @@ public sealed partial class MainWindow : Window
         await RefreshInfo();
     }
 
-    async Task RenameSheet(string id, string name)
+    JsonElement CanvasFor(string id) => info.GetProperty("canvases").EnumerateArray().FirstOrDefault(canvas =>
+        canvas.GetProperty("tables").EnumerateArray().Any(table => table.GetProperty("id").GetString() == id));
+
+    async Task RenameSheet(string id, string name, bool table = false)
     {
+        var canvas = CanvasFor(id);
+        var grouped = canvas.ValueKind == JsonValueKind.Object;
+        if (grouped && !table) name = canvas.GetProperty("name").GetString() ?? name;
         var field = new TextBox { Text = name, PlaceholderText = Loc.T("SheetTabBar.RenameField.Placeholder") };
         field.SelectAll();
         var dialog = new ContentDialog
         {
-            XamlRoot = Root.XamlRoot, Title = Loc.T("SheetTabBar.Menu.Rename").TrimEnd('…'), Content = field,
+            XamlRoot = Root.XamlRoot, Title = Loc.T(table ? "Canvas.RenameTable.Title" : "SheetTabBar.Menu.Rename").TrimEnd('…'), Content = field,
             PrimaryButtonText = Loc.T("Common.OK"), CloseButtonText = Loc.T("Common.Cancel"), DefaultButton = ContentDialogButton.Primary,
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        var result = await engine.Call("renameSheet", new JsonObject { ["id"] = id, ["name"] = field.Text });
+        var result = await engine.Call(table ? "renameTable" : grouped ? "renameCanvas" : "renameSheet", new JsonObject { ["id"] = id, ["name"] = field.Text });
         if (!result.Ok) await ShowMessage(result.Error ?? "");
         await RefreshInfo();
         grid.FocusGrid();

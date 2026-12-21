@@ -75,9 +75,9 @@ final class WebSession {
     /// Moving and naming the tables on a canvas, which Numbers documents keep
     /// too; delimited text has no tables to lay out.
     var allowsLayingOutTables: Bool { !document.isPlainText }
-    /// Putting sheets together on a canvas, or taking them off one, which
-    /// only workbooks can keep.
-    var allowsArrangingCanvases: Bool { !document.isPlainText && !document.isNumbers }
+    var allowsArrangingCanvases: Bool {
+        !document.isPlainText && (document.numbersSource?.allowsArrangingCanvases ?? true)
+    }
 
     func selectSheet(_ id: Worksheet.ID) {
         guard workbook[id] != nil else { return }

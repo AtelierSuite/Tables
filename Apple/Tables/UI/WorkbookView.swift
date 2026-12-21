@@ -201,7 +201,7 @@ struct WorkbookView: View {
             state.allowsDefinedNames = !document.isPlainText && !document.isNumbers
             state.allowsFreezingPanes = !document.isPlainText && !document.isNumbers
             state.allowsDataValidation = !document.isPlainText && !document.isNumbers
-            state.allowsArrangingCanvases = !document.isPlainText && !document.isNumbers
+            state.allowsArrangingCanvases = !document.isPlainText && (document.numbersSource?.allowsArrangingCanvases ?? true)
             state.allowsLayingOutTables = !document.isPlainText
             state.isNumbersDocument = document.isNumbers
             state.numbersSource = document.numbersSource

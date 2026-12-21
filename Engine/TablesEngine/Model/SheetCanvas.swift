@@ -77,6 +77,7 @@ extension Workbook {
     public mutating func placeSheet(_ sheetID: Worksheet.ID, onCanvasWith target: Worksheet.ID) -> Bool {
         guard sheetID != target, let sheet = self[sheetID], let anchor = self[target],
               !sheet.isChartSheet, !anchor.isChartSheet else { return false }
+        let previous = canvas(containing: sheetID)?.table(for: sheetID)
         removeFromCanvas(sheetID)
         let index: Int
         if let existing = canvases.firstIndex(where: { $0.contains(target) }) {
@@ -91,7 +92,8 @@ extension Workbook {
             self[table.sheetID].map { table.y + $0.totalHeight }
         }.max() ?? 0
         canvases[index].tables.append(SheetCanvas.Table(
-            sheetID: sheetID, x: SheetCanvas.margin, y: bottom + SheetCanvas.margin + SheetCanvas.nameHeight))
+            sheetID: sheetID, x: SheetCanvas.margin, y: bottom + SheetCanvas.margin + SheetCanvas.nameHeight,
+            showsName: previous?.showsName ?? true, name: previous?.name))
         keepCanvasTogether(canvases[index])
         return true
     }
@@ -102,6 +104,7 @@ extension Workbook {
         guard let index = canvases.firstIndex(where: { $0.contains(sheetID) }) else { return }
         canvases[index].tables.removeAll { $0.sheetID == sheetID }
         if canvases[index].tables.count < 2 { canvases.remove(at: index) }
+        else { keepCanvasTogether(canvases[index]) }
     }
 
     /// Moves a table on its canvas, to a place in points at 100%.

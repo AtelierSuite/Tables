@@ -365,7 +365,7 @@ final class WorkbookDocument: NSDocument {
         state.allowsDefinedNames = !file.isPlainText && !file.isNumbers
         state.allowsFreezingPanes = !file.isPlainText && !file.isNumbers
         state.allowsDataValidation = !file.isPlainText && !file.isNumbers
-        state.allowsArrangingCanvases = !file.isPlainText && !file.isNumbers
+        state.allowsArrangingCanvases = !file.isPlainText && (file.numbersSource?.allowsArrangingCanvases ?? true)
         state.allowsLayingOutTables = !file.isPlainText
         state.isNumbersDocument = file.isNumbers
         state.numbersSource = file.numbersSource
@@ -379,7 +379,7 @@ final class WorkbookDocument: NSDocument {
         state.allowsDefinedNames = !file.isPlainText && !file.isNumbers
         state.allowsFreezingPanes = !file.isPlainText && !file.isNumbers
         state.allowsDataValidation = !file.isPlainText && !file.isNumbers
-        state.allowsArrangingCanvases = !file.isPlainText && !file.isNumbers
+        state.allowsArrangingCanvases = !file.isPlainText && (file.numbersSource?.allowsArrangingCanvases ?? true)
         state.allowsLayingOutTables = !file.isPlainText
         state.isNumbersDocument = file.isNumbers
         state.numbersSource = file.numbersSource

@@ -93,7 +93,7 @@ struct NumbersSheetTemplate {
         return globals
     }
 
-    mutating func populate(_ sheets: [Worksheet], version: String? = nil) throws {
+    mutating func populate(_ sheets: [Worksheet], version: String? = nil, emptySheets: Bool = false) throws {
         let globals = try version == nil ? destinationGlobals() : Globals()
         var metadata = try original(Self.metadata)
         if let version {
@@ -135,7 +135,7 @@ struct NumbersSheetTemplate {
             while names.contains("table \(number)") { number += 1 }
             names.insert("table \(number)")
             var ids: [UInt64: UInt64] = [:]
-            for id in localIDs {
+            for id in localIDs where !emptySheets || (Self.sheetObjects.contains(id) && id != 907025) {
                 ids[id] = nextID
                 nextID += 1
             }
@@ -154,13 +154,16 @@ struct NumbersSheetTemplate {
                 references[globals.engine, default: []].append(newID)
             }
             let paths = try copy.components(components, updating: &updated, engine: globals.engine)
-            for id in localIDs {
+            for id in localIDs where ids[id] != nil {
                 guard let object = template[id], let newID = ids[id], var info = template.messageInfo(for: id) else {
                     throw IWAArchive.Failure.corrupt
                 }
                 var message = Self.sized(object.message, id: id, sheet: sheet)
                 copy.remap(&message, id: id, index: number - 1)
-                let targets = info.uints(5).map { ids[$0] ?? globals.styles[$0] ?? $0 }
+                let targets = info.uints(5).filter { !emptySheets || ($0 != 904712 && $0 != 907025) }.map { ids[$0] ?? globals.styles[$0] ?? $0 }
+                if emptySheets && (id == 904475 || id == 907024) {
+                    message.set(2, messages: [])
+                }
                 info.set(5, targets.map { .varint($0) })
                 infos[newID] = info
                 let path = paths[id] ?? (object.path == "Index/CalculationEngine.iwa"
@@ -169,12 +172,14 @@ struct NumbersSheetTemplate {
             }
             try appendReference(from: Self.document, to: Self.document, field: 1, ids: ids)
             try appendReference(from: Self.sidebar, to: globals.sidebar, field: 2, ids: ids)
-            try addHeaderPrecedent(copy, row: row, globals: globals)
+            if !emptySheets { try addHeaderPrecedent(copy, row: row, globals: globals) }
         }
-        tracker.set(3, message: owners)
-        tracker.set(5, uint: (tracker.uint(5) ?? 0) + UInt64(extra) * 4)
-        engine.set(2, message: tracker)
-        changes[globals.engine] = engine
+        if !emptySheets {
+            tracker.set(3, message: owners)
+            tracker.set(5, uint: (tracker.uint(5) ?? 0) + UInt64(extra) * 4)
+            engine.set(2, message: tracker)
+            changes[globals.engine] = engine
+        }
         metadata.set(1, uint: nextID - 1)
         metadata.set(3, messages: updated)
         changes[Self.metadata] = metadata
@@ -303,6 +308,7 @@ private struct SheetCopy {
                 paths[old] = "Index/\(locator).iwa"
                 continue
             }
+            if component.string(2)?.hasPrefix("Tables/") == true { continue }
             guard let index = components.firstIndex(where: { $0.string(2) == component.string(2) }) else {
                 if component.string(2) == "ViewState" { continue }
                 throw NumbersEditPolicy.Violation.structure

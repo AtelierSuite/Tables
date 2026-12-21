@@ -149,8 +149,6 @@ final class EditorState {
     /// Delimited text and Numbers documents have nowhere to keep grouped
     /// rows and columns either.
     var allowsOutlines: Bool { allowsFreezingPanes }
-    /// False for delimited text and Numbers documents, which can't keep
-    /// sheets laid out together on a canvas, or moved about on one.
     var allowsArrangingCanvases = true
     /// False for delimited text, which has no tables to lay out: moving and
     /// naming the tables on a canvas, which Numbers documents keep too.

@@ -106,7 +106,8 @@ public struct IWAArchive: @unchecked Sendable {
         adding additions: [(identifier: UInt64, type: Int, message: ProtobufMessage)] = [],
         references: [UInt64: [UInt64]] = [:],
         messageInfo: [UInt64: ProtobufMessage] = [:],
-        removing removed: Set<UInt64> = []
+        removing removed: Set<UInt64> = [],
+        replacingReferences: [UInt64: [UInt64]] = [:]
     ) -> Data {
         var stream: [UInt8] = []
         if let file = files[path] {
@@ -117,7 +118,9 @@ public struct IWAArchive: @unchecked Sendable {
                     var info = header.messages(2).first ?? ProtobufMessage()
                     let payload = message.encoded()
                     info.set(3, uint: UInt64(payload.count))
-                    if !removed.isEmpty, info.has(5) {
+                    if let targets = replacingReferences[identifier] {
+                        info.set(5, targets.map { .varint($0) })
+                    } else if !removed.isEmpty, info.has(5) {
                         info.set(5, info.uints(5).filter { !removed.contains($0) }.map { .varint($0) })
                     }
                     Self.addReferences(references[identifier] ?? [], to: &info)

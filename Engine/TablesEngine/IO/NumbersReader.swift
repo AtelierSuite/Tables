@@ -635,22 +635,37 @@ public final class NumbersSource: @unchecked Sendable {
     public func includingSheets(of workbook: Workbook) throws -> NumbersSource {
         let ids = Set(workbook.sheets.map(\.id))
         guard !ids.isEmpty, ids.count == workbook.sheets.count else { throw NumbersEditPolicy.Violation.structure }
-        if ids.count == tables.count && tables.keys.allSatisfy(ids.contains) { return self }
+        if ids.count == tables.count && tables.keys.allSatisfy(ids.contains), matchesCanvases(of: workbook) { return self }
         guard !tables.isEmpty else { throw NumbersEditPolicy.Violation.structure }
         expansionLock.lock()
         defer { expansionLock.unlock() }
-        if let expansion, expansion.tables.count == ids.count, expansion.tables.keys.allSatisfy(ids.contains) {
+        if let expansion, expansion.tables.count == ids.count, expansion.tables.keys.allSatisfy(ids.contains),
+           expansion.matchesCanvases(of: workbook),
+           workbook.sheets.allSatisfy({ expansion.tables[$0.id]?.sharesSheet != true || expansion.imported[$0.id]?.name == $0.name }) {
             return expansion
         }
         let added = workbook.sheets.filter { tables[$0.id] == nil }
         let base = try added.isEmpty ? self : adding(added)
         let removed = Set(tables.keys).subtracting(ids)
-        let result = try removed.isEmpty ? base : base.removing(removed)
+        let resized = try removed.isEmpty ? base : base.removing(removed)
+        let result = try resized.matchesCanvases(of: workbook) ? resized : resized.regrouped(for: workbook)
+        if result !== resized { result.removedPaths = resized.removedPaths }
         expansion = result
         return result
     }
 
     private func removing(_ removed: Set<Worksheet.ID>) throws -> NumbersSource {
+        if removed.contains(where: { tables[$0]?.sharesSheet == true }) {
+            var separated = imported
+            for sheet in imported.sheets where removed.contains(sheet.id) {
+                separated.removeFromCanvas(sheet.id)
+            }
+            let detached = try regrouped(for: separated)
+            guard !removed.contains(where: { detached.tables[$0]?.sharesSheet != false }) else {
+                throw NumbersEditPolicy.Violation.structure
+            }
+            return try detached.removing(removed)
+        }
         var removal = NumbersSheetRemoval(source: self, sheets: removed)
         let remaining = try removal.entries()
         var baseline = imported
