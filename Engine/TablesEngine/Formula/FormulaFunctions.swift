@@ -270,6 +270,11 @@ public final class FunctionCall {
         return false
     }
 
+    func isCollection(_ index: Int, value: FormulaValue) -> Bool {
+        if nodes.indices.contains(index), case .array = nodes[index] { return true }
+        return value.isMatrix || isReference(index)
+    }
+
     /// The areas an argument names: one for a plain reference, several for a union.
     public func areas(_ index: Int) -> [FormulaReference]? {
         guard index < nodes.count else { return nil }
@@ -364,7 +369,7 @@ extension FunctionCall {
             }
             let value = value(index)
             if case .lambda = value { throw .valueError }
-            if isReference(index) || value.isMatrix {
+            if isCollection(index, value: value) {
                 for cell in value.flattened {
                     switch cell {
                     case .number(let number): result.append(number)

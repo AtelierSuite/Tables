@@ -107,6 +107,10 @@ struct ArrayAndReferenceTests {
                 == .number(32))
         #expect(evaluate("=SUMPRODUCT((A1:A3>1)*B1:B3)", with: ["A1": "1", "A2": "2", "A3": "3", "B1": "4", "B2": "5", "B3": "6"])
                 == .number(11))
+        #expect(evaluate("=SUM({TRUE},{\"7\"},2)") == .number(2))
+        #expect(evaluate("=COUNT({TRUE},{\"7\"},2)") == .number(1))
+        #expect(evaluate("=AND({\"ignore\"},TRUE)") == .boolean(true))
+        #expect(evaluate("=SUM(TRUE,\"7\",2)") == .number(10))
         #expect(evaluate("=SUM({1,2,3}*{1;2})") == .number(18))
         #expect(evaluate("=COUNTIF(IF({1,2,3}>1,{1,2},0),\"#N/A\")") == .number(1))
     }
