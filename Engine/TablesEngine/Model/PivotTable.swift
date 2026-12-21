@@ -251,6 +251,8 @@ public struct PivotTable: Hashable, Sendable, Identifiable {
     public var cacheID: Int
     /// The cells the PivotTable fills, its filters above them left out.
     public var location: CellRange
+    var rowItems: [PivotParts.AxisItem] = []
+    var columnItems: [PivotParts.AxisItem] = []
     public var firstHeaderRow = 1
     public var firstDataRow = 1
     public var firstDataColumn = 1
@@ -391,5 +393,84 @@ extension Workbook {
                 $0.name == pivot.name && ($0.sheetNumber == nil || sheetNumber == nil || $0.sheetNumber == sheetNumber)
             }
         }
+    }
+}
+
+extension PivotSource {
+    var isExternalModel: Bool {
+        if case .other = self { return true }
+        return false
+    }
+}
+
+extension PivotTable {
+    var hasResultAxes: Bool {
+        firstDataRow >= 0 && firstDataColumn >= 0 &&
+            rowItems.count == location.rowRange.count - firstDataRow &&
+            columnItems.count == location.columnRange.count - firstDataColumn
+    }
+
+    func resultAddress(name: String, criteria: [(String, CellValue)], cache: PivotCache) -> CellAddress? {
+        guard hasResultAxes, !cache.source.isExternalModel else { return nil }
+        let key = name.lowercased()
+        let exact = dataFields.indices.filter { dataFields[$0].name.lowercased() == key }
+        let measures = exact.isEmpty ? dataFields.indices.filter {
+            let field = dataFields[$0].field
+            return fields.indices.contains(field) && fields[field].name.lowercased() == key
+        } : exact
+        guard measures.count == 1, let measure = measures.first else { return nil }
+        var wanted: [Int: CellValue] = [:]
+        for (caption, item) in criteria {
+            guard let field = fields.firstIndex(where: { $0.name.lowercased() == caption.lowercased() }),
+                  cache.fields.indices.contains(field), wanted[field] == nil else { return nil }
+            if let filter = filters.first(where: { $0.field == field }) {
+                guard let selected = filter.selectedItem, matches(item, field: field, position: selected, cache: cache) else { return nil }
+            } else if !rowFields.contains(field) && !columnFields.contains(field) { return nil }
+            wanted[field] = item
+        }
+
+        func offset(_ axis: [Int], _ items: [PivotParts.AxisItem], rows: Bool) -> Int? {
+            let dimensions = axis.filter { $0 >= 0 }
+            let count = dimensions.prefix { wanted[$0] != nil }.count
+            guard !dimensions.dropFirst(count).contains(where: { wanted[$0] != nil }) else { return nil }
+            var path: [Int] = []
+            for (offset, line) in items.enumerated() {
+                guard line.repeated >= 0, line.repeated <= path.count else { return nil }
+                path = Array(path.prefix(line.repeated)) + line.indexes
+                if rows == valuesOnRows, line.dataIndex != measure { continue }
+                if dimensions.isEmpty { return offset }
+                if count == 0 {
+                    if line.kind == "grand" { return offset }
+                    continue
+                }
+                if line.kind == "grand" || line.kind == "blank" { continue }
+                let positions = zip(axis, path).filter { $0.0 >= 0 }
+                guard positions.count == count, positions.allSatisfy({ field, position in
+                    guard let item = wanted[field] else { return false }
+                    return matches(item, field: field, position: position, cache: cache)
+                }) else { continue }
+                if let kind = line.kind, kind != "data" {
+                    guard kind == "default" || kind == dataFields[measure].aggregation.subtotalKind else { continue }
+                } else if count < dimensions.count {
+                    let field = fields[dimensions[count - 1]]
+                    guard rows, field.hasDefaultSubtotal, field.subtotalOnTop else { continue }
+                }
+                return offset
+            }
+            return nil
+        }
+
+        guard let row = offset(rowFields, rowItems, rows: true),
+              let column = offset(columnFields, columnItems, rows: false) else { return nil }
+        return CellAddress(row: location.start.row + firstDataRow + row, column: location.start.column + firstDataColumn + column)
+    }
+
+    private func matches(_ value: CellValue, field: Int, position: Int, cache: PivotCache) -> Bool {
+        guard fields[field].items.indices.contains(position), !fields[field].items[position].isHidden,
+              let shared = fields[field].items[position].sharedIndex,
+              cache.fields[field].sharedItems.indices.contains(shared) else { return false }
+        let item = cache.fields[field].sharedItems[shared]
+        if case .text(let text) = value { return item.label.lowercased() == text.lowercased() }
+        return item.cellValue == value
     }
 }

@@ -6826,6 +6826,41 @@
         }
       }
     },
+    "GETPIVOTDATA" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Returns a visible PivotTable value for the specified fields and items."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指定したフィールドと項目に対応する、ピボットテーブルに表示されている値を返します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지정한 필드와 항목에 해당하는 피벗 테이블의 표시 값을 반환합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回数据透视表中指定字段和项目的可见值。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "傳回樞紐分析表中指定欄位和項目的可見值。"
+          }
+        }
+      }
+    },
     "GROUPBY" : {
       "extractionState" : "manual",
       "localizations" : {

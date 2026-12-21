@@ -705,6 +705,8 @@ let exampleFormulaAnswerCases: [FormulaAnswerCase] = [
     .init(function: "PERCENTRANK", formula: "=PERCENTRANK({1,2,3},2)", expected: .number(0.5), absoluteTolerance: 0),
     .init(function: "PERCENTRANK.INC", formula: "=PERCENTRANK.INC({1,2,3},2)", expected: .number(0.5), absoluteTolerance: 0),
     .init(function: "AGGREGATE", formula: "=AGGREGATE(9,6,{1,#N/A,2})", expected: .number(3), absoluteTolerance: 0),
+    .init(function: "GETPIVOTDATA", formula: #"=GETPIVOTDATA("Sales",PivotTable1!A3,"Region","East")"#,
+          expected: .number(12), entries: ["A1": "Region", "B1": "Sales", "A2": "East", "B2": "12", "A3": "West", "B3": "5"]),
     .init(function: "SUBTOTAL", formula: "=SUBTOTAL(9,A1:A3)", expected: .number(6), absoluteTolerance: 0, entries: ["A1": "1", "A2": "2", "A3": "3"]),
     .init(function: "SWITCH", formula: "=SWITCH(2,1,\"a\",2,\"b\",\"c\")", expected: .text("b"), absoluteTolerance: 0),
     .init(function: "MATCH", formula: "=MATCH(2,{1,2,3},0)", expected: .number(2), absoluteTolerance: 0),

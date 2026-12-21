@@ -952,6 +952,8 @@ extension Workbook {
             throw PivotRefreshError.noRoom
         }
         pivot.location = CellRange(start: origin, end: end)
+        pivot.rowItems = layout.rowItems
+        pivot.columnItems = layout.columnItems
         pivot.firstHeaderRow = layout.firstHeaderRow
         pivot.firstDataRow = layout.firstDataRow
         pivot.firstDataColumn = layout.firstDataColumn

@@ -1170,6 +1170,12 @@
   "example": "=GESTEP(5, 4)"
  },
  {
+  "name": "GETPIVOTDATA",
+  "category": "lookup",
+  "syntax": "GETPIVOTDATA(data_field, pivot_table, [field1, item1], …)",
+  "example": "=GETPIVOTDATA(\"Sales\", $A$3, \"Region\", \"East\")"
+ },
+ {
   "name": "GROUPBY",
   "category": "lookup",
   "syntax": "GROUPBY(row_fields, values, function, [field_headers], [total_depth], [sort_order], [filter_array], [field_relationship])",

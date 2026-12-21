@@ -274,6 +274,15 @@ public enum PivotParts {
         func axis(_ name: String) -> [Int] {
             root.firstChild(named: name)?.children(named: "field").map { $0.attribute("x").flatMap(Int.init) ?? 0 } ?? []
         }
+        func items(_ name: String) -> [AxisItem] {
+            root.firstChild(named: name)?.children(named: "i").map { line in
+                AxisItem(kind: line.attribute("t"), repeated: line.attribute("r").flatMap(Int.init) ?? 0,
+                         indexes: line.children(named: "x").map { $0.attribute("v").flatMap(Int.init) ?? 0 },
+                         dataIndex: line.attribute("i").flatMap(Int.init) ?? 0)
+            } ?? []
+        }
+        pivot.rowItems = items("rowItems")
+        pivot.columnItems = items("colItems")
         pivot.rowFields = axis("rowFields")
         pivot.columnFields = axis("colFields")
         pivot.filters = root.firstChild(named: "pageFields")?.children(named: "pageField").compactMap { element in

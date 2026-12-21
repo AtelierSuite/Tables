@@ -819,6 +819,40 @@ public final class CalculationEngine: FormulaContext {
 
     // MARK: - Evaluation
 
+    private func needsSavedPivotResult(_ node: FormulaNode, sheetIndex: Int) -> Bool {
+        func unsupported(_ pivot: PivotTable) -> Bool {
+            !pivot.hasResultAxes || workbook.pivotCache(pivot.cacheID)?.source.isExternalModel != false
+        }
+        let reference: FormulaReference
+        switch node {
+        case .reference(let name, let address):
+            reference = FormulaReference(sheet: name, range: CellRange(address))
+        case .range(let name, let start, let end):
+            reference = FormulaReference(sheet: name, range: CellRange(start: start, end: end))
+        default:
+            return workbook.pivotTables.isEmpty || workbook.pivotTables.contains(where: unsupported)
+        }
+        let index = reference.sheet.flatMap { sheetIndicesByName[$0.lowercased()] } ?? sheetIndex
+        guard let pivot = pivot(at: reference, sheetIndex: index) else {
+            return workbook.sheets[index].origins != nil || workbook.unsupportedFeatures.preserved.contains(.dataModel)
+        }
+        return unsupported(pivot)
+    }
+
+    private func pivot(at reference: FormulaReference, sheetIndex: Int) -> PivotTable? {
+        workbook.pivotTables.last {
+            $0.sheetID == workbook.sheets[sheetIndex].id && $0.location.intersects(reference.range)
+        }
+    }
+
+    func pivotValue(at reference: FormulaReference, name: String, criteria: [(String, CellValue)]) -> CellValue {
+        guard let index = resolveSheetIndex(reference.sheet),
+              let pivot = pivot(at: reference, sheetIndex: index), let cache = workbook.pivotCache(pivot.cacheID),
+              let cell = pivot.resultAddress(name: name, criteria: criteria, cache: cache) else { return .error(.referenceError) }
+        let result = value(at: cell, sheetIndex: index)
+        return result.isEmpty ? .number(0) : result
+    }
+
     private func resolveSheetIndex(_ name: String?) -> Int? {
         guard let name else { return workbook.sheets.indices.contains(activeSheetIndex) ? activeSheetIndex : nil }
         return sheetIndicesByName[name.lowercased()]
@@ -891,7 +925,7 @@ public final class CalculationEngine: FormulaContext {
         let node: FormulaNode
         switch parsed(formula) {
         case .success(let parsedNode):
-            guard callsUnknownFunction(formula, parsedNode) else { return nil }
+            guard callsUnknownFunction(formula, parsedNode, sheetIndex: sheetIndex) else { return nil }
             node = parsedNode
         case .failure:
             let text = "=" + formula
@@ -966,7 +1000,7 @@ public final class CalculationEngine: FormulaContext {
         let key = Key.cell(sheet: sheetIndex, address: address)
         guard let cell = workbook.sheets[sheetIndex].cells[address], let recorded = cell.savedResultInputs,
               recorded != Cell.invalidatedInputs, case .success(let node) = parsed(formula),
-              !callsUnknownFunction(formula, node) else { return nil }
+              !callsUnknownFunction(formula, node, sheetIndex: sheetIndex) else { return nil }
         let calls = FormulaFunctions.approximatedCalls(in: node)
         guard !calls.isEmpty else {
             inputFingerprints[key] = .some(nil)
@@ -998,24 +1032,27 @@ public final class CalculationEngine: FormulaContext {
         })
     }
 
-    private var unknownCallCache: [String: Bool] = [:]
+    private var unknownCallCache: [Int: [String: Bool]] = [:]
 
-    private func callsUnknownFunction(_ formula: String, _ node: FormulaNode) -> Bool {
-        if let known = unknownCallCache[formula] { return known }
+    private func callsUnknownFunction(_ formula: String, _ node: FormulaNode, sheetIndex: Int) -> Bool {
+        if let known = unknownCallCache[sheetIndex]?[formula] { return known }
         let names = Set(workbook.definedNames.map { $0.name.lowercased() })
-        let found = Self.unknownCalls(in: node, bound: [], definedNames: names)
-        unknownCallCache[formula] = found
+        let found = unknownCalls(in: node, bound: [], definedNames: names, sheetIndex: sheetIndex)
+        unknownCallCache[sheetIndex, default: [:]][formula] = found
         return found
     }
 
     /// Whether anything in `node` calls a name that is neither a built-in
     /// function, a defined name, nor a LET or LAMBDA name in reach.
-    private static func unknownCalls(in node: FormulaNode, bound: Set<String>, definedNames: Set<String>) -> Bool {
+    private func unknownCalls(in node: FormulaNode, bound: Set<String>, definedNames: Set<String>, sheetIndex: Int) -> Bool {
         func visit(_ child: FormulaNode, _ bound: Set<String>) -> Bool {
-            unknownCalls(in: child, bound: bound, definedNames: definedNames)
+            unknownCalls(in: child, bound: bound, definedNames: definedNames, sheetIndex: sheetIndex)
         }
         switch node {
         case .call(let name, let arguments):
+            if name == "GETPIVOTDATA", arguments.count >= 2, needsSavedPivotResult(arguments[1], sheetIndex: sheetIndex) {
+                return true
+            }
             let lowered = name.lowercased()
             if !FormulaFunctions.isKnown(name), !bound.contains(lowered), !definedNames.contains(lowered) {
                 return true

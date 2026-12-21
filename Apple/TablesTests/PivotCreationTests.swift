@@ -30,6 +30,87 @@ struct PivotCreationTests {
         return (workbook, id)
     }
 
+    @Test("GETPIVOTDATA follows visible measures, field items and totals across layout changes and saves")
+    func pivotResults() throws {
+        var (book, id) = try pivoted()
+        try book.updatePivotTable(id) {
+            $0.rowFields = [0]
+            $0.columnFields = [1]
+            $0.dataFields = [PivotDataField(name: "Sales", field: 2, aggregation: .sum),
+                             PivotDataField(name: "Count", field: 2, aggregation: .count)]
+        }
+        let formulas = [
+            #"GETPIVOTDATA("Sales",PivotTable1!A3)"#,
+            #"GETPIVOTDATA("Sales",PivotTable1!$A$3,"Region",A2)"#,
+            #"GETPIVOTDATA("Count",PivotTable1!A3,"Product","Apples")"#,
+            #"GETPIVOTDATA("sales",PivotTable1!A3:C6,"product","apples","region","east")"#,
+            #"GETPIVOTDATA("Sales",PivotTable1!A3,"Product","Missing")"#,
+            #"GETPIVOTDATA("Sales",PivotTable1!A1)"#,
+        ]
+        for (i, formula) in formulas.enumerated() {
+            book.sheets[0][CellAddress(row: i, column: 4)] = Cell(value: .number(999), formula: formula)
+        }
+        func results(_ workbook: Workbook) -> [CellValue] {
+            formulas.indices.map { workbook.sheets[0][CellAddress(row: $0, column: 4)].value }
+        }
+        book.recalculate()
+        let original: [CellValue] = [.number(50), .number(15), .number(2), .number(10),
+                                     .error(.referenceError), .error(.referenceError)]
+        #expect(results(book) == original)
+        try book.updatePivotTable(id) { $0.valuesOnRows = true }
+        #expect(results(book) == original)
+        var again = try XLSXReader.workbook(from: XLSXWriter.data(from: book))
+        let old = again
+        again.sheets[0][at("C2")].value = .number(40)
+        try again.refreshChangedPivotSources(from: old)
+        #expect(results(again) == [.number(80), .number(45), .number(2), .number(40),
+                                   .error(.referenceError), .error(.referenceError)])
+        again.pivotCaches[0].source = .other("external")
+        again.sheets[0][at("E1")].value = .number(123)
+        again.recalculate()
+        #expect(again.sheets[0][at("E1")].value == .number(123))
+    }
+
+    @Test("Identical local pivot references can use different caches on different sheets")
+    func mixedResults() throws {
+        var (book, id) = try pivoted()
+        let other = try book.addPivotTable(from: .worksheet(sheet: "Data", reference: "A1:C5", name: nil))
+        for table in [id, other] {
+            try book.updatePivotTable(table) {
+                $0.rowFields = [0]
+                $0.dataFields = [PivotDataField(name: "Sales", field: 2, aggregation: .sum)]
+            }
+        }
+        book.pivotCaches[1].source = .other("external")
+        for index in [1, 2] {
+            book.sheets[index][at("E1")] = Cell(value: .number(123), formula: #"GETPIVOTDATA("Sales",A3)"#)
+        }
+        book.recalculate()
+        for pivot in book.pivotTables {
+            #expect(book[pivot.sheetID]?[at("E1")].value == .number(pivot.id == id ? 50 : 123))
+        }
+    }
+
+    @Test("GETPIVOTDATA respects the active report filter and hidden grand totals")
+    func filteredResults() throws {
+        var (book, id) = try pivoted()
+        try book.updatePivotTable(id) {
+            $0.rowFields = [0]
+            $0.filters = [PivotFilter(field: 1)]
+            $0.dataFields = [PivotDataField(name: "Sales", field: 2, aggregation: .sum)]
+        }
+        try book.updatePivotTable(id) { $0.filters[0].selectedItem = 0 }
+        for (i, name) in ["Apples", "Pears"].enumerated() {
+            book.sheets[0][CellAddress(row: i, column: 4)] = Cell(value: .empty,
+                formula: #"GETPIVOTDATA("Amount",PivotTable1!A3,"Product","\#(name)")"#)
+        }
+        book.recalculate()
+        #expect(book.sheets[0][at("E1")].value == .number(30))
+        #expect(book.sheets[0][at("E2")].value == .error(.referenceError))
+        try book.updatePivotTable(id) { $0.showsColumnGrandTotals = false }
+        #expect(book.sheets[0][at("E1")].value == .error(.referenceError))
+    }
+
     @Test("Matching custom subtotals refresh at row and column intersections")
     func matchingSubtotals() throws {
         var book = data()
