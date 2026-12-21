@@ -331,7 +331,8 @@ public enum NumbersEditPolicy {
                     return .structure
                 }
                 if table.name != before.name, table.name?.isEmpty == true { return .structure }
-                let rewrites = [read.modelIdentifier, read.infoIdentifier, read.sheetIdentifier].compactMap { $0 }
+                var rewrites = [read.modelIdentifier, read.infoIdentifier, read.sheetIdentifier].compactMap { $0 }
+                if table.name != before.name { rewrites += source.pivotOwners(for: read) }
                 if rewrites.contains(where: source.archive.patchedObjects.contains) { return .unmergedChanges }
             }
         }

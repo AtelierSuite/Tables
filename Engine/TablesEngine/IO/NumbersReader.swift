@@ -539,6 +539,7 @@ public enum NumbersReader {
         public static let image = 3005
         public static let movie = 3007
         public static let filterSet = 6220
+        public static let pivotOwner = 6370
         public static let groupBy = 6373
     }
 }
@@ -546,6 +547,13 @@ public enum NumbersReader {
 /// A Numbers document as it was read, kept with the workbook made from it so
 /// the workbook's changes can be saved back into it.
 public final class NumbersSource: @unchecked Sendable {
+    func pivotOwners(for table: Table) -> [UInt64] {
+        guard let uuid = table.uuid else { return [] }
+        return archive.identifiers(ofType: NumbersReader.ObjectType.pivotOwner).filter {
+            MergeOwners.UUID(archive[$0]?.message.message(8)) == uuid
+        }
+    }
+
     /// How the document was stored.
     public enum Layout: Sendable {
         /// A ZIP archive, as Numbers saves by default.

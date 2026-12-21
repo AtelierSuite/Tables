@@ -7,6 +7,39 @@ import Testing
 
 @Suite("Numbers saving")
 struct NumbersWriterTests {
+    @Test("Renaming a Numbers table updates only pivots bound to its ID")
+    func renamePivotSource() throws {
+        let sales = Worksheet(name: "Sales"), metrics = Worksheet(name: "Metrics")
+        var input = Workbook(sheets: [sales, metrics])
+        _ = input.placeSheet(metrics.id, onCanvasWith: sales.id)
+        let data = try NumbersWriter.exportWorkbook(input)
+        let (imported, source) = try NumbersReader.document(from: data)
+        let id = try #require(imported.canvases.first?.tables.first?.sheetID)
+        let table = try #require(source.tables[id])
+        let uuid = try #require(table.uuid)
+        let path = try #require(source.archive[table.modelIdentifier]?.path)
+        var entries = source.entries
+        let index = try #require(entries.firstIndex { $0.path == path })
+        var uid = ProtobufMessage(), pivot = ProtobufMessage()
+        uid.set(1, uint: uuid.lower)
+        uid.set(2, uint: uuid.upper)
+        pivot.set(8, message: uid)
+        pivot.set(12, bytes: Array("Sales".utf8))
+        pivot.set(777, uint: 42)
+        var other = pivot
+        uid.set(1, uint: uuid.lower &+ 1)
+        other.set(8, message: uid)
+        entries[index].data = source.archive.data(for: path, changing: [:], adding: [
+            (54_000_001, 6370, pivot), (54_000_002, 6370, other),
+        ])
+        var (book, original) = try NumbersReader.document(entries: entries, layout: .singleFile)
+        book.canvases[0].tables[0].name = "Region"
+        let (_, saved) = try NumbersReader.document(from: save(book, original))
+        #expect(saved.archive[54_000_001]?.message.string(12) == "Region")
+        #expect(saved.archive[54_000_001]?.message.uint(777) == 42)
+        #expect(saved.archive[54_000_002]?.message.string(12) == "Sales")
+    }
+
     @Test("Numbers chart edits retain unknown settings and protect locked charts")
     func nativeChartRoundTrip() throws {
         let data = try NumbersWriter.exportWorkbook(Workbook())

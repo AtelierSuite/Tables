@@ -197,6 +197,11 @@ extension NumbersWriter {
                     }
                     if table.name != before.name, let name = table.name, !name.isEmpty {
                         model.set(8, bytes: Array(name.utf8))
+                        for id in source.pivotOwners(for: read) {
+                            guard var owner = patch[id] else { continue }
+                            owner.set(12, bytes: Array(name.utf8))
+                            try patch.change(id, to: owner)
+                        }
                     }
                     try patch.change(read.modelIdentifier, to: model)
                 }
