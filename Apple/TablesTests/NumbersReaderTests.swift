@@ -249,6 +249,12 @@ struct NumbersReaderTests {
         #expect(!styledSource.features.noticeMessage.contains(UnsupportedFeature.formatting.label))
         #expect(!styledSource.features.noticeMessage.contains(UnsupportedFeature.richTextFormatting.label))
 
+        var bordered = NumbersDocumentBuilder()
+        table.topBorders = [0: 0..<1]
+        bordered.addSheet("Budget", tables: [table])
+        let (_, borderedSource) = try NumbersReader.document(from: bordered.singleFile())
+        #expect(!borderedSource.features.noticeMessage.contains(UnsupportedFeature.fontsAndBorders.label))
+
         var rich = NumbersDocumentBuilder()
         var richTable = NumbersDocumentBuilder.Table(name: "Table 1", rows: [[.richText("Rent")]])
         richTable.hasStyles = true

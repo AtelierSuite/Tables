@@ -373,8 +373,11 @@ public enum NumbersReader {
     private static func features(_ archive: IWAArchive, tables: [Worksheet.ID: NumbersSource.Table]) -> UnsupportedFeatureReport {
         var report = UnsupportedFeatureReport()
         // A table with no list of styles keeps all its formatting as it was.
-        let canFormatAll = tables.values.allSatisfy(\.canFormat)
-        report.record(canFormatAll ? .fontsAndBorders : .formatting, isPreserved: true)
+        if tables.values.contains(where: { !$0.canFormat }) {
+            report.record(.formatting, isPreserved: true)
+        } else if tables.values.contains(where: { !$0.hasStrokes }) {
+            report.record(.fontsAndBorders, isPreserved: true)
+        }
         if tables.values.contains(where: { $0.canFormat && $0.hasRichText }) {
             report.record(.richTextFormatting, isPreserved: true)
         }
