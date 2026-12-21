@@ -30,9 +30,12 @@ public enum XLSReader {
         return try reader.workbook()
     }
 
-    static func binaryFormula(_ tokens: ArraySlice<UInt8>, at address: CellAddress) -> String? {
-        let record = Record(type: 0, data: Array(tokens))
-        return Reader(bytes: []).formula(in: record, at: 0, size: record.count, base: address, wide: true)
+    static func binaryFormula(
+        _ tokens: ArraySlice<UInt8>, at address: CellAddress, extra: ArraySlice<UInt8> = []
+    ) -> String? {
+        guard extra.count <= 1_048_576 else { return nil }
+        let record = Record(type: 0, data: Array(tokens) + extra)
+        return Reader(bytes: []).formula(in: record, at: 0, size: tokens.count, base: address, wide: true)
     }
 
     // MARK: - Records
@@ -491,39 +494,49 @@ public enum XLSReader {
 
         // MARK: Formulas
 
-        private func arrayLiteral(in record: Record, at offset: inout Int) -> String? {
-            guard offset + 3 <= record.count else { return nil }
-            let columns = record.byte(offset) + 1, rows = record.word(offset + 1) + 1
-            offset += 3
-            guard columns * rows <= (record.count - offset) / 4 else { return nil }
+        private func arrayLiteral(in record: Record, at offset: inout Int, wide: Bool) -> String? {
+            guard offset + (wide ? 8 : 3) <= record.count else { return nil }
+            let columns = wide ? record.long(offset + 4) : record.byte(offset) + 1
+            let rows = wide ? record.long(offset) : record.word(offset + 1) + 1
+            offset += wide ? 8 : 3
+            guard (1...Worksheet.maximumColumnCount).contains(columns), (1...Worksheet.maximumRowCount).contains(rows),
+                  rows <= (record.count - offset) / (wide ? 2 : 4) / columns else { return nil }
             var text = "{"
             for index in 0..<(columns * rows) {
                 if index > 0 { text += index % columns == 0 ? ";" : "," }
                 let kind = record.byte(offset)
                 offset += 1
-                if kind == 2 {
+                switch (wide, kind) {
+                case (false, 2), (true, 1):
                     let length = record.word(offset)
-                    let flags = record.byte(offset + 2)
-                    offset += 3
-                    guard flags <= 1, offset + length * (flags + 1) <= record.count else { return nil }
-                    let value = record.text(at: offset - 1, length: length)
-                    text += "\"" + value.text.replacingOccurrences(of: "\"", with: "\"\"") + "\""
-                    offset = value.end
-                    continue
-                }
-                guard offset + 8 <= record.count else { return nil }
-                switch kind {
-                case 1:
+                    let flags = wide ? 1 : record.byte(offset + 2)
+                    offset += wide ? 2 : 3
+                    let end = offset + length * (flags + 1)
+                    guard flags <= 1, end <= record.count else { return nil }
+                    let value: String
+                    if wide {
+                        guard let string = String(bytes: record.data[offset..<end], encoding: .utf16LittleEndian) else { return nil }
+                        value = string
+                    } else {
+                        value = record.text(at: offset - 1, length: length).text
+                    }
+                    text += "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+                    offset = end
+                case (false, 1), (true, 0):
                     let value = record.double(offset)
                     guard value.isFinite else { return nil }
                     text += value == value.rounded() && abs(value) < 1e15 ? String(Int64(value)) : String(value)
-                case 4 where record.byte(offset) <= 1:
+                    offset += 8
+                case (false, 4), (true, 2):
+                    guard record.byte(offset) <= 1 else { return nil }
                     text += record.byte(offset) == 1 ? "TRUE" : "FALSE"
-                case 16:
+                    offset += wide ? 1 : 8
+                case (false, 16):
                     text += XLSReader.error(record.byte(offset)).rawValue
+                    offset += 8
                 default: return nil
                 }
-                offset += 8
+                guard offset <= record.count else { return nil }
             }
             return text + "}"
         }
@@ -647,8 +660,8 @@ public enum XLSReader {
                     stack.append(value == value.rounded() && abs(value) < 1e15 ? String(Int64(value)) : String(value))
                     at += 8
                 case 0x20:
-                    guard !wide, at + 7 <= end, let literal = arrayLiteral(in: record, at: &extra) else { return nil }
-                    at += 7
+                    at += wide ? 14 : 7
+                    guard at <= end, let literal = arrayLiteral(in: record, at: &extra, wide: wide) else { return nil }
                     stack.append(literal)
                 case 0x21:
                     let index = record.word(at)
@@ -683,7 +696,12 @@ public enum XLSReader {
                     stack.append(text)
                     at += 2 * rowBytes + 4
                 case 0x26, 0x27, 0x28:
-                    if kind == 0x26 && !wide { extra += 2 + record.word(extra) * 8 }
+                    if kind == 0x26 {
+                        let count = wide ? record.long(extra) : record.word(extra)
+                        let width = wide ? 16 : 8
+                        extra += wide ? 4 : 2
+                        extra = count >= 0 && count <= (record.count - extra) / width ? extra + count * width : record.count
+                    }
                     at += 6
                 case 0x29, 0x2E, 0x2F:
                     at += 2

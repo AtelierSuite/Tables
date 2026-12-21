@@ -56,6 +56,20 @@ struct WorkbookImportTests {
         #expect(reread.sheets[0][b1].value == .number(14))
         #expect(reread.sheets[0][b1].formula == "A1*2")
         #expect(reread.sheets[0].mergedRanges.map(\.a1) == ["A2:C2"])
+        var array = Array(sheet.dropLast(3))
+        let tokens: [UInt8] = [0x60] + Array(repeating: 0, count: 14) + [0x19, 0x10, 0, 0]
+        var extra: [UInt8] = [1, 0, 0, 0, 3, 0, 0, 0, 0]
+        extra += withUnsafeBytes(of: Double(42).bitPattern.littleEndian, Array.init)
+        extra += [2, 1, 1, 1, 0, 0xE5, 0x65]
+        array += [9, UInt8(26 + tokens.count + extra.count), 1, 0, 0, 0, 0, 0, 0, 0]
+        array += withUnsafeBytes(of: Double(42).bitPattern.littleEndian, Array.init)
+        array += [0, 0, UInt8(tokens.count), 0, 0, 0] + tokens
+        array += [UInt8(extra.count), 0, 0, 0] + extra + [0x92, 1, 0]
+        var imported = try WorkbookImport.open(package(array)).workbook
+        #expect(imported.sheets[0][b1].formula == "SUM({42,TRUE,\"日\"})")
+        imported.recalculate()
+        #expect(imported.sheets[0][b1].value == .number(42))
+        #expect(XLSReader.binaryFormula(tokens[...], at: b1, extra: extra.dropLast()) == nil)
         let truncated = try package(Array(sheet.dropLast()))
         #expect(throws: WorkbookImport.Failure.self) { try WorkbookImport.open(truncated) }
     }

@@ -28,11 +28,14 @@ enum XLSBReader {
             return offset
         }
 
-        func tokens(at offset: Int) throws -> ArraySlice<UInt8> {
+        func formula(at offset: Int) throws -> (tokens: ArraySlice<UInt8>, extra: ArraySlice<UInt8>) {
             let count = try number(offset)
             guard count > 0, count <= 16384, count <= bytes.count - offset - 8 else { throw invalid }
             let start = bytes.startIndex + offset + 4
-            return bytes[start..<(start + count)]
+            let length = try number(offset + 4 + count)
+            let extra = start + count + 4
+            guard length <= bytes.endIndex - extra else { throw invalid }
+            return (bytes[start..<(start + count)], bytes[extra..<(extra + length)])
         }
 
         func range() throws -> CellRange {
@@ -116,7 +119,7 @@ enum XLSBReader {
             sheet.isHidden = info.state != 0
             sheet.isVeryHidden = info.state == 2
             var row = -1, inData = false, completed = false
-            var shared: [CellAddress: (range: CellRange, tokens: ArraySlice<UInt8>)] = [:]
+            var shared: [CellAddress: (range: CellRange, tokens: ArraySlice<UInt8>, extra: ArraySlice<UInt8>)] = [:]
             var pending: [CellAddress: CellAddress] = [:]
             try records(data) { kind, record in
                 if kind == 176 {
@@ -128,7 +131,9 @@ enum XLSBReader {
                 }
                 if kind == 427 {
                     let range = try record.range()
-                    if let tokens = try? record.tokens(at: 16) { shared[range.start] = (range, tokens) }
+                    if let formula = try? record.formula(at: 16) {
+                        shared[range.start] = (range, formula.tokens, formula.extra)
+                    }
                     return
                 }
                 if kind == 145 { inData = true; return }
@@ -165,12 +170,12 @@ enum XLSBReader {
                 sheet.columnCount = max(sheet.columnCount, column + 1)
                 if kind >= 8 {
                     let offset = try record.formulaOffset(kind: kind)
-                    if let tokens = try? record.tokens(at: offset) {
+                    if let (tokens, extra) = try? record.formula(at: offset) {
                         if tokens.count == 5, tokens.first == 1, try record.number(offset + 9) == 4,
                            let anchorRow = try? record.number(offset + 5), let anchorColumn = try? record.number(offset + 13) {
                             pending[address] = CellAddress(row: anchorRow, column: anchorColumn)
                         } else {
-                            cell.formula = XLSReader.binaryFormula(tokens, at: address)
+                            cell.formula = XLSReader.binaryFormula(tokens, at: address, extra: extra)
                         }
                     }
                     if cell.formula != nil { hasFormulas = true }
@@ -181,7 +186,7 @@ enum XLSBReader {
             guard completed else { throw invalid }
             for (address, anchor) in pending {
                 guard let group = shared[anchor], group.range.contains(address),
-                      let formula = XLSReader.binaryFormula(group.tokens, at: address) else {
+                      let formula = XLSReader.binaryFormula(group.tokens, at: address, extra: group.extra) else {
                     keptAsValues = true
                     continue
                 }
