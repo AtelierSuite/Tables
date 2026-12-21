@@ -40,6 +40,83 @@ struct NumbersWriterTests {
         #expect(saved.archive[54_000_002]?.message.string(12) == "Sales")
     }
 
+    @Test("Numbers chart caches follow source labels, recalculated values and clearing across sheets")
+    func chartSourceEdits() throws {
+        var sales = Worksheet(name: "Sales")
+        let label = CellAddress(row: 0, column: 0), amount = CellAddress(row: 0, column: 1)
+        let total = CellAddress(row: 0, column: 2)
+        sales[label].value = .text("First")
+        sales[amount].value = .number(5)
+        sales[total] = Cell(value: .number(10), formula: "B1*2")
+        let data = try NumbersWriter.exportWorkbook(Workbook(sheets: [Worksheet(name: "Summary"), sales]))
+        let (initial, source) = try NumbersReader.document(from: data)
+        let sheetID = try #require(source.tables[initial.sheets[0].id]?.sheetIdentifier)
+        let uuid = try #require(source.tables[initial.sheets[1].id]?.uuid)
+        let sheet = try #require(source.archive[sheetID])
+        var entries = source.entries
+        let index = try #require(entries.firstIndex { $0.path == sheet.path })
+        func reference(_ id: UInt64) -> ProtobufMessage {
+            var ref = ProtobufMessage()
+            ref.set(1, uint: id)
+            return ref
+        }
+        func expression(_ column: Int) -> ProtobufMessage {
+            var formula = ProtobufMessage(), nodes = ProtobufMessage(), wrapper = ProtobufMessage()
+            wrapper.set(1, uint: 16)
+            wrapper.set(2, uint: 175)
+            wrapper.set(3, uint: 1)
+            let cell = NumbersNodes.cell(column: column, row: 0, columnAbsolute: true, rowAbsolute: true, table: uuid)
+            nodes.set(1, messages: [cell, wrapper])
+            formula.set(1, message: nodes)
+            return formula
+        }
+        var record = ProtobufMessage(), drawable = ProtobufMessage(), chart = ProtobufMessage()
+        var grid = ProtobufMessage(), row = ProtobufMessage(), value = ProtobufMessage()
+        var mediator = ProtobufMessage(), formulas = ProtobufMessage(), settings = ProtobufMessage()
+        var page = sheet.message
+        page.set(2, messages: page.messages(2) + [reference(54_000_001)])
+        drawable.set(2, message: reference(sheetID))
+        record.set(1, message: drawable)
+        chart.set(1, uint: 1)
+        chart.set(5, uint: 1)
+        chart.set(8, message: reference(54_000_003))
+        chart.set(10, message: reference(54_000_002))
+        value.set(1, [.fixed64(Double(10).bitPattern)])
+        row.set(1, message: value)
+        grid.set(1, bytes: Array("First".utf8))
+        grid.set(2, bytes: Array("Units".utf8))
+        grid.set(3, message: row)
+        grid.set(777, uint: 42)
+        chart.set(7, message: grid)
+        record.set(10000, message: chart)
+        settings.set(10000, message: ProtobufMessage())
+        formulas.set(1, message: expression(2))
+        formulas.set(3, message: expression(0))
+        formulas.set(5, uint: 1)
+        mediator.set(3, message: formulas)
+        entries[index].data = source.archive.data(for: sheet.path, changing: [sheetID: page], adding: [
+            (54_000_001, 5021, record), (54_000_002, 5023, settings), (54_000_003, 5024, mediator),
+        ])
+        var (book, original) = try NumbersReader.document(entries: entries, layout: .singleFile)
+        try #require(book.sheets[0].numbersCharts.count == 1)
+        book.sheets[0].numbersCharts[0].altText = "Updated"
+        book.sheets[1][amount].value = .number(7)
+        book.sheets[1][label].value = .text("Second")
+        book.recalculate()
+        var (again, saved) = try NumbersReader.document(from: save(book, original))
+        let result = try #require(saved.archive[54_000_001]?.message.message(10000)?.message(7))
+        #expect(result.string(1) == "Second")
+        #expect(result.string(2) == "Units")
+        #expect(result.message(3)?.message(1)?.double(1) == 14)
+        #expect(result.uint(777) == 42)
+        #expect(again.sheets[0].numbersCharts.first?.altText == "Updated")
+        #expect(saved.archive[54_000_003]?.message.encoded() == mediator.encoded())
+        again.sheets[1][total] = Cell()
+        let (_, cleared) = try NumbersReader.document(from: save(again, saved))
+        let blank = try #require(cleared.archive[54_000_001]?.message.message(10000)?.message(7)?.message(3)?.message(1))
+        #expect(blank.double(1) == nil)
+    }
+
     @Test("Numbers chart edits retain unknown settings and protect locked charts")
     func nativeChartRoundTrip() throws {
         let data = try NumbersWriter.exportWorkbook(Workbook())

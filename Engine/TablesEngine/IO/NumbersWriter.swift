@@ -169,6 +169,14 @@ public enum NumbersWriter {
                 renamedBack.numbersCharts = imported.numbersCharts
             }
             if hasEdits {
+                // A pending chart can keep its own cache without blocking edits to the source table.
+                for item in imported.numbersCharts where !source.archive.patchedObjects.contains(item.id) {
+                    guard var record = patch[item.id], var chart = record.message(10000), let grid = chart.message(7),
+                          let updated = item.refreshedGrid(grid, from: source.imported, to: workbook) else { continue }
+                    chart.set(7, message: updated)
+                    record.set(10000, message: chart)
+                    try patch.change(item.id, to: record)
+                }
                 try patch.updateFormulaRecords(
                     index: index, from: imported, table: table, workbook: workbook, source: source, calculator: calculator)
             }

@@ -33,6 +33,13 @@ public struct NumbersChart: Identifiable, Hashable, Sendable {
     public var altText: String
     public var frame: Frame?
     private let plot: Chart?
+    private let links: GridLinks?
+
+    private struct GridLinks: Hashable, Sendable {
+        var data: [ChartReference?]
+        var rows: [ChartReference?]
+        var columns: [ChartReference?]
+    }
 
     public var preview: Chart? {
         guard var chart = plot else { return nil }
@@ -62,11 +69,12 @@ public struct NumbersChart: Identifiable, Hashable, Sendable {
                       let options = settings.message.message(10000) else { continue }
                 let editable = !drawable.bool(5) && owners[settingsID]?.count == 1
                     && archive.patchedObjects.isDisjoint(with: [id, settingsID, sheet])
-                let plot = preview(chart, archive: archive, context: context, book: book)
+                let links = gridLinks(chart, archive: archive, context: context, book: book)
+                let plot = links.flatMap { preview(chart, links: $0) }
                 let item = NumbersChart(
                     id: id, settingsID: settingsID, isEditable: editable,
                     title: options.bool(21) ? options.string(23) ?? "" : "",
-                    showsLegend: options.bool(20), altText: drawable.string(8) ?? "", frame: Frame(drawable), plot: plot)
+                    showsLegend: options.bool(20), altText: drawable.string(8) ?? "", frame: Frame(drawable), plot: plot, links: links)
                 book.sheets[index].numbersCharts.append(item)
             }
         }
@@ -91,28 +99,17 @@ public struct NumbersChart: Identifiable, Hashable, Sendable {
         return true
     }
 
-    private static func preview(
+    private static func gridLinks(
         _ chart: ProtobufMessage, archive: IWAArchive, context: NumbersFormula.Context, book: Workbook
-    ) -> Chart? {
-        guard let type = chart.int(1), chart.int(5) == 1, let grid = chart.message(7) else { return nil }
-        let kind: ChartKind
-        switch type {
-        case 1, 6: kind = .column
-        case 2, 7: kind = .bar
-        case 3: kind = .line
-        case 4, 8: kind = .area
-        case 5: kind = .pie
-        case 9: kind = .scatter
-        case 22: kind = .bubble
-        case 25: kind = .doughnut
-        default: return nil
-        }
+    ) -> GridLinks? {
+        guard chart.int(5) == 1, let grid = chart.message(7) else { return nil }
         let rows = grid.messages(3)
         let labels = grid.strings(1), columns = grid.strings(2)
         guard !rows.isEmpty, rows.count == labels.count, !columns.isEmpty else { return nil }
-        let formulas = archive[chart.message(8)]?.message.message(3)
+        guard let id = chart.message(8)?.uint(1), !archive.patchedObjects.contains(id),
+              let formulas = archive[id]?.message.message(3) else { return nil }
         func references(_ field: Int) -> [ChartReference?] {
-            (formulas?.messages(field) ?? []).map { expression in
+            formulas.messages(field).map { expression in
                 guard let nodes = expression.message(1)?.messages(1), nodes.count >= 2,
                       let wrapper = nodes.last, wrapper.int(1) == 16, wrapper.int(2) == 175, wrapper.int(3) == 1,
                       let text = NumbersFormula.formula(from: Array(nodes.dropLast()), context: context) else { return nil }
@@ -136,7 +133,83 @@ public struct NumbersChart: Identifiable, Hashable, Sendable {
                     end: CellAddress(row: start + columns.count - 1, column: column)))
             }
         }
-        let data = references(1), rowLabels = references(3), columnLabels = references(4)
+        let data = references(1), rowsBySource = references(3), columnsBySource = references(4)
+        let transposed = formulas.int(5) == 2 ||
+            (formulas.int(5) == nil && rowsBySource.count == columns.count && labels.count != columns.count)
+        return GridLinks(data: data, rows: transposed ? columnsBySource : rowsBySource,
+                         columns: transposed ? rowsBySource : columnsBySource)
+    }
+
+    func refreshedGrid(_ grid: ProtobufMessage, from original: Workbook, to book: Workbook) -> ProtobufMessage? {
+        guard let links else { return nil }
+        var updated = grid
+        var changed = false
+        for (field, refs) in [(1, links.rows), (2, links.columns)] {
+            var labels = grid.strings(field)
+            var edited = false
+            for index in labels.indices where refs.indices.contains(index) {
+                guard let ref = refs[index], ref.range.isSingleCell,
+                      let before = original[ref.sheetID]?[ref.range.start], let after = book[ref.sheetID]?[ref.range.start],
+                      before.value != after.value || before.style.numberFormat != after.style.numberFormat else { continue }
+                let text = CellFormatter.displayText(for: after)
+                if labels[index] != text {
+                    labels[index] = text
+                    edited = true
+                }
+            }
+            if edited {
+                updated.set(field, labels.map { .bytes(Array($0.utf8)[...]) })
+                changed = true
+            }
+        }
+        var rows = grid.messages(3)
+        var changedRows = false
+        for index in rows.indices where links.data.indices.contains(index) {
+            guard let ref = links.data[index], let before = original[ref.sheetID], let after = book[ref.sheetID] else { continue }
+            var cells = rows[index].messages(1)
+            guard cells.count == ref.range.rowRange.count * ref.range.columnRange.count else { continue }
+            var edited = false
+            for (column, address) in ref.range.addresses.enumerated() {
+                let cell = after[address]
+                guard before[address].value != cell.value, !CellFormatter.isDateFormat(cell.style.numberFormat),
+                      cells[column].fields.allSatisfy({ $0.number == 1 }) else { continue }
+                switch cell.value {
+                case .number(let value) where value.isFinite:
+                    cells[column].set(1, [.fixed64(value.bitPattern)])
+                case .empty, .text, .error:
+                    guard cells[column].double(1) != nil else { continue }
+                    cells[column].set(1, [])
+                default: continue
+                }
+                edited = true
+            }
+            if edited {
+                rows[index].set(1, messages: cells)
+                changedRows = true
+            }
+        }
+        if changedRows { updated.set(3, messages: rows) }
+        return changed || changedRows ? updated : nil
+    }
+
+    private static func preview(_ chart: ProtobufMessage, links: GridLinks) -> Chart? {
+        guard let type = chart.int(1), let grid = chart.message(7) else { return nil }
+        let kind: ChartKind
+        switch type {
+        case 1, 6: kind = .column
+        case 2, 7: kind = .bar
+        case 3: kind = .line
+        case 4, 8: kind = .area
+        case 5: kind = .pie
+        case 9: kind = .scatter
+        case 22: kind = .bubble
+        case 25: kind = .doughnut
+        default: return nil
+        }
+        let rows = grid.messages(3)
+        let labels = grid.strings(1), columns = grid.strings(2)
+        guard !rows.isEmpty, rows.count == labels.count, !columns.isEmpty else { return nil }
+        let data = links.data, rowLabels = links.rows, columnLabels = links.columns
         func combined(_ refs: [ChartReference?], count: Int) -> ChartReference? {
             let valid = refs.prefix(count).compactMap { $0 }
             guard valid.count == count, let first = valid.first, let last = valid.last else { return nil }
@@ -179,8 +252,7 @@ public struct NumbersChart: Identifiable, Hashable, Sendable {
             plot.series = [series]
             plot.variesColors = true
         } else {
-            let categoryRefs = rowLabels.count == columns.count && labels.count != columns.count ? rowLabels : columnLabels
-            let categories = ChartSource(reference: combined(categoryRefs, count: columns.count), cache: columns.map(CellValue.text))
+            let categories = ChartSource(reference: combined(columnLabels, count: columns.count), cache: columns.map(CellValue.text))
             for index in sources.indices {
                 var series = ChartSeries()
                 series.name = ChartSource(reference: rowLabels.count == labels.count ? rowLabels[index] : nil, cache: [.text(labels[index])])
