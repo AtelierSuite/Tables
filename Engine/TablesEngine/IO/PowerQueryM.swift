@@ -546,9 +546,24 @@ struct PowerQueryM {
         }
     }
 
-    private static func predicate(_ tokens: Tokens, table: QueryRows) throws -> ([CellValue]) throws -> Bool {
+    private static func isWrapped(_ tokens: Tokens) -> Bool {
+        guard tokens.count >= 2, tokens.first == "(", tokens.last == ")" else { return false }
+        var level = 0
+        for token in tokens.dropLast() {
+            if token == "(" { level += 1 }
+            if token == ")" { level -= 1 }
+            if level == 0 { return false }
+        }
+        return true
+    }
+
+    private static func predicate(_ tokens: Tokens, table: QueryRows, depth: Int = 0) throws -> ([CellValue]) throws -> Bool {
+        guard depth < 24 else { throw unsupported }
         let clauses = try split(tokens, separator: "or").map { group in
             try split(group, separator: "and").map { clause -> ([CellValue]) throws -> Bool in
+                if isWrapped(clause) {
+                    return try predicate(clause.dropFirst().dropLast(), table: table, depth: depth + 1)
+                }
                 guard clause.first == "[", let end = clause.firstIndex(of: "]") else { throw unsupported }
                 let name = clause[..<end].dropFirst().joined(separator: " ")
                 let column = try table.index(name.hasPrefix("#") ? String(name.dropFirst()) : name)

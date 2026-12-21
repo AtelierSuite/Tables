@@ -333,6 +333,30 @@ struct FilePartFidelityTests {
         #expect(book.sheets[0][CellAddress(row: 0, column: 6)].value == .number(15))
     }
 
+    @Test("Power Query refresh evaluates the parenthesized row filters Excel writes", arguments: [
+        (#"each ([Qty] >= 5 and [Item] <> null)"#, ["Apple", "Pear"]),
+        (#"each ([Item] = "Lime") or ([Qty] > 5 and ([Item] <> "Pear"))"#, ["Apple", "Lime"]),
+        (#"each ([Item] = "Lime" or [Item] = "Pear") and [Qty] >= 5"#, ["Pear"]),
+    ])
+    func parenthesizedQueryFilter(filter: String, expected: [String]) throws {
+        let section = """
+        section Section1;
+        shared #"Top Sales" = let
+            Source = Table.TransformColumnTypes(Excel.CurrentWorkbook(){[Name="Sales"]}[Content], {{"Qty", Int64.Type}}),
+            Kept = Table.SelectRows(Source, \(filter)),
+            Ordered = Table.Sort(Kept, {{"Qty", Order.Descending}}),
+            Renamed = Table.RenameColumns(Ordered, {{"Qty", "Units"}})
+        in Renamed;
+        """
+        var book = try XLSXReader.workbook(from: queryWorkbook(section: section))
+        try book.refreshQueries()
+        let items = (1...expected.count).map { book.sheets[0][CellAddress(row: $0, column: 3)].value }
+        #expect(items == expected.map(CellValue.text))
+        #expect(book.tables.first { $0.name == "TopSales" }?.range.rowRange.count == expected.count + 1)
+        var unbalanced = try XLSXReader.workbook(from: queryWorkbook(section: section.replacingOccurrences(of: filter, with: "each ([Qty] >= 5")))
+        #expect(throws: Workbook.QueryError.self) { try unbalanced.refreshQueries() }
+    }
+
     @Test("Unsupported Power Query sources, formulas and occupied cells leave the workbook intact")
     func queryGuards() throws {
         let original = try XLSXReader.workbook(from: queryWorkbook())
