@@ -384,6 +384,12 @@ public final class VBAWorksheetObject: VBAObject {
             return .integer(sheet.isVeryHidden ? 2 : sheet.isHidden ? 0 : -1)
         case "range", "cells", "rows", "columns":
             return try host.range(sheetID, wholeSheet).member(name, arguments, in: interpreter)
+        case "listobjects":
+            let items = host.workbook.tables.filter { $0.sheetID == sheetID }
+            let collection = VBATableCollection(name: "ListObjects", count: items.count, names: items.map(\.name)) {
+                .object(VBATableObject(host: self.host, table: items[$0]))
+            }
+            return try collection.selected(arguments, in: interpreter)
         case "usedrange":
             return .object(host.range(sheetID, VBARangeObject.usedRange(of: sheet)))
         case "activate", "select":
@@ -448,12 +454,18 @@ public final class VBAWorksheetObject: VBAObject {
         case "protect", "unprotect":
             return .empty
         case "autofiltermode":
-            return .boolean(sheet.autoFilter != nil)
+            return .boolean(sheet.worksheetFilter != nil)
         case "filtermode":
-            return .boolean(sheet.autoFilter?.isFiltering == true)
+            return .boolean(sheet.isFiltering)
         case "showalldata":
-            guard sheet.autoFilter?.isFiltering == true else { throw VBAError(number: 1004, "No active filter") }
-            try host.modifySheet(sheetID) { $0.clearFilterCriteria() }
+            guard sheet.isFiltering else { throw VBAError(number: 1004, "No active filter") }
+            try host.modifySheet(sheetID) { sheet in
+                if sheet.worksheetFilter?.isFiltering == true { sheet.clearWorksheetFilter() }
+                for (range, var filter) in sheet.tableFilters where filter.isFiltering {
+                    filter.columns = [:]
+                    sheet.setTableFilter(filter, in: range)
+                }
+            }
             return .empty
         case "protectcontents":
             return .boolean(false)
@@ -492,7 +504,7 @@ public final class VBAWorksheetObject: VBAObject {
             guard try !lettered(value, interpreter).asBoolean() else {
                 throw VBAError(number: 1004, "Use Range.AutoFilter to enable filtering")
             }
-            try host.modifySheet(sheetID) { $0.setAutoFilter(on: nil) }
+            try host.modifySheet(sheetID) { $0.clearWorksheetFilter(remove: true) }
         case "enableselection", "scrollarea", "displaypagebreaks":
             return
         default:
@@ -569,6 +581,163 @@ public final class VBAWorksheetFunctionObject: VBAObject {
             return VBAExcelHost.cellError(code).rawValue
         default:
             return VBAValue.format(try value.asDouble())
+        }
+    }
+}
+
+private final class VBATableCollection: VBAObject {
+    let typeName: String
+    let count: Int
+    let names: [String]
+    let item: (Int) -> VBAValue
+
+    init(name: String, count: Int, names: [String] = [], item: @escaping (Int) -> VBAValue) {
+        typeName = name
+        self.count = count
+        self.names = names
+        self.item = item
+    }
+
+    func selected(_ arguments: VBAArguments, in interpreter: VBAInterpreter) throws -> VBAValue {
+        if arguments.isEmpty { return .object(self) }
+        return try member("Item", arguments, in: interpreter)
+    }
+
+    func member(_ name: String, _ arguments: VBAArguments, in interpreter: VBAInterpreter) throws -> VBAValue {
+        switch name.lowercased() {
+        case "count": return .integer(count)
+        case "", "item":
+            let selector = try interpreter.letValue(arguments.required(0, "Index"))
+            if case .string(let key) = selector, !names.isEmpty {
+                guard let index = names.firstIndex(where: { $0.caseInsensitiveCompare(key) == .orderedSame })
+                else { throw VBAError.subscriptOutOfRange }
+                return item(index)
+            }
+            let index = try selector.asInteger()
+            guard index > 0, index <= count else { throw VBAError.subscriptOutOfRange }
+            return item(index - 1)
+        default: throw VBAError.unsupportedMember(name)
+        }
+    }
+
+    func elements(in _: VBAInterpreter) throws -> [VBAValue] { (0..<count).map(item) }
+}
+
+final class VBATableObject: VBAObject {
+    unowned let host: VBAExcelHost
+    let table: TableDefinition
+    let typeName = "ListObject"
+
+    init(host: VBAExcelHost, table: TableDefinition) {
+        self.host = host
+        self.table = table
+    }
+
+    func cells(_ range: CellRange?) -> VBAValue {
+        guard let range else { return .nothing }
+        return .object(host.range(table.sheetID, range))
+    }
+
+    func member(_ name: String, _ arguments: VBAArguments, in interpreter: VBAInterpreter) throws -> VBAValue {
+        let sheet = try host.sheet(table.sheetID)
+        switch name.lowercased() {
+        case "name", "displayname": return .string(table.name)
+        case "parent": return .object(host.worksheetObject(table.sheetID))
+        case "range": return cells(table.range)
+        case "databodyrange": return cells(table.resolve("#Data", row: nil))
+        case "headerrowrange": return cells(table.resolve("#Headers", row: nil))
+        case "totalsrowrange": return cells(table.resolve("#Totals", row: nil))
+        case "showheaders": return .boolean(table.headerRowCount > 0)
+        case "showtotals": return .boolean(table.totalsRowCount > 0)
+        case "listcolumns", "listrows":
+            let columns = name.lowercased() == "listcolumns"
+            let count = columns ? min(table.columns.count, table.range.columnRange.count) : table.dataRows?.count ?? 0
+            let collection = VBATableCollection(name: columns ? "ListColumns" : "ListRows", count: count,
+                                                names: columns ? Array(table.columns.prefix(count)) : []) {
+                .object(VBATableItem(owner: self, index: $0, column: columns))
+            }
+            return try collection.selected(arguments, in: interpreter)
+        case "showautofilter":
+            return .boolean(table.filterRange.flatMap { sheet.tableFilters[$0] } != nil)
+        case "autofilter":
+            guard let range = table.filterRange, sheet.tableFilters[range] != nil else { return .nothing }
+            return .object(VBATableFilter(owner: self, range: range))
+        default: throw VBAError.unsupportedMember(name)
+        }
+    }
+
+    func setMember(_ name: String, _: VBAArguments, to value: VBAValue, in interpreter: VBAInterpreter) throws {
+        guard name.lowercased() == "showautofilter" else { throw VBAError.unsupportedMember(name) }
+        let show = try interpreter.letValue(value).asBoolean()
+        try host.modifySheet(table.sheetID) { sheet in
+            guard let area = table.filterRange, sheet.canFilterTable(in: area) else { throw VBAError(number: 1004, "Invalid table") }
+            if show != (sheet.tableFilters[area] != nil) {
+                sheet.setTableFilter(show ? AutoFilter(range: area) : nil, in: area)
+            }
+        }
+    }
+}
+
+private final class VBATableItem: VBAObject {
+    let owner: VBATableObject
+    let index: Int
+    let column: Bool
+    var typeName: String { column ? "ListColumn" : "ListRow" }
+
+    init(owner: VBATableObject, index: Int, column: Bool) {
+        self.owner = owner
+        self.index = index
+        self.column = column
+    }
+
+    func member(_ name: String, _: VBAArguments, in _: VBAInterpreter) throws -> VBAValue {
+        let table = owner.table
+        switch name.lowercased() {
+        case "index": return .integer(index + 1)
+        case "parent": return .object(owner)
+        case "name" where column: return .string(table.columns[index])
+        case "databodyrange" where column:
+            guard var range = table.resolve("#Data", row: nil) else { return .nothing }
+            range.start.column += index
+            range.end.column = range.start.column
+            return owner.cells(range)
+        case "range":
+            var range = table.range
+            if column {
+                range.start.column += index
+                range.end.column = range.start.column
+            } else {
+                range.start.row += table.headerRowCount + index
+                range.end.row = range.start.row
+            }
+            return owner.cells(range)
+        default: throw VBAError.unsupportedMember(name)
+        }
+    }
+}
+
+private final class VBATableFilter: VBAObject {
+    let owner: VBATableObject
+    let range: CellRange
+    let typeName = "AutoFilter"
+
+    init(owner: VBATableObject, range: CellRange) {
+        self.owner = owner
+        self.range = range
+    }
+
+    func member(_ name: String, _: VBAArguments, in _: VBAInterpreter) throws -> VBAValue {
+        let sheet = try owner.host.sheet(owner.table.sheetID)
+        guard var filter = sheet.tableFilters[range] else { throw VBAError(number: 1004, "No active filter") }
+        switch name.lowercased() {
+        case "range": return owner.cells(range)
+        case "filtermode": return .boolean(filter.isFiltering)
+        case "showalldata", "applyfilter":
+            if name.lowercased() == "showalldata" { filter.columns = [:] }
+            guard filter.isEvaluable else { throw VBAError.notSupported("AutoFilter operator") }
+            try owner.host.modifySheet(owner.table.sheetID) { $0.setTableFilter(filter, in: range) }
+            return .empty
+        default: throw VBAError.unsupportedMember(name)
         }
     }
 }

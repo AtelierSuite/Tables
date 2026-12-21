@@ -303,6 +303,10 @@ public final class VBARangeObject: VBAObject {
             return .object(make(CellRange(start: CellAddress(row: 0, column: range.start.column),
                                           end: CellAddress(row: Worksheet.maximumRowCount - 1, column: range.end.column)),
                                 mode: .columns))
+        case "listobject":
+            guard let table = host.workbook.tables.first(where: { $0.sheetID == sheetID && $0.range.contains(range.start) })
+            else { return .nothing }
+            return .object(VBATableObject(host: host, table: table))
         case "currentregion":
             return .object(make(try currentRegion()))
         case "worksheet", "parent":
@@ -764,13 +768,29 @@ public final class VBARangeObject: VBAObject {
     private func autoFilter(_ arguments: VBAArguments, in interpreter: VBAInterpreter) throws {
         host.refreshIfStale()
         let sheet = try host.sheet(sheetID)
-        let area = try rowCount == 1 && columnCount == 1 ? currentRegion() : covered(in: sheet)
         let failure = VBAError(number: 1004, "Invalid AutoFilter arguments")
-        guard !host.workbook.tables.contains(where: { $0.sheetID == sheetID && $0.range.intersects(area) }) else {
-            throw VBAError.notSupported("AutoFilter on a table")
+        let table = host.workbook.tables.first { $0.sheetID == sheetID && $0.range.contains(range.start) }
+        let area: CellRange
+        if let table {
+            guard let filterRange = table.filterRange, sheet.canFilterTable(in: filterRange),
+                  range.isSingleCell || range == table.range || range == filterRange || range == table.resolve("#Headers", row: nil)
+            else { throw failure }
+            area = filterRange
+        } else {
+            area = try range.isSingleCell ? currentRegion() : covered(in: sheet)
+            guard !host.workbook.tables.contains(where: { $0.sheetID == sheetID && $0.range.intersects(area) })
+            else { throw failure }
         }
         if arguments.isEmpty {
-            try host.modifySheet(sheetID) { $0.setAutoFilter(on: sheet.autoFilter?.range == area ? nil : area) }
+            try host.modifySheet(sheetID) { sheet in
+                if table != nil {
+                    sheet.setTableFilter(sheet.tableFilters[area] == nil ? AutoFilter(range: area) : nil, in: area)
+                } else if sheet.worksheetFilter?.range == area {
+                    sheet.clearWorksheetFilter(remove: true)
+                } else {
+                    sheet.setAutoFilter(on: area)
+                }
+            }
             return
         }
         guard arguments.value(4, "SubField") == nil else { throw VBAError.notSupported("AutoFilter SubField") }
@@ -801,7 +821,18 @@ public final class VBARangeObject: VBAObject {
             throw VBAError.notSupported("AutoFilter operator")
         }
         try host.modifySheet(sheetID) { sheet in
-            if sheet.autoFilter?.range != area { sheet.setAutoFilter(on: area) }
+            if table != nil {
+                var filter = sheet.tableFilters[area] ?? AutoFilter(range: area)
+                filter.columns[field - 1] = criterion
+                guard filter.isEvaluable else { throw failure }
+                if let visible {
+                    if visible { filter.hiddenButtons.remove(field - 1) }
+                    else { filter.hiddenButtons.insert(field - 1) }
+                }
+                sheet.setTableFilter(filter, in: area)
+                return
+            }
+            if sheet.worksheetFilter?.range != area || sheet.autoFilter?.range != area { sheet.setAutoFilter(on: area) }
             if let visible {
                 if visible { sheet.autoFilter?.hiddenButtons.remove(field - 1) }
                 else { sheet.autoFilter?.hiddenButtons.insert(field - 1) }

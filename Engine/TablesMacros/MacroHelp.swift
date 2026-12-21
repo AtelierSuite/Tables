@@ -111,14 +111,14 @@ public enum MacroHelp {
     public static let unavailableWorkbookMembers = ["Close", "PrintOut", "Protect", "SaveAs", "SaveCopyAs"]
     public static let sheetsMembers = ["Add", "Count", "Item"]
     public static let worksheetMembers = [
-        "Activate", "AutoFilterMode", "Calculate", "Cells", "CodeName", "Columns", "Copy", "Delete", "Evaluate", "FilterMode", "Index", "Move", "Name",
+        "Activate", "AutoFilterMode", "Calculate", "Cells", "CodeName", "Columns", "Copy", "Delete", "Evaluate", "FilterMode", "Index", "ListObjects", "Move", "Name",
         "Next", "Parent", "Paste", "Previous", "Protect", "Range", "Rows", "Select", "ShowAllData", "Unprotect", "UsedRange", "Visible",
     ]
     public static let rangeMembers = [
         "Activate", "Address", "Areas", "AutoFill", "AutoFilter", "AutoFit", "Borders", "Cells", "Clear", "ClearContents", "ClearFormats", "Column",
         "ColumnWidth", "Columns", "Copy", "Count", "CurrentRegion", "Cut", "Delete", "End", "EntireColumn", "EntireRow",
         "FillDown", "FillLeft", "FillRight", "FillUp", "Find", "Font", "Formula", "HasFormula", "Height", "Hidden", "HorizontalAlignment", "IndentLevel", "Insert",
-        "Interior", "Item", "Merge", "MergeArea", "MergeCells", "NumberFormat", "Offset", "PasteSpecial", "Range",
+        "Interior", "Item", "ListObject", "Merge", "MergeArea", "MergeCells", "NumberFormat", "Offset", "PasteSpecial", "Range",
         "RemoveDuplicates", "Resize", "Row", "RowHeight", "Rows", "Select", "Sort", "SpecialCells", "Text", "UnMerge", "Value", "Value2",
         "VerticalAlignment", "Width", "Worksheet", "WrapText",
     ]
