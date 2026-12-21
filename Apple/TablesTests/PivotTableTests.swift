@@ -424,6 +424,38 @@ struct PivotTableTests {
         }
     }
 
+    @Test("Comparisons and running totals use the subtotal function of their own group")
+    func subtotalComparisons() throws {
+        var workbook = try read(withSlicer: false)
+        let id = workbook.pivotTables[0].id
+        try workbook.updatePivotTable(id) { pivot in
+            pivot.rowFields = [0, 1]
+            pivot.columnFields = []
+            pivot.fields[0].customSubtotals = [.count, .average]
+            pivot.dataFields[0].showDataAs = "runTotal"
+            pivot.dataFields[0].baseField = 0
+        }
+        let again = try XLSXReader.workbook(from: saved(workbook))
+        var pivot = again.pivotTables[0]
+        let cache = try #require(again.pivotCaches.first)
+        func subtotals(_ kind: String) -> [PivotValue] {
+            let layout = pivot.layout(from: cache)
+            return layout.rowItems.enumerated().compactMap { index, item in
+                item.kind == kind ? layout.cells[layout.firstDataRow + index][layout.firstDataColumn] : nil
+            }
+        }
+        #expect(subtotals("countA") == [.number(3), .number(4), .number(6)])
+        #expect(subtotals("avg").first == .number(19.0 / 3))
+        pivot.dataFields[0].showDataAs = "difference"
+        pivot.dataFields[0].baseItem = 0
+        #expect(subtotals("countA").last == .number(-1))
+        pivot.dataFields[0].share = .ofRow
+        #expect(pivot.blocker(in: cache) == nil)
+        #expect(subtotals("countA") == Array(repeating: .number(1), count: 3))
+        pivot.dataFields[0].share = .ofTotal
+        #expect(pivot.blocker(in: cache) == .unsupported(.customSubtotals))
+    }
+
     @Test("Running totals follow the selected axis and carry through empty intersections")
     func runningTotals() throws {
         let workbook = try read()

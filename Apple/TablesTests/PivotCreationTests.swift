@@ -30,6 +30,34 @@ struct PivotCreationTests {
         return (workbook, id)
     }
 
+    @Test("Matching custom subtotals refresh at row and column intersections")
+    func matchingSubtotals() throws {
+        var book = data()
+        for (row, label) in ["Year", "2025", "2025", "2025", "2026"].enumerated() {
+            book.sheets[0][CellAddress(row: row, column: 3)].value = .text(label)
+            book.sheets[0][CellAddress(row: row, column: 4)].value = .text(row == 0 ? "Quarter" : "Q" + String(row))
+        }
+        let id = try book.addPivotTable(from: .worksheet(sheet: "Data", reference: "A1:E5", name: nil))
+        try book.updatePivotTable(id) {
+            $0.rowFields = [0, 1]
+            $0.columnFields = [3, 4]
+            $0.dataFields = [PivotDataField(name: "Sales", field: 2, aggregation: .sum)]
+            $0.fields[0].customSubtotals = [.average]
+            $0.fields[3].customSubtotals = [.average]
+        }
+        var again = try XLSXReader.workbook(from: XLSXWriter.data(from: book))
+        try again.refreshPivotTable(again.pivotTables[0].id)
+        var pivot = again.pivotTables[0]
+        let cache = try #require(again.pivotCaches.first)
+        let layout = pivot.layout(from: cache)
+        let row = try #require(layout.rowItems.firstIndex { $0.kind == "avg" })
+        let column = try #require(layout.columnItems.firstIndex { $0.kind == "avg" })
+        #expect(layout.cells[layout.firstDataRow + row][layout.firstDataColumn + column] == .number(7.5))
+        #expect(layout.cells.last?.last == .number(50))
+        pivot.fields[3].customSubtotals = [.max]
+        #expect(pivot.blocker(in: cache) == .unsupported(.customSubtotals))
+    }
+
     @Test("Source edits and clears refresh a pivot without a manual refresh")
     func sourceChanges() throws {
         var (book, id) = try pivoted()

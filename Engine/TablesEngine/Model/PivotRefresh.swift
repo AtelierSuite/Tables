@@ -150,12 +150,19 @@ extension PivotTable {
                   data.showDataAs == "runTotal" || data.baseItem == 1_048_828 || data.baseItem == 1_048_829
                     || fields[data.baseField].items.indices.contains(data.baseItem) else { return .unsupported(.showValuesAs) }
         }
-        func custom(_ axis: [Int]) -> Bool {
-            axis.contains { fields.indices.contains($0) && !fields[$0].customSubtotals.isEmpty }
+        func custom(_ axis: [Int]) -> Set<PivotAggregation> {
+            let groups = axis.filter { fields.indices.contains($0) }.dropLast()
+            return Set(groups.flatMap { fields[$0].customSubtotals })
         }
-        if custom(rowFields) && custom(columnFields)
-            || (custom(rowFields) || custom(columnFields)) && dataFields.contains(where: { $0.showDataAs != nil }) {
+        let rowFunctions = custom(rowFields), columnFunctions = custom(columnFields)
+        if !rowFunctions.isEmpty && !columnFunctions.isEmpty && rowFunctions.union(columnFunctions).count > 1 {
             return .unsupported(.customSubtotals)
+        }
+        for data in dataFields where data.showDataAs != nil && !data.needsBase {
+            if data.share != .ofRow && !rowFunctions.subtracting([data.aggregation]).isEmpty
+                || data.share != .ofColumn && !columnFunctions.subtracting([data.aggregation]).isEmpty {
+                return .unsupported(.customSubtotals)
+            }
         }
         return nil
     }
@@ -457,6 +464,7 @@ extension PivotTable {
         }
         struct ComparisonKey: Hashable {
             var field: Int
+            var function: PivotAggregation
             var group: Key
         }
         var running: [ComparisonKey: Double] = [:]
@@ -497,7 +505,7 @@ extension PivotTable {
                         return onRows ? Key(row: path, column: entry.path) : Key(row: line.path, column: path)
                     }
                     if data.showDataAs == "runTotal" {
-                        let group = ComparisonKey(field: dataIndex, group: replacing(-1))
+                        let group = ComparisonKey(field: dataIndex, function: aggregation, group: replacing(-1))
                         if let number = value.number { running[group, default: 0] += number }
                         if case .error = value { cells[row][labelColumns + column] = value }
                         else if let total = running[group] { cells[row][labelColumns + column] = .number(total) }
@@ -505,7 +513,7 @@ extension PivotTable {
                     }
                     let item = neighbors[dataIndex]?[current] ?? data.baseItem
                     guard let part = value.number, item != current || data.showDataAs == "percent",
-                          let base = result(replacing(item), dataIndex, data.aggregation).number else { continue }
+                          let base = result(replacing(item), dataIndex, aggregation).number else { continue }
                     let result: PivotValue
                     if data.showDataAs == "difference" { result = .number(part - base) }
                     else if base == 0 { result = .error(CellError.divideByZero.rawValue) }
@@ -538,7 +546,7 @@ extension PivotTable {
                 case .ofColumn: whole = Key(row: [], column: entry.path)
                 }
                 guard let part = value.number,
-                      let total = result(whole, dataIndex, data.aggregation).number else { continue }
+                      let total = result(whole, dataIndex, aggregation).number else { continue }
                 cells[row][labelColumns + column] = total == 0 ? .error(CellError.divideByZero.rawValue) : .number(part / total)
             }
         }
