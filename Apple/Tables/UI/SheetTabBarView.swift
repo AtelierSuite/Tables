@@ -214,7 +214,7 @@ struct SheetTabBarView: View {
         }
         // Protection is an XLSX file's to keep.
         var protection: [HeaderMenuAction] = []
-        if state.allowsComments {
+        if state.allowsComments && !state.isNumbersDocument {
             protection.append(.separator)
             if !sheet.isChartSheet {
                 protection.append(HeaderMenuAction(

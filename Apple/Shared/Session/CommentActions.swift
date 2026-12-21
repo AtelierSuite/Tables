@@ -25,7 +25,7 @@ extension EditorState {
     /// if it has neither.
     func showComment(at address: CellAddress, kind: CellComment.Kind, in workbook: Workbook) {
         select(address, in: activeSheet(in: workbook))
-        newCommentKind = kind
+        newCommentKind = isNumbersDocument ? .thread : kind
         presentedPanel = .comment
     }
 

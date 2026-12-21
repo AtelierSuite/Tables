@@ -694,7 +694,9 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
                 menu.addItem(MainMenu.item(String(localized: "CellMenu.DeleteComment"), #selector(deleteComment(_:))))
             } else {
                 menu.addItem(MainMenu.item(String(localized: "CellMenu.NewComment"), #selector(newComment(_:))))
-                menu.addItem(MainMenu.item(String(localized: "CellMenu.NewNote"), #selector(newNote(_:))))
+                if !document.state.isNumbersDocument {
+                    menu.addItem(MainMenu.item(String(localized: "CellMenu.NewNote"), #selector(newNote(_:))))
+                }
             }
         }
         if let document, document.state.allowsHyperlinks || document.state.hyperlink(at: address, in: document.workbook) != nil {
@@ -904,7 +906,9 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         case #selector(paste(_:)), #selector(pasteSpecial(_:)):
             return isCells && (state.clipboard?.isEmpty == false
                 || NSPasteboard.general.canReadObject(forClasses: [NSString.self]))
-        case #selector(newComment(_:)), #selector(newNote(_:)), #selector(showCommentPanel(_:)):
+        case #selector(newNote(_:)):
+            return isCells && state.allowsComments && !state.isNumbersDocument
+        case #selector(newComment(_:)), #selector(showCommentPanel(_:)):
             return isCells && state.allowsComments
         case #selector(deleteComment(_:)):
             return isCells && state.allowsComments

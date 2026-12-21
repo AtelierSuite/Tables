@@ -276,7 +276,8 @@ public sealed partial class MainWindow : Window
         bool Allows(string key) => info.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.True;
         var comments = Allows("allowsComments");
         foreach (var item in commentItems) item.IsEnabled = comments;
-        linkItems[0].IsEnabled = comments;
+        commentItems[1].IsEnabled = Allows("allowsNotes");
+        linkItems[0].IsEnabled = Allows("allowsViewOptions");
         linkItems[1].IsEnabled = state.IsLinked;
         linkItems[2].IsEnabled = state.HasLink;
         filterItem.IsEnabled = Allows("allowsFiltering");
@@ -286,7 +287,7 @@ public sealed partial class MainWindow : Window
         pivotsItem.IsEnabled = Allows("hasPivots");
         pivotEditorItem.IsEnabled = Allows("allowsPassword");
         validationItem.IsEnabled = rulesItem.IsEnabled = Allows("allowsValidation");
-        protectSheetItem.IsEnabled = protectWorkbookItem.IsEnabled = comments;
+        protectSheetItem.IsEnabled = protectWorkbookItem.IsEnabled = Allows("allowsViewOptions");
         passwordItem.IsEnabled = Allows("allowsPassword");
         numbersWorkbookItem.IsEnabled = Allows("allowsNumbersWorkbookExport");
         numbersSheetItem.IsEnabled = !Allows("hasPassword");
@@ -683,13 +684,16 @@ public sealed partial class MainWindow : Window
                     if (state?.Comment == null)
                     {
                         Add("CellMenu.NewComment", () => Run("comment"));
-                        Add("CellMenu.NewNote", () => Run("note"));
+                        if (Flag(info, "allowsNotes")) Add("CellMenu.NewNote", () => Run("note"));
                     }
                     else
                     {
                         Add("CellMenu.ShowComment", () => Run("comment"));
                         Add("CellMenu.DeleteComment", () => Run("deleteComments"));
                     }
+                }
+                if (Flag(info, "allowsViewOptions"))
+                {
                     Add(state?.HasLink == true ? "Hyperlink.Menu.EditExisting" : "Hyperlink.Menu.Add", () => Run("link"));
                     if (state?.IsLinked == true) Add("Hyperlink.Menu.Open", () => Run("followLink"));
                     if (state?.HasLink == true) Add("Hyperlink.Remove", () => Run("removeLinks"));

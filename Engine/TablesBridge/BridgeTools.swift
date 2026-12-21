@@ -526,7 +526,7 @@ extension WebSession {
 
     func addComment(_ text: String, isNote: Bool, author: String) {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard allowsComments, !body.isEmpty else { return }
+        guard allowsComments, !isNote || !document.isNumbers, !body.isEmpty else { return }
         let index = activeIndex
         let address = selectedAddress
         change {

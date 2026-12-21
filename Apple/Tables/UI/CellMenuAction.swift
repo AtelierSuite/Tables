@@ -82,10 +82,12 @@ struct CellMenuBuilder {
                     HeaderMenuAction(title: String(localized: "CellMenu.NewComment"), symbol: "plus.bubble") {
                         state.showComment(at: address, kind: .thread, in: workbook.wrappedValue)
                     },
-                    HeaderMenuAction(title: String(localized: "CellMenu.NewNote"), symbol: "note.text.badge.plus") {
-                        state.showComment(at: address, kind: .note, in: workbook.wrappedValue)
-                    },
                 ]
+                if !state.isNumbersDocument {
+                    actions.append(HeaderMenuAction(title: String(localized: "CellMenu.NewNote"), symbol: "note.text.badge.plus") {
+                        state.showComment(at: address, kind: .note, in: workbook.wrappedValue)
+                    })
+                }
             }
         }
         if state.allowsInsertingAndDeleting, !state.hasMultipleSelections {

@@ -337,7 +337,9 @@ public sealed partial class MainWindow
         var delete = new Button { Content = Loc.T("Comment.Delete") };
         string? action = null;
         ContentDialog? open = null;
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { toggle, delete } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        if (Flag(info, "allowsNotes")) buttons.Children.Add(toggle);
+        buttons.Children.Add(delete);
         var content = Form(new ScrollViewer { Content = thread, MaxHeight = 260 }, reply, buttons);
         if (resolved) content.Children.Insert(1, Note(Loc.T("Comment.Resolved.Footer")));
         var dialog = new ContentDialog

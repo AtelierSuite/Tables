@@ -608,6 +608,8 @@ function keepName(name) {
 
 /** The comment on the active cell: a note to edit, a conversation to reply to, or a new one of either. */
 export async function showComment(app, { note = true } = {}) {
+  const allowsNotes = !!app.engine.info?.allowsNotes;
+  if (!allowsNotes) note = false;
   const info = await app.engine.call("commentInfo");
   const cell = app.engine.state?.name ?? "";
   const area = (name, placeholder, value = "") =>
@@ -617,7 +619,7 @@ export async function showComment(app, { note = true } = {}) {
   let body, buttons;
   if (!info) {
     body = `
-      <div class="ds-form">${html.row(t("Comment.Kind"), html.popup("kind", t("Comment.Kind"), [["note", t("Comment.Kind.Note")], ["thread", t("Comment.Kind.Thread")]], note ? "note" : "thread"))}</div>
+      ${allowsNotes ? html.row(t("Comment.Kind"), html.popup("kind", t("Comment.Kind"), [["note", t("Comment.Kind.Note")], ["thread", t("Comment.Kind.Thread")]], note ? "note" : "thread")) : ""}
       ${area("text", t(note ? "Comment.NewNote.Placeholder" : "Comment.NewThread.Placeholder"))}
       ${author}`;
     buttons = `${cancel}${html.primary(t("Comment.Post"))}`;
@@ -634,7 +636,7 @@ export async function showComment(app, { note = true } = {}) {
       ${info.resolved ? `<p class="ds-caption app__tool-status">${escapeHTML(t("Comment.Resolved.Footer"))}</p>` : `${area("text", t("Comment.Reply.Placeholder"))}${author}`}`;
     buttons = `
       ${html.button(t("Comment.Delete"), "data-delete", "ds-button--danger")}
-      ${html.button(t(info.resolved ? "Comment.Reopen" : "Comment.Resolve"), "data-resolve")}
+      ${allowsNotes ? html.button(t(info.resolved ? "Comment.Reopen" : "Comment.Resolve"), "data-resolve") : ""}
       ${cancel}${info.resolved ? "" : html.primary(t("Comment.Reply"))}`;
   }
   const { backdrop, form, close, field } = openSheet(app, {
@@ -657,7 +659,7 @@ export async function showComment(app, { note = true } = {}) {
     if (!text) return;
     const name = field("author")?.value.trim() ?? "";
     if (field("author")) keepName(name);
-    const call = !info ? app.engine.call("addComment", { text, note: field("kind").value === "note", author: name })
+    const call = !info ? app.engine.call("addComment", { text, note: field("kind")?.value === "note", author: name })
       : info.note ? app.engine.call("updateNote", { text }) : app.engine.call("replyComment", { text, author: name });
     call.then(close, fail(app));
   });

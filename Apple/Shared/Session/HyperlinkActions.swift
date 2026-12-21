@@ -5,7 +5,7 @@ import TablesEngine
 extension EditorState {
     /// Links are kept wherever comments are: not in delimited text, nor in a
     /// Numbers document, which have nowhere to keep them.
-    var allowsHyperlinks: Bool { allowsComments }
+    var allowsHyperlinks: Bool { allowsComments && !isNumbersDocument }
 
     /// The link a cell on the active sheet follows: its own, or the one its
     /// `HYPERLINK` formula names.

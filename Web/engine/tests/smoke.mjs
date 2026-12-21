@@ -311,6 +311,37 @@ test("keeps PivotTable values on rows through layout edits and a save", () => {
   assert.deepEqual(cells.slice(3, 7).map((r) => r.texts[2]), ["17", "2", "5", "1"]);
 });
 
+test("keeps Numbers comments and replies on the right cell through moves and saves", () => {
+  call("new", { name: "Thread.xlsx" });
+  call("select", { row: 3, column: 1 });
+  call("addComment", { text: "Question", author: "Sam", note: true });
+  const { result, payload } = call("exportNumbersSheet");
+  const open = (bytes) => call("open", { name: result.fileName }, bytes).result;
+  const info = open(payload);
+  assert.equal(info.allowsComments, true);
+  assert.equal(info.allowsNotes, false);
+  const messages = () => call("commentInfo").result?.entries.map((entry) => entry.text);
+  call("select", { row: 3, column: 1 });
+  assert.deepEqual(messages(), ["Question"]);
+  call("replyComment", { author: "Kai", text: "回答" });
+  call("insertRows", { above: true });
+  open(call("save").payload);
+  call("select", { row: 4, column: 1 });
+  assert.deepEqual(messages(), ["Question", "回答"]);
+  call("deleteComments");
+  assert.equal(messages(), undefined);
+  call("undo");
+  assert.deepEqual(messages(), ["Question", "回答"]);
+  call("redo");
+  call("select", { row: 0, column: 0 });
+  call("addComment", { text: "Next", author: "Sam", note: false });
+  open(call("save").payload);
+  call("select", { row: 0, column: 0 });
+  assert.deepEqual(messages(), ["Next"]);
+  call("select", { row: 4, column: 1 });
+  assert.equal(messages(), undefined);
+});
+
 test("exports all workbook sheets and keeps cross-sheet calculations live", () => {
   call("new", { name: "Rates.xlsx" });
   call("addSheet");

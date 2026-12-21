@@ -129,8 +129,6 @@ final class EditorState {
     /// has nowhere to keep styling, and in a Numbers document only what can be
     /// saved back into it.
     var formatting = FormattingKinds.all
-    /// False for delimited text and Numbers documents, which have nowhere to
-    /// keep comments and notes.
     var allowsComments = true
     /// False for delimited text and Numbers documents, which have nowhere to
     /// keep defined names.

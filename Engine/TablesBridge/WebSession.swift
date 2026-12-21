@@ -63,7 +63,9 @@ final class WebSession {
     var activeSheet: Worksheet { workbook.sheets[activeIndex] }
 
     var formatting: FormattingKinds { document.formatting(in: activeSheet.id) }
-    var allowsComments: Bool { !document.isPlainText && !document.isNumbers }
+    var allowsComments: Bool {
+        document.numbersSource?.allowsComments(in: activeSheet.id) ?? !document.isPlainText
+    }
     var allowsFreezingPanes: Bool {
         guard let source = document.numbersSource else { return !document.isPlainText }
         guard let table = source.tables[activeSheet.id] else { return false }

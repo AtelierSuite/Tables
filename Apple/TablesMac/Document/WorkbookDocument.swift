@@ -361,7 +361,7 @@ final class WorkbookDocument: NSDocument {
     /// workbook's first visible sheet.
     private func prepareSession() {
         if let id = file.workbook.openingSheetID { state.selectSheet(id, in: file.workbook) }
-        state.allowsComments = !file.isPlainText && !file.isNumbers
+        state.allowsComments = file.numbersSource?.allowsComments(in: activeSheet.id) ?? !file.isPlainText
         state.allowsDefinedNames = !file.isPlainText && !file.isNumbers
         state.allowsFreezingPanes = !file.isPlainText && !file.isNumbers
         state.allowsDataValidation = !file.isPlainText && !file.isNumbers
@@ -374,7 +374,7 @@ final class WorkbookDocument: NSDocument {
     /// What the active sheet can keep, which changes from sheet to sheet in a
     /// Numbers document.
     func refreshCapabilities() {
-        state.allowsComments = !file.isPlainText && !file.isNumbers
+        state.allowsComments = file.numbersSource?.allowsComments(in: activeSheet.id) ?? !file.isPlainText
         state.allowsDefinedNames = !file.isPlainText && !file.isNumbers
         state.allowsFreezingPanes = !file.isPlainText && !file.isNumbers
         state.allowsDataValidation = !file.isPlainText && !file.isNumbers

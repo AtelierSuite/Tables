@@ -198,7 +198,6 @@ struct WorkbookView: View {
             Text("Convert.DropMacros.Message")
         }
         .onAppear {
-            state.allowsComments = !document.isPlainText && !document.isNumbers
             state.allowsDefinedNames = !document.isPlainText && !document.isNumbers
             state.allowsFreezingPanes = !document.isPlainText && !document.isNumbers
             state.allowsDataValidation = !document.isPlainText && !document.isNumbers
@@ -210,6 +209,7 @@ struct WorkbookView: View {
                 state.adoptSavedZoom(in: document.workbook)
                 state.refreshMetrics(in: document.workbook)
             }
+            state.allowsComments = document.numbersSource?.allowsComments(in: activeSheet.id) ?? !document.isPlainText
             state.allowsInsertingAndDeleting = document.allowsMovingCells(in: state.activeSheetID)
             state.formatting = document.formatting(in: state.activeSheetID)
             attachHistory()
@@ -232,6 +232,7 @@ struct WorkbookView: View {
             if let fileURL { SpreadsheetLibrary.show(state.activeSheet(in: document.workbook).name, in: fileURL) }
             // CSV holds one sheet; export whichever one the user is looking at.
             document.csvExport.sheetIndex = state.activeIndex(in: document.workbook)
+            state.allowsComments = document.numbersSource?.allowsComments(in: activeSheet.id) ?? !document.isPlainText
             state.allowsInsertingAndDeleting = document.allowsMovingCells(in: state.activeSheetID)
             state.formatting = document.formatting(in: state.activeSheetID)
             if state.presentedPanel == .format && !state.formatting.contains(.styles)

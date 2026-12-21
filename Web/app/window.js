@@ -340,10 +340,10 @@ export class WorkbookWindow {
       rules: { label: `${t("CellRules.Formatting")}…`, enabled: hasDocument && formatting.styles, run: () => tools.showRules(this) },
       validation: { label: `${t("DataValidation.Title")}…`, enabled: hasDocument, run: () => tools.showValidation(this) },
       comment: {
-        label: t(state?.flags?.comment ? "CellMenu.ShowComment" : "CellMenu.NewComment"), enabled: hasDocument,
+        label: t(state?.flags?.comment ? "CellMenu.ShowComment" : "CellMenu.NewComment"), enabled: hasDocument && !!this.engine.info?.allowsComments,
         run: () => tools.showComment(this, { note: false }),
       },
-      note: { label: t("CellMenu.NewNote"), enabled: hasDocument && !state?.flags?.comment, run: () => tools.showComment(this, { note: true }) },
+      note: { label: t("CellMenu.NewNote"), enabled: hasDocument && !!this.engine.info?.allowsNotes && !state?.flags?.comment, run: () => tools.showComment(this, { note: true }) },
       link: {
         label: t(state?.flags?.link ? "Hyperlink.Menu.EditExisting" : "Hyperlink.Menu.Add"), shortcut: shortcut("K"), enabled: hasDocument,
         run: () => tools.showLink(this),

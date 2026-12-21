@@ -534,7 +534,7 @@ final class Bridge {
             "allowsFreeze": session.allowsFreezingPanes,
             "allowsViewOptions": !document.isPlainText && !document.isNumbers,
             "allowsInsertDelete": session.allowsInsertingAndDeleting,
-            "allowsComments": session.allowsComments,
+            "allowsComments": session.allowsComments, "allowsNotes": !document.isPlainText && !document.isNumbers,
             "allowsCharts": session.allowsCharts,
             "allowsFiltering": session.allowsFiltering, "allowsValidation": session.allowsDataValidation,
             "hasLinks": document.workbook.hasWorkbookLinks,
