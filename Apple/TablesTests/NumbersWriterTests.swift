@@ -282,6 +282,35 @@ struct NumbersWriterTests {
         #expect(reread.sheets[0][CellAddress(a1: "A2")!].value == .text("Rent"))
     }
 
+    @Test("Numbers saves new merges, removes them and protects header boundaries and tracked ranges")
+    func mergeRoundTrip() throws {
+        var document = NumbersDocumentBuilder()
+        var table = NumbersDocumentBuilder.Table(name: "Prices", rows: [
+            [.text("Name"), .text("Price")], [.text("Pear"), .text("Discard")], [.text("Apple"), .empty]
+        ])
+        table.headerRows = 1
+        let tracked = CellRange(start: CellAddress(a1: "A3")!, end: CellAddress(a1: "B3")!)
+        table.mergeOwnerRanges = [tracked]
+        document.addSheet("Shop", tables: [table])
+        var (book, source) = try NumbersReader.document(from: document.singleFile())
+        var invalid = book
+        invalid.sheets[0].unmerge(tracked)
+        #expect(NumbersEditPolicy.violation(in: invalid, source: source) == .structure)
+        invalid = book
+        _ = invalid.sheets[0].mergeKeepingFirstCell(CellRange(start: CellAddress(a1: "A1")!, end: CellAddress(a1: "A2")!))
+        #expect(NumbersEditPolicy.violation(in: invalid, source: source) == .structure)
+        let range = CellRange(start: CellAddress(a1: "A2")!, end: CellAddress(a1: "B2")!)
+        let merged = book.sheets[0].mergeKeepingFirstCell(range)
+        #expect(merged)
+        (book, source) = try NumbersReader.document(from: save(book, source))
+        #expect(Set(book.sheets[0].mergedRanges) == [range, tracked])
+        #expect(book.sheets[0][range.start].value == .text("Pear"))
+        #expect(book.sheets[0][range.end].isBlank)
+        book.sheets[0].unmerge(range)
+        let final = try NumbersReader.workbook(from: save(book, source))
+        #expect(final.sheets[0].mergedRanges == [tracked])
+    }
+
     @Test("Numbers freezes whole header groups and can unfreeze each axis independently")
     func frozenHeaders() throws {
         var document = NumbersDocumentBuilder()
@@ -1130,9 +1159,9 @@ struct NumbersFormattingTests {
     @Test("Only the formatting a table can keep is offered for it")
     func offeredFormatting() throws {
         var table = try #require(document().1.tables.values.first)
-        #expect(NumbersEditPolicy.formatting(in: table) == [.numberFormats, .styles, .fonts, .indents])
+        #expect(NumbersEditPolicy.formatting(in: table) == [.numberFormats, .styles, .fonts, .indents, .merging])
         table.canFormat = false
-        #expect(NumbersEditPolicy.formatting(in: table) == .numberFormats)
+        #expect(NumbersEditPolicy.formatting(in: table) == [.numberFormats, .merging])
         table.hasUnmergedChanges = true
         #expect(NumbersEditPolicy.formatting(in: table).isEmpty)
         table.hasUnmergedChanges = false

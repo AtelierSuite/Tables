@@ -157,7 +157,8 @@ public enum NumbersReader {
                 var worksheet = reader.worksheet
                 let strokes = archive[model.message.message(49)]?.message
                 if let strokes { readStrokes(strokes, archive: archive, into: &worksheet) }
-                worksheet.mergedRanges += mergeOwners.ranges(for: model.message)
+                let trackedMerges = mergeOwners.ranges(for: model.message)
+                worksheet.mergedRanges += trackedMerges.filter { !worksheet.mergedRanges.contains($0) }
                 Self.fitRows(of: &worksheet, to: model.info)
                 worksheet.backgroundColorHex = background
                 // A sheet's one table goes by the sheet's name, as people think
@@ -202,6 +203,7 @@ public enum NumbersReader {
                     canFormat: model.message.message(4)?.has(5) ?? false
                         && NumbersStyles.Regions(model: model.message).hasBodyStyles,
                     hasStrokes: strokes != nil,
+                    trackedMerges: Set(trackedMerges),
                     hasRichText: reader.hasRichText,
                     hasUnmergedChanges: !objects(rewrittenWith: model.identifier, archive)
                         .union(rewrittenByAnySave).isDisjoint(with: archive.patchedObjects),
@@ -342,7 +344,7 @@ public enum NumbersReader {
         let store = model.message(4)
         objects.formUnion((store?.message(3)?.messages(1) ?? []).compactMap { $0.message(2)?.uint(1) })
         objects.formUnion((store?.message(1)?.messages(2) ?? []).compactMap { $0.uint(1) })
-        objects.formUnion([2, 4, 5, 6].compactMap { store?.message($0)?.uint(1) })
+        objects.formUnion([2, 4, 5, 6, 13].compactMap { store?.message($0)?.uint(1) })
         objects.formUnion([46, 49].compactMap { model.message($0)?.uint(1) })
         if let borders = archive[model.message(49)]?.message {
             objects.formUnion((4...7).flatMap { borders.messages($0) }.compactMap { $0.uint(1) })
@@ -584,6 +586,7 @@ public final class NumbersSource: @unchecked Sendable {
         /// body, for formatting to go in.
         public var canFormat = false
         public var hasStrokes = false
+        public var trackedMerges: Set<CellRange> = []
         /// Whether any cell holds rich text, whose runs keep their own text
         /// formatting.
         public var hasRichText = false

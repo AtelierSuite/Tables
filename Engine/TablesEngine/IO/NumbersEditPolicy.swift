@@ -203,7 +203,22 @@ public enum NumbersEditPolicy {
                 guard !table.isPivot, sheet.frozenRows == 0 || sheet.frozenRows == table.headerRows,
                       sheet.frozenColumns == 0 || sheet.frozenColumns == table.headerColumns else { return .structure }
             }
-            guard sheet.mergedRanges == previous.mergedRanges else { return .structure }
+            if sheet.mergedRanges != previous.mergedRanges {
+                guard !table.isPivot, !moved, table.trackedMerges.isSubset(of: sheet.mergedRanges) else { return .structure }
+                let footer = sheet.rowCount - min(sheet.rowCount, table.footerRows)
+                for box in sheet.mergedRanges where !previous.mergedRanges.contains(box) {
+                    guard box == box.normalized, !box.isSingleCell, sheet.contains(box.start), sheet.contains(box.end),
+                          box.start.row <= 65535, box.rowRange.count <= 65535,
+                          box.start.column <= 65535, box.columnRange.count <= 65535,
+                          (box.start.row < table.headerRows) == (box.end.row < table.headerRows),
+                          (box.start.column < table.headerColumns) == (box.end.column < table.headerColumns),
+                          (box.start.row < footer) == (box.end.row < footer),
+                          !sheet.mergedRanges.contains(where: { $0 != box && $0.intersects(box) }),
+                          !table.protectedCells.contains(where: box.contains),
+                          !sheet.storedAddresses(in: box).contains(where: { $0 != box.start && !sheet[$0].isBlank })
+                    else { return .structure }
+                }
+            }
             if sheet.hiddenRows != previous.hiddenRows || sheet.hiddenColumns != previous.hiddenColumns {
                 if moved { return .movingCells }
                 if !canHide(sheet, table: table, imported: imported) { return .structure }
@@ -283,6 +298,7 @@ public enum NumbersEditPolicy {
     public static func formatting(in table: NumbersSource.Table) -> FormattingKinds {
         if table.isPivot || table.hasUnmergedChanges { return [] }
         var kinds: FormattingKinds = table.canFormat ? [.numberFormats, .styles, .fonts, .indents] : .numberFormats
+        kinds.insert(.merging)
         if table.hasStrokes { kinds.insert(.borders) }
         return kinds
     }

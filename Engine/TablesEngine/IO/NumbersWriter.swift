@@ -625,6 +625,9 @@ private struct TableWriter {
 
     func write(into patch: inout Patch) throws {
         guard var model = patch[table.modelIdentifier], var store = model.message(4) else { return }
+        if sheet.mergedRanges != imported.mergedRanges {
+            try writeMerges(store: &store, patch: &patch)
+        }
         if sheet.frozenRows != imported.frozenRows { model.set(12, bool: sheet.frozenRows > 0) }
         if sheet.frozenColumns != imported.frozenColumns { model.set(13, bool: sheet.frozenColumns > 0) }
         var strings = StringTable(reference: store.message(4), patch: patch)
@@ -697,6 +700,37 @@ private struct TableWriter {
             ) ?? model
         }
         try patch.change(table.modelIdentifier, to: model)
+    }
+
+    private func writeMerges(store: inout ProtobufMessage, patch: inout Patch) throws {
+        let id = store.message(13)?.uint(1)
+        var map = id.flatMap { patch[$0] } ?? ProtobufMessage()
+        func packed(_ column: Int, _ row: Int) throws -> ProtobufMessage {
+            guard let x = UInt16(exactly: column), let y = UInt16(exactly: row) else {
+                throw NumbersEditPolicy.Violation.structure
+            }
+            var message = ProtobufMessage()
+            message.set(1, [.fixed32(UInt32(x) << 16 | UInt32(y))])
+            return message
+        }
+        let ranges = try sheet.mergedRanges.filter { !table.trackedMerges.contains($0) }.map { box in
+            var entry = ProtobufMessage()
+            entry.set(1, message: try packed(box.start.column, box.start.row))
+            entry.set(2, message: try packed(box.columnRange.count, box.rowRange.count))
+            return entry
+        }
+        map.set(1, messages: ranges)
+        if let id {
+            try patch.change(id, to: map)
+        } else {
+            guard let added = patch.addObject(map, type: 6144, alongside: table.modelIdentifier) else {
+                throw NumbersEditPolicy.Violation.structure
+            }
+            var ref = ProtobufMessage()
+            ref.set(1, uint: added)
+            store.set(13, message: ref)
+            patch.addReference(from: table.modelIdentifier, to: added)
+        }
     }
 
     private static func differs(_ cell: Cell, from original: Cell) -> Bool {
