@@ -4312,31 +4312,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Formulas Tables can’t work out"
+            "value" : "Formulas showing saved results that may be out of date"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tablesで計算できない数式"
+            "value" : "再計算できず、保存時の結果を表示する数式"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tables에서 계산할 수 없는 수식"
+            "value" : "다시 계산할 수 없어 저장된 결과를 표시하는 수식"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tables 无法计算的公式"
+            "value" : "显示已保存结果且可能过时的公式"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tables 無法計算的公式"
+            "value" : "顯示已儲存結果且可能過時的公式"
           }
         }
       }

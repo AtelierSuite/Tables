@@ -33,6 +33,7 @@ public final class CalculationEngine: FormulaContext {
     private let iterates: Bool
     /// Whether this pass ran into a formula that reads its own result.
     private var metCycle = false
+    private var usedSavedResult = false
     /// The formulas this pass works out, the rest answering with the value
     /// they hold. Nil when it works out all of them.
     private var dirty: Set<CalculationMemo.Place>?
@@ -407,6 +408,7 @@ public final class CalculationEngine: FormulaContext {
 
     private func apply(to workbook: Workbook) -> Workbook {
         var result = workbook
+        if usedSavedResult { result.unsupportedFeatures.record(.unreadFormulas, isPreserved: true) }
         let layouts = actualSpills()
         let pending = dirty.map { Dictionary(grouping: $0, by: \.sheet) }
         for (sheetIndex, sheet) in workbook.sheets.enumerated() {
@@ -823,6 +825,7 @@ public final class CalculationEngine: FormulaContext {
             return .scalar(workbook.sheets[sheetIndex].cells[address]?.value ?? .empty)
         }
         if let saved = savedResult(sheetIndex: sheetIndex, address: address, formula: formula) {
+            usedSavedResult = true
             results[key] = saved
             return saved
         }

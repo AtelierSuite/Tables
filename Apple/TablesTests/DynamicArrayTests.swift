@@ -177,6 +177,7 @@ struct SavedResultTests {
         sheet[CellAddress(a1: "A3")!] = Cell(formula: "NOSUCHTHING(1)")
         var workbook = Workbook(sheets: [sheet])
         workbook.recalculate()
+        #expect(workbook.unsupportedFeatures.preserved.contains(.unreadFormulas))
         #expect(cell(workbook, "A1").value == .number(42))
         #expect(cell(workbook, "A2").value == .number(43))
         #expect(cell(workbook, "A3").value == .error(.nameError))
