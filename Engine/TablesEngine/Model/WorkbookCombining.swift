@@ -205,6 +205,7 @@ private struct PartImporter {
         if let payload = source.sheetRelationshipParts[sheet.id] {
             destination.sheetRelationshipParts[sheet.id] = relationships(payload, in: directory, into: &destination)
         }
+        sheet.tableFilterParts = sheet.tableFilterParts.compactMapValues { imported[$0] }
         if let payload = sheet.preservedVMLRelationships {
             sheet.preservedVMLRelationships = relationships(payload, in: "xl/drawings", into: &destination)
         }

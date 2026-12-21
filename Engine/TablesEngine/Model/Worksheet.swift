@@ -327,7 +327,19 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
     public var phonetics: [CellAddress: PhoneticReading] = [:]
     /// The sheet's filter, if it has one: the header row with its buttons
     /// and what each column shows.
-    public var autoFilter: AutoFilter?
+    public internal(set) var worksheetFilter: AutoFilter?
+    public internal(set) var tableFilters: [CellRange: AutoFilter] = [:]
+    var tableFilterParts: [CellRange: String] = [:]
+    public var autoFilter: AutoFilter? {
+        get { worksheetFilter ?? (tableFilters.count == 1 ? tableFilters.values.first : nil) }
+        set {
+            if let range = (newValue ?? autoFilter)?.range, tableFilterParts[range] != nil {
+                tableFilters[range] = newValue
+            } else {
+                worksheetFilter = newValue
+            }
+        }
+    }
     /// The sparklines drawn in the sheet's cells, by group.
     public var sparklineGroups: [SparklineGroup] = []
     /// The conditional formats the file set, highest priority first.

@@ -132,8 +132,21 @@ extension Worksheet {
     mutating func readAutoFilter(styles: [ConditionalStyle] = []) {
         guard let index = preservedElements.firstIndex(where: { $0.name == "autoFilter" }),
               let root = try? XMLLite.parse(Data(preservedElements[index].xml.utf8)),
-              var filter = AutoFilter(element: root) else { return }
+              let filter = AutoFilter(element: root) else { return }
         preservedElements.remove(at: index)
+        worksheetFilter = loadedFilter(filter, root: root, styles: styles)
+    }
+
+    mutating func readTableFilter(_ table: XMLElement, range: CellRange, path: String, styles: [ConditionalStyle]) {
+        if let root = table.firstChild(named: "autoFilter") {
+            guard let filter = AutoFilter(element: root), filter.range == range else { return }
+            tableFilters[range] = loadedFilter(filter, root: root, styles: styles)
+        }
+        tableFilterParts[range] = path
+    }
+
+    private mutating func loadedFilter(_ original: AutoFilter, root: XMLElement, styles: [ConditionalStyle]) -> AutoFilter {
+        var filter = original
         // A colour filter names its colour by a place in the style table.
         for column in root.children(named: "filterColumn") {
             guard let offset = column.attribute("colId").flatMap(Int.init),
@@ -153,14 +166,14 @@ extension Worksheet {
                 default: false
                 }
             }) {
-                hiddenRows = hiddenRows.filter { !rows.contains($0) }
+                hiddenRows = hiddenRows.filter { !rows.contains($0) || isFilteredRow($0) }
             }
             filter.filteredRows = rowsFilteredOut(by: filter).filter { $0 < rowCount }
             hiddenRows.formUnion(filter.filteredRows)
         } else if let rows = filter.dataRows {
             filter.filteredRows = hiddenRows.filter { rows.contains($0) }
         }
-        autoFilter = filter
+        return filter
     }
 }
 
@@ -169,8 +182,8 @@ extension Workbook {
     /// or whose text is that colour; nil is a cell with no colour of its own.
     /// The colour is added to the workbook's style table, which is how a
     /// file names it.
-    public mutating func setColorFilter(_ color: String?, isText: Bool, forColumn column: Int, onSheetAt index: Int) {
-        guard sheets.indices.contains(index), sheets[index].autoFilter != nil else { return }
+    public mutating func setColorFilter(_ color: String?, isText: Bool, forColumn column: Int, onSheetAt index: Int, at address: CellAddress? = nil) {
+        guard sheets.indices.contains(index), sheets[index].filter(at: address) != nil else { return }
         let existing = preservedPackage.styleSheetElements.firstIndex { $0.name == "dxfs" }
         var format: Int?
         let body: String
@@ -202,6 +215,6 @@ extension Workbook {
                 }
             }
         }
-        sheets[index].setFilter(.color(color, isText: isText, differentialFormat: format), forColumn: column)
+        sheets[index].setFilter(.color(color, isText: isText, differentialFormat: format), forColumn: column, at: address)
     }
 }

@@ -2,9 +2,6 @@ import Foundation
 
 /// An Excel table (a ListObject): a named block of rows with a header row,
 /// which formulas refer to by name, as in `Sales[Amount]` or `[@Price]`.
-///
-/// Tables are read from the file so their names resolve and their styles
-/// draw; the table parts themselves are carried through a save untouched.
 public struct TableDefinition: Hashable, Sendable {
     public var name: String
     public var sheetID: Worksheet.ID
@@ -25,6 +22,13 @@ public struct TableDefinition: Hashable, Sendable {
         let first = range.start.row + headerRowCount
         let last = range.end.row - totalsRowCount
         return first <= last ? first...last : nil
+    }
+
+    public var filterRange: CellRange? {
+        guard headerRowCount == 1, (0..<range.rowRange.count).contains(totalsRowCount) else { return nil }
+        var area = range
+        area.end.row -= totalsRowCount
+        return area
     }
 
     public func columnIndex(named name: String) -> Int? {

@@ -262,7 +262,7 @@ public enum XLSXReader {
         workbook.preservedPackage = preserved
         workbook.unsupportedFeatures = report
         workbook.documentProperties = DocumentPropertiesParts.read(from: preserved)
-        workbook.tables = readTables(workbook: workbook, preserved: preserved, sheetPaths: sheetPaths)
+        readTables(workbook: &workbook, preserved: preserved, sheetPaths: sheetPaths, styles: differentialStyles)
         for table in workbook.tables {
             guard let info = table.style, let name = info.name,
                   let definition = customStyles[name.lowercased()] ?? TableStyleDefinition.builtIn(named: name, theme: theme),
@@ -1649,8 +1649,8 @@ public enum XLSXReader {
 
     /// The tables each sheet's relationships name, from the parts kept for a save.
     private static func readTables(
-        workbook: Workbook, preserved: PreservedPackage, sheetPaths: [String]
-    ) -> [TableDefinition] {
+        workbook: inout Workbook, preserved: PreservedPackage, sheetPaths: [String], styles: [ConditionalStyle]
+    ) {
         let tableType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/table"
         var tables: [TableDefinition] = []
         for (index, sheet) in workbook.sheets.enumerated() {
@@ -1677,14 +1677,18 @@ public enum XLSXReader {
                         totalsLabel: column.attribute("totalsRowLabel"),
                         calculatedFormula: column.firstChild(named: "calculatedColumnFormula")?.text)
                 }
-                tables.append(TableDefinition(
+                let table = TableDefinition(
                     name: name, sheetID: sheet.id, range: range,
                     headerRowCount: root.attribute("headerRowCount").flatMap(Int.init) ?? 1,
                     totalsRowCount: root.attribute("totalsRowCount").flatMap(Int.init) ?? 0,
-                    columns: columns, style: style, columnDetails: details))
+                    columns: columns, style: style, columnDetails: details)
+                tables.append(table)
+                if let area = table.filterRange, sheet.worksheetFilter?.range.intersects(area) != true {
+                    workbook.sheets[index].readTableFilter(root, range: area, path: path, styles: styles)
+                }
             }
         }
-        return tables
+        workbook.tables = tables
     }
 
     /// Brings formulas written before dynamic arrays into today's meaning, and
