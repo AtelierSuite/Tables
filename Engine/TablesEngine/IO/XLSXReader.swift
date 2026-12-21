@@ -298,21 +298,27 @@ public enum XLSXReader {
         report.record(.cellPictures, isPreserved: false)
     }
 
-    /// The parts of `xl/metadata.xml` behind cells' `vm`. Metadata for cube
-    /// functions, which names strings and MDX the writer has no place for, is not kept.
     private static func valueMetadata(_ data: Data?) -> ValueMetadata? {
         guard let data, let root = try? XMLLite.parse(data),
               let blocks = root.firstChild(named: "valueMetadata"),
-              root.firstChild(named: "metadataStrings") == nil, root.firstChild(named: "mdxMetadata") == nil,
               let blocksXML = XMLLite.serialize(blocks) else { return nil }
         let typeElements = root.firstChild(named: "metadataTypes")?.children(named: "metadataType") ?? []
         let types = typeElements.compactMap { XMLLite.serialize($0) }
         let futures = root.children(named: "futureMetadata").filter { $0.attribute("name") != "XLDAPR" }
         let futureXML = futures.compactMap { XMLLite.serialize($0) }
         guard types.count == typeElements.count, futureXML.count == futures.count else { return nil }
-        return ValueMetadata(
+        var values = ValueMetadata(
             types: types, typeNames: typeElements.map { $0.attribute("name") ?? "" }, futureMetadata: futureXML,
             blocks: blocksXML, blockCount: blocks.children(named: "bk").count)
+        if let strings = root.firstChild(named: "metadataStrings") {
+            guard let xml = XMLLite.serialize(strings) else { return nil }
+            values.metadataStrings = xml
+        }
+        if let mdx = root.firstChild(named: "mdxMetadata") {
+            guard let xml = XMLLite.serialize(mdx) else { return nil }
+            values.mdxMetadata = xml
+        }
+        return values
     }
 
     /// The workbook's `<extLst>` entries that are not written from the model,

@@ -181,6 +181,27 @@ struct FilePartFidelityTests {
             })
     }
 
+    @Test("Cube strings and MDX metadata coexist with rich cell values")
+    func cubeMetadata() throws {
+        var entries = try ZipArchive.entries(in: pictureInCell())
+        let path = "xl/metadata.xml"
+        let cube = """
+        <metadataStrings count="1"><s v="Sales"/></metadataStrings><mdxMetadata count="1">\
+        <mdx n="0" f="v"><t c="1"><n n="0"/></t></mdx></mdxMetadata>
+        """
+        let xml = try text(entries, path).replacingOccurrences(of: "</metadataTypes>", with: "</metadataTypes>" + cube)
+        entries[path] = Data(xml.utf8)
+        let workbook = try XLSXReader.workbook(from: entries)
+        let saved = try ZipArchive.entries(in: XLSXWriter.data(from: workbook))
+        let metadata = try text(saved, path)
+        #expect(metadata.contains("Sales"))
+        #expect(metadata.contains("<mdxMetadata"))
+        #expect(saved["xl/richData/rdrichvalue.xml"] != nil)
+        let again = try XLSXReader.workbook(from: saved)
+        #expect(again.sheets[0][CellAddress(a1: "A2")!].valueMetadata == 1)
+        #expect(again.preservedPackage.valueMetadata == workbook.preservedPackage.valueMetadata)
+    }
+
     @Test("A picture placed in a cell is kept, with the metadata its cell points at")
     func picturesInCells() throws {
         let (workbook, entries) = try roundTrip(try pictureInCell())

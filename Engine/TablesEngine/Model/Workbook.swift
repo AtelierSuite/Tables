@@ -256,6 +256,8 @@ public struct ValueMetadata: Hashable, Sendable {
     public var typeNames: [String]
     /// Each `<futureMetadata>` but the dynamic-array one, which Tables writes itself.
     public var futureMetadata: [String]
+    public var metadataStrings: String?
+    public var mdxMetadata: String?
     /// The `<valueMetadata>` element.
     public var blocks: String
     /// How many blocks it holds, so a `vm` past them is never written.
