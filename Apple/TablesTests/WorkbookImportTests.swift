@@ -20,6 +20,32 @@ struct WorkbookImportTests {
         return wrapper
     }
 
+    @Test("Binary workbooks import cached values without replacing the original file")
+    func binaryWorkbook() throws {
+        let book: [UInt8] = [0x9C, 1, 20, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 114, 0, 1, 0, 0, 0, 83, 0]
+        let links = #"<Relationships><Relationship Id="r" Type="test/worksheet" Target="worksheets/sheet1.bin"/></Relationships>"#
+        var sheet: [UInt8] = [0x91, 1, 0, 0, 4, 0, 0, 0, 0, 9, 16]
+        sheet += Array(repeating: 0, count: 8)
+        sheet += withUnsafeBytes(of: Double(-4.5).bitPattern.littleEndian, Array.init)
+        sheet += [0x92, 1, 0]
+        func package(_ cells: [UInt8]) throws -> Data {
+            try ZipArchive.archive(entries: [
+                ("xl/workbook.bin", Data(book)), ("xl/_rels/workbook.bin.rels", Data(links.utf8)),
+                ("xl/worksheets/sheet1.bin", Data(cells)),
+            ])
+        }
+        let original = try package(sheet)
+        let file = try WorkbookFile(file: wrapper(original, named: "Test.xlsb"), contentType: .binaryWorkbook)
+        #expect(file.isImported)
+        #expect(file.workbook.sheets[0].name == "S")
+        #expect(file.workbook.sheets[0][a1].value == .number(-4.5))
+        #expect(file.workbook.unsupportedFeatures.lost.contains(.formulasAsValues))
+        let same = try file.fileWrapper(contentType: .binaryWorkbook, existing: nil, exportSheetIndex: 0)
+        #expect(same.regularFileContents == original)
+        let truncated = try package(Array(sheet.dropLast()))
+        #expect(throws: WorkbookImport.Failure.self) { try WorkbookImport.open(truncated) }
+    }
+
     @Test("Each kind of file is told apart by what it holds")
     func kinds() throws {
         #expect(try WorkbookImport.open(try plain()).origin == .workbook)

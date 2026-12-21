@@ -890,7 +890,7 @@ public sealed partial class MainWindow : Window
     ];
 
     /// Kinds that are read but never written: one opens as a new workbook.
-    static readonly string[] ImportedTypes = ["xltx", "xltm", "ods", "xls"];
+    static readonly string[] ImportedTypes = ["xltx", "xltm", "ods", "xls", "xlsb"];
 
     /// Asks for the password a locked workbook opens with; null when given up on.
     async Task<string?> AskPassword(string name, bool wasWrong)

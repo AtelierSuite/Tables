@@ -664,7 +664,7 @@ public enum XLSReader {
 
     // MARK: - Tables
 
-    private static func error(_ code: Int) -> CellError {
+    static func error(_ code: Int) -> CellError {
         switch code {
         case 0x00: return .nullError
         case 0x07: return .divideByZero

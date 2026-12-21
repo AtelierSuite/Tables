@@ -1,0 +1,137 @@
+import Foundation
+
+enum XLSBReader {
+    private typealias Parts = XLSXReader.PackagePreservation
+    private static let invalid = WorkbookImport.Failure.unreadable
+
+    private struct Record {
+        let bytes: ArraySlice<UInt8>
+
+        func bits(_ offset: Int, _ width: Int) throws -> UInt64 {
+            guard offset >= 0, offset + width <= bytes.count else { throw invalid }
+            let start = bytes.startIndex + offset
+            return bytes[start..<(start + width)].reversed().reduce(0) { ($0 << 8) | UInt64($1) }
+        }
+
+        func number(_ offset: Int, _ width: Int = 4) throws -> Int {
+            guard let value = Int(exactly: try bits(offset, width)) else { throw invalid }
+            return value
+        }
+
+        func string(_ offset: Int) throws -> String {
+            let count = try number(offset)
+            guard count <= (bytes.count - offset - 4) / 2 else { throw invalid }
+            let start = bytes.startIndex + offset + 4
+            guard let text = String(bytes: bytes[start..<(start + 2 * count)], encoding: .utf16LittleEndian)
+            else { throw invalid }
+            return text
+        }
+    }
+
+    private static func records(_ data: Data, _ visit: (Int, Record) throws -> Void) throws {
+        let bytes = Array(data)
+        var position = 0
+        func integer(_ limit: Int) throws -> Int {
+            var value = 0
+            for i in 0..<limit {
+                guard position < bytes.count else { throw invalid }
+                let byte = bytes[position]
+                position += 1
+                value |= Int(byte & 127) << (7 * i)
+                if byte < 128 { return value }
+            }
+            throw invalid
+        }
+        while position < bytes.count {
+            let kind = try integer(2), length = try integer(4)
+            guard length <= bytes.count - position else { throw invalid }
+            try visit(kind, Record(bytes: bytes[position..<(position + length)]))
+            position += length
+        }
+    }
+
+    static func workbook(from entries: [String: Data]) throws -> Workbook {
+        guard let book = entries["xl/workbook.bin"] else { throw invalid }
+        let links = Parts.relationships(in: entries["xl/_rels/workbook.bin.rels"])
+        var strings: [String] = [], formats = XLSXReader.builtInNumberFormats
+        var styles: [Int] = [], inStyles = false
+        var sheets: [(name: String, state: Int, path: String)] = []
+        var macDates = false
+        try records(book) { kind, record in
+            if kind == 153 { macDates = try record.number(0) & 1 != 0 }
+            guard kind == 156 else { return }
+            let id = try record.string(8)
+            guard let link = links.first(where: { $0.id == id }), link.type.hasSuffix("/worksheet"),
+                  let path = Parts.packagePath(of: link, relativeTo: "xl") else { throw invalid }
+            let name = try record.string(12 + 2 * record.number(8))
+            sheets.append((name, try record.number(0), path))
+        }
+        guard !sheets.isEmpty else { throw invalid }
+        if let table = entries["xl/sharedStrings.bin"] {
+            try records(table) { kind, record in
+                if kind == 19 { strings.append(try record.string(1)) }
+            }
+        }
+        if let table = entries["xl/styles.bin"] {
+            try records(table) { kind, record in
+                switch kind {
+                case 617: inStyles = true
+                case 618: inStyles = false
+                case 44: formats[try record.number(0, 2)] = try record.string(2)
+                case 47 where inStyles: styles.append(try record.number(2, 2))
+                default: break
+                }
+            }
+        }
+        var formulas = false
+        let worksheets = try sheets.map { info -> Worksheet in
+            guard let data = entries[info.path] else { throw invalid }
+            var sheet = Worksheet(name: info.name)
+            sheet.isHidden = info.state != 0
+            sheet.isVeryHidden = info.state == 2
+            var row = -1, inData = false, completed = false
+            try records(data) { kind, record in
+                if kind == 145 { inData = true; return }
+                if kind == 146 { completed = inData; inData = false; return }
+                guard inData else { return }
+                if kind == 0 { row = try record.number(0); return }
+                guard (2...11).contains(kind) else { return }
+                let column = try record.number(0), style = try record.number(4, 3)
+                guard row >= 0, row < Worksheet.maximumRowCount, column < Worksheet.maximumColumnCount else { throw invalid }
+                var cell = Cell()
+                if styles.indices.contains(style), let format = formats[styles[style]] { cell.style.numberFormat = format }
+                if kind >= 8 { formulas = true }
+                switch kind {
+                case 2:
+                    let rk = try record.bits(8, 4)
+                    let value = rk & 2 == 0 ? Double(bitPattern: UInt64(rk & 0xFFFF_FFFC) << 32)
+                        : Double(Int32(truncatingIfNeeded: rk) >> 2)
+                    cell.value = .number(rk & 1 == 0 ? value : value / 100)
+                case 3, 11: cell.value = .error(XLSReader.error(try record.number(8, 1)))
+                case 4, 10: cell.value = .boolean(try record.number(8, 1) != 0)
+                case 5, 9: cell.value = .number(Double(bitPattern: try record.bits(8, 8)))
+                case 6, 8: cell.value = .text(try record.string(8))
+                case 7:
+                    let index = try record.number(8)
+                    guard strings.indices.contains(index) else { throw invalid }
+                    cell.value = .text(strings[index])
+                default: return
+                }
+                if case .number(let value) = cell.value {
+                    guard value.isFinite else { throw invalid }
+                    if macDates, CellFormatter.isDateFormat(cell.style.numberFormat) { cell.value = .number(value + 1462) }
+                }
+                sheet.rowCount = max(sheet.rowCount, row + 1)
+                sheet.columnCount = max(sheet.columnCount, column + 1)
+                sheet.cells[CellAddress(row: row, column: column)] = cell
+            }
+            guard completed else { throw invalid }
+            return sheet
+        }
+        var workbook = Workbook(sheets: worksheets)
+        workbook.unsupportedFeatures.record(.formatting, isPreserved: false)
+        if formulas { workbook.unsupportedFeatures.record(.formulasAsValues, isPreserved: false) }
+        if entries["xl/vbaProject.bin"] != nil { workbook.unsupportedFeatures.record(.macros, isPreserved: false) }
+        return workbook
+    }
+}

@@ -10,7 +10,7 @@ struct WebDocument {
 
         init(fileName: String, data: Data) {
             switch (fileName as NSString).pathExtension.lowercased() {
-            case "xlsx", "xltx", "ods", "xls": self = .xlsx
+            case "xlsx", "xltx", "ods", "xls", "xlsb": self = .xlsx
             case "xlsm", "xltm": self = .xlsm
             case "csv": self = .csv
             case "tsv", "tab": self = .tsv
@@ -76,7 +76,7 @@ struct WebDocument {
             self.password = opened.password
             numbersSource = nil
             let pathExtension = (fileName as NSString).pathExtension.lowercased()
-            if opened.origin != .workbook || ["xltx", "xltm", "ods", "xls"].contains(pathExtension) {
+            if opened.origin != .workbook || ["xltx", "xltm", "ods", "xls", "xlsb"].contains(pathExtension) {
                 isImported = true
                 let base = (fileName as NSString).deletingPathExtension
                 self.fileName = "\(base.isEmpty ? "Untitled" : base).\(kind.rawValue)"

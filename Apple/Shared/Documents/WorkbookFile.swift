@@ -17,6 +17,7 @@ extension UTType {
     static let workbookTemplate = UTType(importedAs: "org.openxmlformats.spreadsheetml.template")
     static let macroEnabledWorkbookTemplate = UTType(importedAs: "org.openxmlformats.spreadsheetml.template.macroenabled")
     static let openDocumentSpreadsheet = UTType(importedAs: "org.oasis-open.opendocument.spreadsheet")
+    static let binaryWorkbook = UTType(importedAs: "com.microsoft.excel.xlsb")
     static let legacyWorkbook = UTType(importedAs: "com.microsoft.excel.xls")
 }
 
@@ -29,7 +30,7 @@ extension UTType {
 struct WorkbookFile {
     /// Kinds that are read but never written: a file of one stays as it was.
     static let importedContentTypes: [UTType] = [
-        .workbookTemplate, .macroEnabledWorkbookTemplate, .openDocumentSpreadsheet, .legacyWorkbook
+        .workbookTemplate, .macroEnabledWorkbookTemplate, .openDocumentSpreadsheet, .legacyWorkbook, .binaryWorkbook
     ]
     static let readableContentTypes: [UTType] = [
         .openXMLWorkbook, .macroEnabledWorkbook, .commaSeparatedText, .tabSeparatedText,
