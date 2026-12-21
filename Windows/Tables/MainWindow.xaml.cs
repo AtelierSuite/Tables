@@ -129,7 +129,7 @@ public sealed partial class MainWindow : Window
 
     readonly MenuFlyoutSubItem numberFormatsItem = new(), hiddenSheetsItem = new();
     readonly ToggleMenuFlyoutItem gridLinesItem = new(), headingsItem = new(), zerosItem = new(), formulasItem = new(), filterItem = new();
-    readonly MenuFlyoutItem numbersSheetItem = new();
+    readonly MenuFlyoutItem numbersSheetItem = new(), pivotEditorItem = new();
     readonly MenuFlyoutItem protectSheetItem = new(), protectWorkbookItem = new(), pivotsItem = new(), passwordItem = new();
     readonly List<MenuFlyoutItem> linkItems = new(), commentItems = new(), filterItems = new();
 
@@ -172,7 +172,8 @@ public sealed partial class MainWindow : Window
         var insert = Bar("Mac.Menu.Insert",
             Command("HeaderMenu.Row.InsertAbove", "insertRowAbove"), Command("HeaderMenu.Row.InsertBelow", "insertRowBelow"), Command("HeaderMenu.Row.AddAtEnd", "addRow"), Line(),
             Command("HeaderMenu.Column.InsertBefore", "insertColumnBefore"), Command("HeaderMenu.Column.InsertAfter", "insertColumnAfter"), Command("HeaderMenu.Column.AddAtEnd", "addColumn"), Line(),
-            Command("Mac.Menu.NewSheet", "addSheet"), functions, Command("Mac.Menu.Names", "names"), Line(),
+            Command("Mac.Menu.NewSheet", "addSheet"), functions, Command("Mac.Menu.Names", "names"),
+            Configure(pivotEditorItem, "Pivot.Menu", "pivotBegin"), Line(),
             Tracked(commentItems, Command("CellMenu.NewComment", "comment")), Tracked(commentItems, Command("CellMenu.NewNote", "note")), Line(),
             Tracked(linkItems, Command("Hyperlink.Menu.Edit", "link", "Ctrl+K")), Tracked(linkItems, Command("Hyperlink.Menu.Open", "followLink")),
             Tracked(linkItems, Command("Hyperlink.Remove", "removeLinks")));
@@ -279,6 +280,7 @@ public sealed partial class MainWindow : Window
         foreach (var item in filterItems) item.IsEnabled = state.HasFilter;
         foreach (var item in new[] { gridLinesItem, headingsItem, zerosItem, formulasItem }) item.IsEnabled = Allows("allowsViewOptions");
         pivotsItem.IsEnabled = Allows("hasPivots");
+        pivotEditorItem.IsEnabled = Allows("allowsPassword");
         validationItem.IsEnabled = rulesItem.IsEnabled = Allows("allowsValidation");
         protectSheetItem.IsEnabled = protectWorkbookItem.IsEnabled = comments;
         passwordItem.IsEnabled = Allows("allowsPassword");
@@ -796,6 +798,7 @@ public sealed partial class MainWindow : Window
             case "toggleFilter": case "clearFilters": case "removeLinks": case "deleteComments":
                 _ = engine.Call(command);
                 break;
+            case "pivotBegin": _ = ShowPivotTable(); return;
             case "refreshPivots": _ = Try(command); break;
             case "sortAscending": _ = engine.Call("sort", new JsonObject { ["ascending"] = true }); break;
             case "sortDescending": _ = engine.Call("sort", new JsonObject { ["ascending"] = false }); break;
