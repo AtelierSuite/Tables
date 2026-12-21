@@ -120,7 +120,7 @@ public enum NumbersFormula {
     /// Functions that look up exchange rates and prices on the internet,
     /// which Tables doesn't: their formulas are read and written back all the
     /// same, and show the result Numbers last fetched, never working it out
-    /// again, as a formula calling a function Tables lacks does.
+    /// again.
     private static let fetchingFunctions: Set<String> = ["CURRENCY", "CURRENCYH", "CURRENCYCONVERT", "STOCK", "STOCKH"]
 
     /// Whether a function means the same in both apps.

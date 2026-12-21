@@ -884,20 +884,23 @@ public final class CalculationEngine: FormulaContext {
         let hasValue = !cell.value.isEmpty && cell.value != .error(.nameError)
         if case .success(let node) = parsed(formula) {
             guard callsUnknownFunction(formula, node) else { return nil }
-            let key = Key.cell(sheet: sheetIndex, address: address)
-            guard hasValue, cell.savedResultInputs != Cell.invalidatedInputs else {
-                inputFingerprints[key] = .some(Cell.invalidatedInputs)
-                return nil
-            }
-            var hasher = Hasher()
-            hasher.combine(formula)
-            if hashInputs(node, sheetIndex: sheetIndex, address: address, into: &hasher) {
-                let signature = hasher.finalize()
-                if let recorded = cell.savedResultInputs, recorded != Cell.unverifiedInputs, recorded != signature {
+            // Native Numbers formulas may rely on the last stock price or exchange rate Numbers fetched.
+            if sheet.origins == nil {
+                let key = Key.cell(sheet: sheetIndex, address: address)
+                guard hasValue, cell.savedResultInputs != Cell.invalidatedInputs else {
                     inputFingerprints[key] = .some(Cell.invalidatedInputs)
                     return nil
                 }
-                inputFingerprints[key] = .some(signature)
+                var hasher = Hasher()
+                hasher.combine(formula)
+                if hashInputs(node, sheetIndex: sheetIndex, address: address, into: &hasher) {
+                    let signature = hasher.finalize()
+                    if let recorded = cell.savedResultInputs, recorded != Cell.unverifiedInputs, recorded != signature {
+                        inputFingerprints[key] = .some(Cell.invalidatedInputs)
+                        return nil
+                    }
+                    inputFingerprints[key] = .some(signature)
+                }
             }
         }
         guard hasValue else { return nil }
