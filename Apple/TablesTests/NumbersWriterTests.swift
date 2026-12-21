@@ -238,6 +238,23 @@ struct NumbersWriterTests {
         #expect(!paths.contains { $0.hasPrefix("preview") })
     }
 
+    @Test("A zipped Numbers package exports as a single document without losing attachments")
+    func portablePackage() throws {
+        let original = try budget()
+        let attachment = Data([1, 2, 3])
+        let package = try ZipArchive.archive(entries: [("Index.zip", original), ("Data/image.png", attachment)])
+        var (book, source) = try NumbersReader.document(from: package)
+        let amount = CellAddress(a1: "B2")!
+        book.sheets[0][amount].value = .number(80)
+        let data = try save(book, source)
+        let entries = try ZipArchive.entries(in: data)
+        #expect(entries["Index.zip"] == nil)
+        #expect(entries["Data/image.png"] == attachment)
+        #expect(try NumbersReader.workbook(from: data).sheets[0][amount].value == .number(80))
+        let ambiguous = try ZipArchive.archive(entries: [("Index.zip", original), ("Index/Document.iwa", attachment)])
+        #expect(throws: NumbersReader.Failure.self) { try NumbersReader.document(from: ambiguous) }
+    }
+
     @Test("A package is written back as a package, its other files kept")
     func package() throws {
         let original = try budget()

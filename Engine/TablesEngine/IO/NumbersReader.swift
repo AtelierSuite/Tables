@@ -44,7 +44,19 @@ public enum NumbersReader {
     }
 
     public static func document(from data: Data) throws -> (workbook: Workbook, source: NumbersSource) {
-        try document(entries: ZipArchive.orderedEntries(in: data), layout: .singleFile, container: data)
+        let entries = try ZipArchive.orderedEntries(in: data)
+        let indexes = entries.filter { $0.path == "Index.zip" }
+        guard let index = indexes.first else {
+            return try document(entries: entries, layout: .singleFile, container: data)
+        }
+        guard indexes.count == 1, !entries.contains(where: { $0.path.hasPrefix("Index/") }) else {
+            throw Failure.notANumbersDocument
+        }
+        let inner = try ZipArchive.orderedEntries(in: index.data)
+        var paths = Set(entries.map(\.path))
+        guard inner.allSatisfy({ paths.insert($0.path).inserted }) else { throw Failure.notANumbersDocument }
+        let flattened = entries.filter { $0.path != "Index.zip" } + inner
+        return try document(entries: flattened, layout: .singleFile)
     }
 
     public static func document(from package: FileWrapper) throws -> (workbook: Workbook, source: NumbersSource) {
