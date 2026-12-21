@@ -130,6 +130,7 @@ public sealed partial class MainWindow : Window
 
     readonly MenuFlyoutSubItem numberFormatsItem = new(), hiddenSheetsItem = new(), insertChartItem = new();
     readonly ToggleMenuFlyoutItem gridLinesItem = new(), headingsItem = new(), zerosItem = new(), formulasItem = new(), filterItem = new();
+    readonly MenuFlyoutItem refreshQueriesItem = new();
     readonly MenuFlyoutItem refreshLinkItem = new();
     readonly MenuFlyoutItem numbersWorkbookItem = new(), numbersSheetItem = new(), pivotEditorItem = new(), chartItem = new();
     readonly MenuFlyoutItem protectSheetItem = new(), protectWorkbookItem = new(), pivotsItem = new(), passwordItem = new();
@@ -221,6 +222,7 @@ public sealed partial class MainWindow : Window
 
         var tools = Bar("Mac.Menu.Tools",
             Configure(validationItem, "DataValidation.Title", "validation"), Line(),
+            Configure(refreshQueriesItem, "Query.Refresh", "refreshQueries"),
             Configure(refreshLinkItem, "LinkRefresh.Choose", "refreshLink"),
             Configure(pivotsItem, "Mac.Menu.RefreshPivotTables", "refreshPivots"), Line(),
             Configure(protectSheetItem, "Protection.ProtectSheet", "protectSheet"), Configure(protectWorkbookItem, "Protection.ProtectWorkbook", "protectWorkbook"));
@@ -287,6 +289,7 @@ public sealed partial class MainWindow : Window
         filterItem.IsEnabled = Allows("allowsFiltering");
         foreach (var item in filterItems) item.IsEnabled = state.HasFilter;
         foreach (var item in new[] { gridLinesItem, headingsItem, zerosItem, formulasItem }) item.IsEnabled = Allows("allowsViewOptions");
+        refreshQueriesItem.IsEnabled = Allows("hasQueries");
         refreshLinkItem.IsEnabled = Allows("hasLinks");
         pivotsItem.IsEnabled = Allows("hasPivots");
         chartItem.Visibility = Allows("hasNumbersCharts") ? Visibility.Visible : Visibility.Collapsed;
@@ -861,6 +864,7 @@ public sealed partial class MainWindow : Window
             case "editNumbersChart": _ = EditNumbersChart(); return;
             case "pivotBegin": _ = ShowPivotTable(); return;
             case "refreshLink": _ = RefreshLink(); break;
+            case "refreshQueries":
             case "refreshPivots": _ = Try(command); break;
             case "sortAscending": _ = engine.Call("sort", new JsonObject { ["ascending"] = true }); break;
             case "sortDescending": _ = engine.Call("sort", new JsonObject { ["ascending"] = false }); break;

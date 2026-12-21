@@ -326,6 +326,7 @@ enum MainMenu {
                           #selector(WorkbookViewController.fitRowHeight(_:))))
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "Pivot.Menu"), #selector(WorkbookViewController.editPivotTable(_:))))
+        menu.addItem(item(String(localized: "Query.Refresh"), #selector(WorkbookDocument.refreshQueries(_:))))
         menu.addItem(item(String(localized: "LinkRefresh.Choose"), #selector(WorkbookDocument.refreshLink(_:))))
         menu.addItem(item(String(localized: "Mac.Menu.RefreshPivotTables"),
                           #selector(WorkbookViewController.refreshPivotTables(_:))))

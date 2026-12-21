@@ -171,6 +171,16 @@ final class WorkbookDocument: NSDocument {
 
     // MARK: - Exporting
 
+    @objc func refreshQueries(_ sender: Any?) {
+        guard !file.isLocked, !file.isImported else { return }
+        if state.editingAddress != nil { edit { state.commitEditing(in: &$0, then: nil) } }
+        do {
+            var copy = workbook
+            try copy.refreshQueries()
+            edit { $0 = copy }
+        } catch { presentError(error) }
+    }
+
     @objc func refreshLink(_ sender: Any?) {
         guard !file.isLocked, let window = windowControllers.first?.window else { return }
         if state.editingAddress != nil { edit { state.commitEditing(in: &$0, then: nil) } }
@@ -237,6 +247,9 @@ final class WorkbookDocument: NSDocument {
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(refreshQueries(_:)) {
+            return !file.isLocked && !file.isImported && workbook.hasQueryTables
+        }
         if item.action == #selector(refreshLink(_:)) {
             return !file.isLocked && !file.isImported && workbook.hasWorkbookLinks
         }

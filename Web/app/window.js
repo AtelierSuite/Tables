@@ -334,6 +334,10 @@ export class WorkbookWindow {
       sortAscending: { label: t("Sort.Ascending"), enabled: hasDocument, run: () => this.engine.call("sort", { ascending: true }) },
       sortDescending: { label: t("Sort.Descending"), enabled: hasDocument, run: () => this.engine.call("sort", { ascending: false }) },
       sortCustom: { label: t("Sort.Custom"), enabled: hasDocument, run: () => tools.showSort(this) },
+      refreshQueries: { label: t("Query.Refresh"), enabled: hasDocument && !!info?.hasQueries, run: async () => {
+        await this.grid.commitIfEditing();
+        await this.engine.call("refreshQueries");
+      } },
       refreshLink: { label: t("LinkRefresh.Choose"), enabled: hasDocument && !!this.engine.info?.hasLinks, run: () => this.refreshLink() },
       toggleFilter: { label: t("Mac.Menu.Filter"), checked: Boolean(state?.flags?.filter), enabled: hasDocument && info?.allowsFiltering, run: () => this.engine.call("toggleFilter") },
       filterColumn: { label: t("Filter.Show"), enabled: hasDocument && info?.allowsFiltering, run: () => tools.showFilter(this) },
@@ -503,7 +507,7 @@ export class WorkbookWindow {
           "deleteRow", "deleteColumn", "-", "hideRow", "hideColumn", "unhideRow", "unhideColumn", "unhideAll", "-",
           "groupRows", "groupColumns", "ungroupRows", "ungroupColumns", "toggleGroup", "-", "fitColumn", "fitRow");
       } },
-      { label: t("Mac.Menu.Tools"), get items() { return self.items("names", "pivotTable", "refreshLink", "-", "protectSheet", "protectWorkbook"); } },
+      { label: t("Mac.Menu.Tools"), get items() { return self.items("names", "pivotTable", "refreshQueries", "refreshLink", "-", "protectSheet", "protectWorkbook"); } },
       { label: t("Mac.Menu.View"), get items() {
         const current = readSetting("appearance", "");
         return [

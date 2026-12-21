@@ -393,6 +393,14 @@ struct WorkbookView: View {
         RenameButton()
         // Delimited text and Numbers documents have nowhere to keep them.
         if !document.isPlainText && !document.isNumbers {
+            if !document.isImported && document.workbook.hasQueryTables {
+                Button("Query.Refresh", systemImage: "arrow.clockwise") {
+                    state.commitEditing(in: &document.workbook, then: nil)
+                    do { try document.workbook.refreshQueries() }
+                    catch { state.errorMessage = error.localizedDescription }
+                }
+                .accessibilityIdentifier("refreshQueries")
+            }
             if !document.isImported && document.workbook.hasWorkbookLinks {
                 Button("LinkRefresh.Choose", systemImage: "arrow.triangle.2.circlepath") {
                     state.commitEditing(in: &document.workbook, then: nil)
