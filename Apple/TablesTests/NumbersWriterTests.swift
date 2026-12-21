@@ -119,6 +119,37 @@ struct NumbersWriterTests {
         #expect(deleted.source.archive.identifiers(ofType: 3056).isEmpty)
     }
 
+    @Test("Sheet references follow quoted renames in Excel and Numbers")
+    func renamedSheetReferences() throws {
+        let a = CellAddress(row: 0, column: 0)
+        let b = CellAddress(row: 0, column: 1)
+        var sheet = Worksheet(name: "Source")
+        sheet[a] = Cell(value: .number(12))
+        var total = Worksheet(name: "Summary")
+        total[a] = Cell(formula: "source!A1*2")
+        total[b] = Cell(formula: #""Source!A1""#)
+        let initial = Workbook(sheets: [sheet, total])
+        let (book, source) = try NumbersReader.document(from: NumbersWriter.exportWorkbook(initial))
+        var renamed = book
+        renamed.renameSheet(renamed.sheets[0].id, to: "Jan's Budget")
+        let result = NumbersEditPolicy.reconcile(renamed, from: book, source: source)
+        #expect(result.violation == nil)
+        var numbers = try NumbersReader.workbook(from: save(result.workbook, source))
+        numbers.sheets[0][a].value = .number(15)
+        numbers.recalculate()
+        #expect(numbers.sheets[1][a].value == .number(30))
+        #expect(numbers.sheets[1][b].value == .text("Source!A1"))
+
+        var excel = initial
+        excel.definedNames = [DefinedName(name: "Amount", formula: "Source!$A$1", scope: nil)]
+        excel.renameSheet(sheet.id, to: "Jan's Budget")
+        let reopened = try XLSXReader.workbook(from: XLSXWriter.data(from: excel))
+        #expect(reopened.definedNames.first?.formula == "'Jan''s Budget'!$A$1")
+        #expect(reopened.sheets[1][a].formula == "'Jan''s Budget'!A1*2")
+        #expect(reopened.sheets[1][a].value == .number(24))
+        #expect(reopened.sheets[1][b].value == .text("Source!A1"))
+    }
+
     @Test("New Numbers sheets keep existing attachments and register live references in both directions")
     func addNumbersSheets() throws {
         let a = CellAddress(row: 0, column: 0), b = CellAddress(row: 1, column: 0)
