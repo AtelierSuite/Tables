@@ -63,6 +63,25 @@ public sealed partial class MainWindow
         if (!result.Ok && !string.IsNullOrEmpty(result.Error)) await ShowMessage(result.Error);
     }
 
+    async Task EditLineChart(string id)
+    {
+        var response = await engine.Call("charts", new JsonObject { ["chartsOnly"] = true }, quiet: true);
+        if (!response.Ok || !Flag(response.Result, "allowed")) return;
+        var chart = response.Result.GetProperty("charts").EnumerateArray().FirstOrDefault(c => Text(c, "id") == id);
+        if (chart.ValueKind != JsonValueKind.Object) return;
+        var title = new TextBox { Header = Loc.T("Chart.Title.Placeholder"), Text = Text(chart, "ownTitle"), PlaceholderText = Text(chart, "title") };
+        var legend = new CheckBox { Content = Loc.T("Chart.Legend"), IsChecked = Text(chart, "legend") != "" };
+        var canDelete = chart.GetProperty("frame").ValueKind == JsonValueKind.Array;
+        var result = await Ask(Heading("Chart.Menu.Edit"), Form(title, legend, Note(Text(chart, "alt"))),
+            Loc.T("Common.OK"), canDelete ? Loc.T("Chart.Menu.Delete") : null);
+        if (result == ContentDialogResult.None) return;
+        var args = new JsonObject { ["chart"] = id };
+        if (result == ContentDialogResult.Secondary) { await Try("deleteChart", args); return; }
+        if (title.Text != Text(chart, "ownTitle")) args["title"] = title.Text;
+        if (legend.IsChecked != (Text(chart, "legend") != "")) args["legend"] = legend.IsChecked == true ? "b" : "";
+        if (args.Count > 1) await Try("updateChart", args);
+    }
+
     // MARK: - View
 
     void ToggleView(string option, bool isOn) => _ = engine.Call("viewOption", new JsonObject { ["option"] = option, ["on"] = isOn });

@@ -52,6 +52,9 @@ public sealed class SheetView : UserControl
     readonly Canvas overlay = new();
     readonly Canvas accessibleCells = new() { IsHitTestVisible = false };
     int speechVersion;
+    int chartRequest;
+    LineChart[] charts = [];
+    public event Action<string>? ChartRequested;
     readonly TextBox editor = new();
     readonly FormulaAssist assist;
     readonly OpPainter painter = new();
@@ -140,6 +143,7 @@ public sealed class SheetView : UserControl
         canvas.DoubleTapped += (_, e) =>
         {
             var point = e.GetPosition(canvas);
+            if (ChartAt(point) is string id) { ChartRequested?.Invoke(id); return; }
             if (point.X >= RowHeaderWidth && point.Y >= ColumnHeaderHeight) BeginEditing(state?.EditText ?? "");
         };
         vertical.ValueChanged += (_, e) => { if (!syncingScroll) { scrollY = e.NewValue; Scrolled(); } };
@@ -235,11 +239,34 @@ public sealed class SheetView : UserControl
         var moved = state == null || next.ActiveRow != state.ActiveRow || next.ActiveColumn != state.ActiveColumn
             || next.Selection != state.Selection;
         var announce = moved || next.Sheet != state?.Sheet || next.ContentVersion != state?.ContentVersion;
+        if (next.Sheet != state?.Sheet || next.ContentVersion != state?.ContentVersion)
+        {
+            if (next.Sheet != state?.Sheet) charts = [];
+            LoadCharts(next.Sheet, ++chartRequest);
+        }
         state = next;
         if (announce) DescribeCells(next, ++speechVersion);
         if (moved && drag == DragKind.None) Reveal(next.Selection.Row2, next.Selection.Column2);
         PlaceEditor();
         canvas.Invalidate();
+    }
+
+    async void LoadCharts(string sheet, int request)
+    {
+        var response = await engine.Call("charts", new JsonObject { ["id"] = sheet, ["chartsOnly"] = true }, quiet: true);
+        if (request != chartRequest || !response.Ok) return;
+        charts = response.Result.GetProperty("charts").EnumerateArray().Where(LineChart.Supports).Select(c => new LineChart(c)).ToArray();
+        canvas.Invalidate();
+    }
+
+    Rect ChartFrame(LineChart chart, Pane pane) => chart.Frame is Rect frame ? ToScreen(pane, frame) : pane.Clip;
+
+    string? ChartAt(Point point)
+    {
+        if (metrics == null || metrics.Sheet != state?.Sheet) return null;
+        foreach (var pane in Panes())
+            if (pane.Clip.Contains(point)) return charts.LastOrDefault(chart => ChartFrame(chart, pane).Contains(point))?.Id;
+        return null;
     }
 
     async void DescribeCells(EngineState snapshot, int version)
@@ -442,6 +469,14 @@ public sealed class SheetView : UserControl
                 }
                 DrawFilterButtons(ds, pane);
                 DrawSelection(ds, pane, paper);
+                if (metrics.Sheet == state?.Sheet)
+                    foreach (var chart in charts)
+                    {
+                        var bounds = ChartFrame(chart, pane);
+                        if (bounds.Right > pane.Clip.Left && bounds.Left < pane.Clip.Right &&
+                            bounds.Bottom > pane.Clip.Top && bounds.Top < pane.Clip.Bottom)
+                            chart.Draw(ds, bounds, zoom);
+                    }
             }
         }
         DrawFrozenLines(ds);
@@ -1013,6 +1048,7 @@ public sealed class SheetView : UserControl
         if (editing) CommitEditing(null);
         FocusGrid();
         var point = pointer.Position;
+        if (ChartAt(point) != null) return;
         var (kind, index) = HitTest(point);
         bool shift = IsDown(VirtualKey.Shift), control = IsDown(VirtualKey.Control);
         if (kind is Hit.RowHeader or Hit.ColumnHeader)

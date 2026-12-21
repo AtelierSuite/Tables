@@ -44,6 +44,7 @@ public sealed partial class MainWindow : Window
         engine = new EngineClient(DispatcherQueue);
         grid = new SheetView(engine);
         GridHost.Child = grid;
+        grid.ChartRequested += id => _ = EditLineChart(id);
         Root.AllowDrop = true;
         Root.DragOver += (_, args) =>
         {
@@ -130,7 +131,7 @@ public sealed partial class MainWindow : Window
     readonly MenuFlyoutSubItem numberFormatsItem = new(), hiddenSheetsItem = new();
     readonly ToggleMenuFlyoutItem gridLinesItem = new(), headingsItem = new(), zerosItem = new(), formulasItem = new(), filterItem = new();
     readonly MenuFlyoutItem refreshLinkItem = new();
-    readonly MenuFlyoutItem numbersWorkbookItem = new(), numbersSheetItem = new(), pivotEditorItem = new();
+    readonly MenuFlyoutItem numbersWorkbookItem = new(), numbersSheetItem = new(), pivotEditorItem = new(), chartItem = new();
     readonly MenuFlyoutItem protectSheetItem = new(), protectWorkbookItem = new(), pivotsItem = new(), passwordItem = new();
     readonly List<MenuFlyoutItem> linkItems = new(), commentItems = new(), filterItems = new();
 
@@ -175,7 +176,7 @@ public sealed partial class MainWindow : Window
             Command("HeaderMenu.Row.InsertAbove", "insertRowAbove"), Command("HeaderMenu.Row.InsertBelow", "insertRowBelow"), Command("HeaderMenu.Row.AddAtEnd", "addRow"), Line(),
             Command("HeaderMenu.Column.InsertBefore", "insertColumnBefore"), Command("HeaderMenu.Column.InsertAfter", "insertColumnAfter"), Command("HeaderMenu.Column.AddAtEnd", "addColumn"), Line(),
             Command("Mac.Menu.NewSheet", "addSheet"), functions, Command("Mac.Menu.Names", "names"),
-            Configure(pivotEditorItem, "Pivot.Menu", "pivotBegin"), Line(),
+            Configure(chartItem, "Chart.Kind.Line", "addLineChart"), Configure(pivotEditorItem, "Pivot.Menu", "pivotBegin"), Line(),
             Tracked(commentItems, Command("CellMenu.NewComment", "comment")), Tracked(commentItems, Command("CellMenu.NewNote", "note")), Line(),
             Tracked(linkItems, Command("Hyperlink.Menu.Edit", "link", "Ctrl+K")), Tracked(linkItems, Command("Hyperlink.Menu.Open", "followLink")),
             Tracked(linkItems, Command("Hyperlink.Remove", "removeLinks")));
@@ -285,6 +286,7 @@ public sealed partial class MainWindow : Window
         foreach (var item in new[] { gridLinesItem, headingsItem, zerosItem, formulasItem }) item.IsEnabled = Allows("allowsViewOptions");
         refreshLinkItem.IsEnabled = Allows("hasLinks");
         pivotsItem.IsEnabled = Allows("hasPivots");
+        chartItem.IsEnabled = Allows("allowsCharts") && !info.GetProperty("sheets").EnumerateArray().Any(s => Text(s, "id") == state.Sheet && Flag(s, "chart"));
         pivotEditorItem.IsEnabled = Allows("allowsPassword");
         validationItem.IsEnabled = rulesItem.IsEnabled = Allows("allowsValidation");
         protectSheetItem.IsEnabled = protectWorkbookItem.IsEnabled = Allows("allowsViewOptions");
@@ -850,6 +852,7 @@ public sealed partial class MainWindow : Window
             case "toggleFilter": case "clearFilters": case "removeLinks": case "deleteComments":
                 _ = engine.Call(command);
                 break;
+            case "addLineChart": _ = Try("addChart", new JsonObject { ["kind"] = "line" }); return;
             case "pivotBegin": _ = ShowPivotTable(); return;
             case "refreshLink": _ = RefreshLink(); break;
             case "refreshPivots": _ = Try(command); break;
