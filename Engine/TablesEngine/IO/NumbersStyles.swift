@@ -39,6 +39,8 @@ public enum NumbersStyles {
         public static let bold = 1
         public static let italic = 2
         public static let fontSize = 3
+        public static let fontName = 5
+        public static let leftIndent = 11
         public static let fontColor = 7
         public static let underline = 11
         public static let strikethrough = 12
@@ -60,6 +62,8 @@ public enum NumbersStyles {
         public var isItalic: Bool
         public var isUnderlined: Bool
         public var isStruckThrough: Bool
+        public var fontName: String
+        public var indent: Int
         public var fontSize: Double
         public var textColorHex: String?
         public var horizontalAlignment: HorizontalTextAlignment
@@ -69,6 +73,8 @@ public enum NumbersStyles {
             isItalic = style.isItalic
             isUnderlined = style.isUnderlined
             isStruckThrough = style.isStruckThrough
+            fontName = style.fontName
+            indent = style.indent
             fontSize = style.fontSize
             textColorHex = style.textColorHex.map(Self.normalized)
             horizontalAlignment = style.horizontalAlignment
@@ -79,6 +85,8 @@ public enum NumbersStyles {
             style.isItalic = isItalic
             style.isUnderlined = isUnderlined
             style.isStruckThrough = isStruckThrough
+            style.fontName = fontName
+            style.indent = indent
             style.fontSize = fontSize
             style.textColorHex = textColorHex
             style.horizontalAlignment = horizontalAlignment
@@ -112,7 +120,7 @@ public enum NumbersStyles {
 
     /// `imported` with the formatting Numbers can be given taken from
     /// `edited`, and its number format; the rest of `edited`'s formatting —
-    /// fonts, borders, indents — isn't kept, nor any in a table without a
+    /// borders and rotation — isn't kept, nor any in a table without a
     /// list of styles to keep it in. Text formatting stays as it was in a
     /// cell of rich text, whose own runs of text are formatted.
     public static func keepingWhatCanBeSaved(
@@ -198,6 +206,11 @@ public enum NumbersStyles {
             style.isItalic = character(flag(Number.italic)) ?? false
             style.isUnderlined = (character { $0.uint(Number.underline) } ?? 0) != 0
             style.isStruckThrough = (character { $0.uint(Number.strikethrough) } ?? 0) != 0
+            if let name = character({ $0.string(Number.fontName) }), !name.isEmpty { style.fontName = name }
+            if let points = value(text, properties: Number.paragraphProperties, { $0.float(Number.leftIndent) }),
+               points.isFinite {
+                style.indent = Int(min(250, max(0, (Double(points) / CellStyle.indentStepPoints).rounded())))
+            }
             if let size = character({ $0.float(Number.fontSize) }), size > 0 { style.fontSize = Double(size) }
             let color = character { properties in
                 properties.message(Number.fontColor).flatMap(NumbersStyles.color)
@@ -297,6 +310,19 @@ public enum NumbersStyles {
         if old.isStruckThrough != new.isStruckThrough {
             set(Number.strikethrough, in: &character, same: new.isStruckThrough == root.isStruckThrough) {
                 [.varint(new.isStruckThrough ? 1 : 0)]
+            }
+        }
+        if old.fontName != new.fontName {
+            character.set(4, [])
+            character.set(38, [])
+            character.set(39, [])
+            set(Number.fontName, in: &character, same: new.fontName == root.fontName) {
+                [.bytes(Array(new.fontName.utf8)[...])]
+            }
+        }
+        if old.indent != new.indent {
+            set(Number.leftIndent, in: &paragraph, same: new.indent == root.indent) {
+                [.fixed32(Float(Double(new.indent) * CellStyle.indentStepPoints).bitPattern)]
             }
         }
         if old.fontSize != new.fontSize {

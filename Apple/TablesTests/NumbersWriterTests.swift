@@ -950,6 +950,8 @@ struct NumbersFormattingTests {
             $0.isUnderlined = true
             $0.isStruckThrough = true
             $0.fontSize = 14
+            $0.fontName = "Courier"
+            $0.indent = 3
             $0.textColorHex = "FF0000FF"
             $0.horizontalAlignment = .center
             $0.fillColorHex = "FFFF0000"
@@ -963,6 +965,8 @@ struct NumbersFormattingTests {
         let style = reread.sheets[0][CellAddress(a1: "B2")!].style
         #expect(style.isBold && style.isItalic && style.isUnderlined && style.isStruckThrough)
         #expect(style.fontSize == 14)
+        #expect(style.fontName == "Courier")
+        #expect(style.indent == 3)
         #expect(style.textColorHex == "FF0000FF")
         #expect(style.horizontalAlignment == .center)
         #expect(style.fillColorHex == "FFFF0000")
@@ -1037,14 +1041,14 @@ struct NumbersFormattingTests {
         let result = NumbersEditPolicy.reconcile(edited, from: workbook, source: source).workbook
         let style = result.sheets[0][CellAddress(a1: "B2")!].style
         #expect(style.isBold)
-        #expect(style.fontName == workbook.sheets[0][CellAddress(a1: "B2")!].style.fontName)
+        #expect(style.fontName == "Courier")
         #expect(style.borders.isEmpty)
     }
 
     @Test("Only the formatting a table can keep is offered for it")
     func offeredFormatting() throws {
         var table = try #require(document().1.tables.values.first)
-        #expect(NumbersEditPolicy.formatting(in: table) == [.numberFormats, .styles])
+        #expect(NumbersEditPolicy.formatting(in: table) == [.numberFormats, .styles, .fonts, .indents])
         table.canFormat = false
         #expect(NumbersEditPolicy.formatting(in: table) == .numberFormats)
         table.hasUnmergedChanges = true

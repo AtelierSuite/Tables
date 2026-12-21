@@ -44,7 +44,7 @@ public enum NumbersEditPolicy {
     /// `new` with every change from `old` that can't be saved taken back out,
     /// and the reason the first one couldn't be.
     ///
-    /// Formatting Numbers can't be given — fonts, borders, indents — is the
+    /// Formatting Numbers can't be given — borders and rotation — is the
     /// one exception: it is quietly put back as it was, so pasting keeps the
     /// values and the formatting that can be saved and leaves the rest
     /// behind.
@@ -261,7 +261,7 @@ public enum NumbersEditPolicy {
     /// collaboration left unmerged takes no changes at all.
     public static func formatting(in table: NumbersSource.Table) -> FormattingKinds {
         if table.isPivot || table.hasUnmergedChanges { return [] }
-        return table.canFormat ? [.numberFormats, .styles] : .numberFormats
+        return table.canFormat ? [.numberFormats, .styles, .fonts, .indents] : .numberFormats
     }
 
     /// Whether the rows and columns shown or hidden since the table was read

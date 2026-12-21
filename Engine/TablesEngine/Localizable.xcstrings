@@ -3787,31 +3787,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fonts and borders"
+            "value" : "Borders"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "フォントと罫線"
+            "value" : "罫線"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "서체 및 테두리"
+            "value" : "테두리"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "字体和边框"
+            "value" : "边框"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "字體和邊框"
+            "value" : "邊框"
           }
         }
       }
