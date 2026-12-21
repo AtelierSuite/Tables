@@ -306,6 +306,33 @@ struct PivotTableTests {
         #expect(layout.cells[3][2] == .blank)
     }
 
+    @Test("Multiple custom subtotals aggregate records and survive refresh on either axis")
+    func customSubtotals() throws {
+        for onRows in [true, false] {
+            var workbook = try read(withSlicer: false)
+            let id = workbook.pivotTables[0].id
+            try workbook.updatePivotTable(id) { pivot in
+                pivot.rowFields = onRows ? [0, 1] : []
+                pivot.columnFields = onRows ? [] : [0, 1]
+                pivot.fields[0].customSubtotals = [.count, .average, .max]
+            }
+            try workbook.refreshPivotTable(id)
+            var again = try XLSXReader.workbook(from: saved(workbook))
+            try again.refreshPivotTable(again.pivotTables[0].id)
+            let pivot = again.pivotTables[0]
+            #expect(pivot.fields[0].customSubtotals == [.count, .average, .max])
+            let cache = try #require(again.pivotCache(pivot.cacheID))
+            let layout = pivot.layout(from: cache)
+            let items = onRows ? layout.rowItems : layout.columnItems
+            for (kind, expected) in [("countA", 3.0), ("avg", 19.0 / 3), ("max", 10.0)] {
+                let index = try #require(items.firstIndex { $0.kind == kind })
+                let row = layout.firstDataRow + (onRows ? index : 0)
+                let column = layout.firstDataColumn + (onRows ? 0 : index)
+                #expect(layout.cells[row][column] == .number(expected))
+            }
+        }
+    }
+
     @Test("Running totals follow the selected axis and carry through empty intersections")
     func runningTotals() throws {
         let workbook = try read()

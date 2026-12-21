@@ -251,10 +251,6 @@ public enum PivotParts {
         pivot.columnHeaderCaption = root.attribute("colHeaderCaption")
         pivot.grandTotalCaption = root.attribute("grandTotalCaption")
 
-        let customSubtotals = [
-            "sumSubtotal", "countASubtotal", "avgSubtotal", "maxSubtotal", "minSubtotal", "productSubtotal",
-            "countSubtotal", "stdDevSubtotal", "stdDevPSubtotal", "varSubtotal", "varPSubtotal",
-        ]
         for (index, element) in (root.firstChild(named: "pivotFields")?.children(named: "pivotField") ?? []).enumerated() {
             var field = PivotField(name: cache.fields.indices.contains(index) ? cache.fields[index].name : "")
             field.fileIndex = index
@@ -263,7 +259,10 @@ public enum PivotParts {
             field.isOutline = isOn(element.attribute("outline"), default: true)
             field.subtotalOnTop = isOn(element.attribute("subtotalTop"), default: true)
             field.sortType = element.attribute("sortType").flatMap { $0 == "manual" ? nil : $0 }
-            field.hasCustomSubtotals = customSubtotals.contains { isOn(element.attribute($0), default: false) }
+            field.customSubtotals = PivotAggregation.allCases.filter {
+                isOn(element.attribute($0.subtotalKind + "Subtotal"), default: false)
+            }
+            if !field.customSubtotals.isEmpty { field.hasDefaultSubtotal = false }
             field.items = element.firstChild(named: "items")?.children(named: "item").map { item in
                 PivotItem(
                     sharedIndex: item.attribute("t") == nil ? item.attribute("x").flatMap(Int.init) ?? 0 : nil,
@@ -578,6 +577,12 @@ public enum PivotParts {
                 axis = nil
             }
             element.setAttribute("axis", axis)
+            if !field.customSubtotals.isEmpty {
+                element.setAttribute("defaultSubtotal", "0")
+                for function in PivotAggregation.allCases {
+                    element.setAttribute(function.subtotalKind + "Subtotal", field.customSubtotals.contains(function) ? "1" : nil)
+                }
+            }
             element.setAttribute("dataField", pivot.dataFields.contains { $0.field == index } ? "1" : nil)
             var oldItems: [Int: XMLElement] = [:]
             if let items = element.firstChild(named: "items") {

@@ -92,6 +92,17 @@ public struct PivotCache: Hashable, Sendable, Identifiable {
 public enum PivotAggregation: String, CaseIterable, Hashable, Sendable {
     case sum, count, average, max, min, product, countNums, stdDev, stdDevp, `var`, varp
 
+    var subtotalKind: String {
+        switch self {
+        case .count: return "countA"
+        case .countNums: return "count"
+        case .average: return "avg"
+        case .stdDevp: return "stdDevP"
+        case .varp: return "varP"
+        default: return rawValue
+        }
+    }
+
     /// The five offered when a value field is changed.
     public static let common: [PivotAggregation] = [.sum, .count, .average, .max, .min]
 
@@ -148,8 +159,10 @@ public struct PivotField: Hashable, Sendable {
     public var subtotalOnTop = true
     /// `ascending` or `descending`, or nil for the order the items are in.
     public var sortType: String?
-    /// The field has subtotals of its own choosing, which are not worked out.
-    public var hasCustomSubtotals = false
+    public var customSubtotals: [PivotAggregation] = []
+    var subtotalKinds: [String] {
+        customSubtotals.isEmpty ? (hasDefaultSubtotal ? ["default"] : []) : customSubtotals.map(\.subtotalKind)
+    }
     /// The field's place among the fields the file's definition lists, so a
     /// save keeps what the file said of it. Nil for a field new to the cache.
     public var fileIndex: Int?

@@ -144,7 +144,11 @@ extension PivotTable {
                   data.showDataAs == "runTotal" || data.baseItem == 1_048_828 || data.baseItem == 1_048_829
                     || fields[data.baseField].items.indices.contains(data.baseItem) else { return .unsupported(.showValuesAs) }
         }
-        if placed.contains(where: { fields.indices.contains($0) && fields[$0].hasCustomSubtotals }) {
+        func custom(_ axis: [Int]) -> Bool {
+            axis.contains { fields.indices.contains($0) && !fields[$0].customSubtotals.isEmpty }
+        }
+        if custom(rowFields) && custom(columnFields)
+            || (custom(rowFields) || custom(columnFields)) && dataFields.contains(where: { $0.showDataAs != nil }) {
             return .unsupported(.customSubtotals)
         }
         return nil
@@ -230,6 +234,8 @@ extension PivotTable {
             .text(label(field, position).label + " " + suffix)
         }
 
+        let functions = Dictionary(uniqueKeysWithValues: PivotAggregation.allCases.map { ($0.subtotalKind, $0) })
+
         // MARK: Rows
 
         struct Line {
@@ -268,25 +274,28 @@ extension PivotTable {
                     previous = path
                     return PivotParts.AxisItem(repeated: repeated, indexes: Array(path[repeated...]))
                 }
-                func subtotal() {
-                    lines.append(Line(
-                        path: path, labels: [(labelColumn[depth], totalLabel(rows[depth], path[depth]))], hasValues: true,
-                        item: PivotParts.AxisItem(kind: "default", repeated: depth, indexes: [path[depth]])))
-                    previous = path
+                func subtotals() {
+                    for kind in field.subtotalKinds {
+                        let title = totalLabel(rows[depth], path[depth], suffix: functions[kind]?.label ?? "Total")
+                        lines.append(Line(
+                            path: path, labels: [(labelColumn[depth], title)], hasValues: true,
+                            item: PivotParts.AxisItem(kind: kind, repeated: depth, indexes: [path[depth]])))
+                        previous = path
+                    }
                 }
                 if depth == n - 1 {
                     lines.append(Line(path: path, labels: pending + [own], hasValues: true, item: item()))
                     pending = []
                 } else if field.isOutline {
-                    let onTop = field.hasDefaultSubtotal && field.subtotalOnTop
+                    let onTop = field.customSubtotals.isEmpty && field.hasDefaultSubtotal && field.subtotalOnTop
                     lines.append(Line(path: path, labels: pending + [own], hasValues: onTop, item: item()))
                     pending = []
                     emitRows(paths[start..<end], depth: depth + 1)
-                    if field.hasDefaultSubtotal && !field.subtotalOnTop { subtotal() }
+                    if !onTop { subtotals() }
                 } else {
                     pending.append(own)
                     emitRows(paths[start..<end], depth: depth + 1)
-                    if field.hasDefaultSubtotal { subtotal() }
+                    subtotals()
                 }
                 start = end
             }
@@ -364,15 +373,15 @@ extension PivotTable {
                 } else {
                     pendingHeaders.append(own)
                     emitColumns(paths[start..<end], depth: depth + 1)
-                    if fields[columns[depth]].hasDefaultSubtotal {
+                    for kind in fields[columns[depth]].subtotalKinds {
                         for index in 0..<spread {
-                            let header = spread > 1
-                                ? totalLabel(columns[depth], path[depth], suffix: dataFields[index].name)
-                                : totalLabel(columns[depth], path[depth])
+                            let suffix = spread > 1 ? dataFields[index].name : "Total"
+                            let title = functions[kind].map { $0.label + (spread > 1 ? " " + suffix : "") } ?? suffix
+                            let header = totalLabel(columns[depth], path[depth], suffix: title)
                             entries.append(Entry(
                                 path: path, dataIndex: index, headers: [(itemRow + depth, header)],
                                 item: PivotParts.AxisItem(
-                                    kind: "default", repeated: depth, indexes: [path[depth]], dataIndex: index)))
+                                    kind: kind, repeated: depth, indexes: [path[depth]], dataIndex: index)))
                         }
                         previous = path
                     }
@@ -451,7 +460,9 @@ extension PivotTable {
                 let dataIndex = valuesOnRows ? line.item.dataIndex : entry.dataIndex
                 let key = Key(row: line.path, column: entry.path)
                 let data = dataFields[dataIndex]
-                let value = totals[key]?[dataIndex].result(data.aggregation) ?? .blank
+                let function = line.item.kind.flatMap { functions[$0] }
+                let aggregation = function ?? functions[entry.item.kind ?? ""] ?? data.aggregation
+                let value = totals[key]?[dataIndex].result(aggregation) ?? .blank
                 if data.needsBase {
                     let onRows = rows.contains(data.baseField)
                     let axis = onRows ? rows : columns
@@ -792,7 +803,9 @@ extension Workbook {
                 data.sort { value($1).isOrdered(before: value($0)) }
             }
             var tail = subtotals
-            if tail.isEmpty, pivot.fields[field].hasDefaultSubtotal { tail = [PivotItem(sharedIndex: nil, kind: "default")] }
+            if tail.isEmpty || !pivot.fields[field].customSubtotals.isEmpty {
+                tail = pivot.fields[field].subtotalKinds.map { PivotItem(sharedIndex: nil, kind: $0) }
+            }
             pivotTables[index].fields[field].items = data + tail
             for (position, measure) in pivot.dataFields.enumerated()
             where measure.needsBase && measure.baseField == field && measure.showDataAs != "runTotal"
