@@ -326,34 +326,7 @@ export async function showFilter(app) {
   const drawAll = () => {
     Object.assign(field("all"), selectAllState(info.values.length + (info.hasBlanks ? 1 : 0), checked.size + (info.hasBlanks && blanks ? 1 : 0)));
   };
-  const placed = (area) => pivot.fields.map((_, index) => index).filter((index) => field(`area${index}`).value === area);
-  // Fields keep the order they had in their area, with new ones after them.
-  const ordered = (area) => {
-    const now = placed(area);
-    const before = (pivot[area] ?? []).filter((index) => pivot.fields[index]?.area === area);
-    return [...before.filter((index) => now.includes(index)), ...now.filter((index) => !before.includes(index))];
-  };
-  const drawPosition = (reset = false) => {
-    const onRows = field("valuesOnRows").checked;
-    const names = ordered(onRows ? "rows" : "columns").map((index) => pivot.fields[index].name);
-    const current = field("valuesPosition");
-    const last = current && current.selectedIndex === current.options.length - 1;
-    const position = reset || last ? names.length : current ? Number(current.value) : pivot.valuesPosition ?? names.length;
-    const options = Array.from({ length: names.length + 1 }, (_, i) => {
-      const order = [...names];
-      order.splice(i, 0, t("Pivot.Area.Values"));
-      return [String(i), order.join(" → ")];
-    });
-    const container = form.querySelector("[data-position]");
-    container.hidden = !names.length || values.length < (onRows ? 1 : 2);
-    container.innerHTML = html.row(t("Pivot.ValuesPosition"),
-      html.popup("valuesPosition", t("Pivot.ValuesPosition"), options, String(Math.min(position, names.length))));
-  };
-  form.addEventListener("change", ({ target }) => {
-    if (target.name === "valuesOnRows" || target.name.startsWith("area")) drawPosition(target.name === "valuesOnRows");
-  });
   const drawValues = () => {
-    drawPosition();
     const query = field("search").value.trim().toLowerCase();
     const shown = info.values.filter((value) => !query || value.toLowerCase().includes(query));
     checks.innerHTML = shown.map((value) => `<label class="ds-check"><input type="checkbox" data-value="${escapeHTML(value)}" ${checked.has(value) ? "checked" : ""}>${escapeHTML(value)}</label>`).join("")
@@ -983,7 +956,34 @@ export async function showPivotTable(app) {
     buttons: `${html.button(t("Pivot.Refresh"), "data-refresh")}${html.button(t("Common.Cancel"), "data-close")}${html.primary(t("Common.OK"))}`,
   });
   const list = form.querySelector("[data-values]");
+  const placed = (area) => pivot.fields.map((_, index) => index).filter((index) => field(`area${index}`).value === area);
+  // Fields keep the order they had in their area, with new ones after them.
+  const ordered = (area) => {
+    const now = placed(area);
+    const before = (pivot[area] ?? []).filter((index) => pivot.fields[index]?.area === area);
+    return [...before.filter((index) => now.includes(index)), ...now.filter((index) => !before.includes(index))];
+  };
+  const drawPosition = (reset = false) => {
+    const onRows = field("valuesOnRows").checked;
+    const names = ordered(onRows ? "rows" : "columns").map((index) => pivot.fields[index].name);
+    const current = field("valuesPosition");
+    const last = current && current.selectedIndex === current.options.length - 1;
+    const position = reset || last ? names.length : current ? Number(current.value) : pivot.valuesPosition ?? names.length;
+    const options = Array.from({ length: names.length + 1 }, (_, i) => {
+      const order = [...names];
+      order.splice(i, 0, t("Pivot.Area.Values"));
+      return [String(i), order.join(" → ")];
+    });
+    const container = form.querySelector("[data-position]");
+    container.hidden = !names.length || values.length < (onRows ? 1 : 2);
+    container.innerHTML = html.row(t("Pivot.ValuesPosition"),
+      html.popup("valuesPosition", t("Pivot.ValuesPosition"), options, String(Math.min(position, names.length))));
+  };
+  form.addEventListener("change", ({ target }) => {
+    if (target.name === "valuesOnRows" || target.name.startsWith("area")) drawPosition(target.name === "valuesOnRows");
+  });
   const drawValues = () => {
+    drawPosition();
     list.innerHTML = values.length ? values.map((value, index) => html.row(pivot.fields[value.field].name,
       `${pivot.fields[value.field].formula ? escapeHTML(pivot.fields[value.field].formula) : html.popup(`kind${index}`, t("Pivot.Summarize"), [...new Set([...(value.aggregation ? [] : [""]), ...kinds, value.aggregation])].map((kind) => [kind, kind ? kindLabel(kind) : t("NumberFormat.Preset.Automatic")]), value.aggregation)}
        ${html.popup(`share${index}`, t("Pivot.ShowAs"), shares, value.share)}
