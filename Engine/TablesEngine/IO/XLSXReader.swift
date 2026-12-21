@@ -23,7 +23,9 @@ public enum XLSXReader {
         let (styles, namedStyles) = parseStyles(entries["xl/styles.xml"], theme: theme)
         let styleSheetElements = preservedStyleSheetElements(entries["xl/styles.xml"])
         let hasDifferentialFormats = styleSheetElements.contains { $0.name == "dxfs" }
-        let differentialStyles = parseDifferentialStyles(entries["xl/styles.xml"], theme: theme)
+        let styleRoot = entries["xl/styles.xml"].flatMap { try? XMLLite.parse($0) }
+        let differentialStyles = parseDifferentialStyles(styleRoot, theme: theme)
+        let customStyles = tableStyles(styleRoot, formats: differentialStyles, theme: theme)
         let indexedPalette = ThemeColorPalette.indexedColors(
             styleSheet: entries["xl/styles.xml"].flatMap { try? XMLLite.parse($0) }
         )
@@ -262,9 +264,8 @@ public enum XLSXReader {
         workbook.documentProperties = DocumentPropertiesParts.read(from: preserved)
         workbook.tables = readTables(workbook: workbook, preserved: preserved, sheetPaths: sheetPaths)
         for table in workbook.tables {
-            // A style the workbook defines itself has no reading, and draws nothing.
             guard let info = table.style, let name = info.name,
-                  let definition = TableStyleDefinition.builtIn(named: name, theme: theme),
+                  let definition = customStyles[name.lowercased()] ?? TableStyleDefinition.builtIn(named: name, theme: theme),
                   let index = workbook.sheets.firstIndex(where: { $0.id == table.sheetID }) else { continue }
             workbook.sheets[index].tableFormats.append(TableFormat(
                 range: table.range, headerRowCount: table.headerRowCount, totalsRowCount: table.totalsRowCount,
@@ -921,12 +922,69 @@ public enum XLSXReader {
         }
     }
 
+    private static func tableStyles(
+        _ root: XMLElement?, formats: [ConditionalStyle], theme: ThemeColorScheme
+    ) -> [String: TableStyleDefinition] {
+        guard let root, let styles = root.firstChild(named: "tableStyles"),
+              let dxfs = root.firstChild(named: "dxfs")?.children(named: "dxf") else { return [:] }
+        let palette = ThemeColorPalette.indexedColors(styleSheet: root)
+        var result: [String: TableStyleDefinition] = [:]
+        for style in styles.children(named: "tableStyle") {
+            guard let name = style.attribute("name"), style.attribute("table").map(isTrue) != false else { continue }
+            var definition = TableStyleDefinition()
+            for part in style.children(named: "tableStyleElement") {
+                guard let id = part.attribute("dxfId").flatMap(Int.init), formats.indices.contains(id) else { continue }
+                let border = dxfs[id].firstChild(named: "border")
+                func side(_ tag: String) -> BorderSide? {
+                    guard let element = border?.firstChild(named: tag),
+                          let token = element.attribute("style"), token != "none" else { return nil }
+                    return BorderSide(lineStyle: BorderLineStyle(rawValue: token) ?? .thin,
+                        colorHex: ThemeColorPalette.resolvedARGB(
+                            from: element.firstChild(named: "color"), theme: theme, indexed: palette))
+                }
+                var look = TableElementStyle()
+                look.fillColorHex = formats[id].fillColorHex
+                look.textColorHex = formats[id].textColorHex
+                look.isBold = formats[id].isBold == true
+                look.leading = side("left")
+                look.trailing = side("right")
+                look.top = side("top")
+                look.bottom = side("bottom")
+                look.innerHorizontal = side("horizontal")
+                look.innerVertical = side("vertical")
+                let size = max(1, min(Worksheet.maximumRowCount, part.attribute("size").flatMap(Int.init) ?? 1))
+                switch part.attribute("type") {
+                case "wholeTable": definition.wholeTable = look
+                case "headerRow": definition.headerRow = look
+                case "totalRow": definition.totalRow = look
+                case "firstColumn": definition.firstColumn = look
+                case "lastColumn": definition.lastColumn = look
+                case "firstRowStripe":
+                    definition.firstRowStripe = look
+                    definition.firstRowSize = size
+                case "secondRowStripe":
+                    definition.secondRowStripe = look
+                    definition.secondRowSize = size
+                case "firstColumnStripe":
+                    definition.firstColumnStripe = look
+                    definition.firstColumnSize = size
+                case "secondColumnStripe":
+                    definition.secondColumnStripe = look
+                    definition.secondColumnSize = size
+                default: continue
+                }
+            }
+            result[name.lowercased()] = definition
+        }
+        return result
+    }
+
     /// The `<dxfs>` table, in the order rules index into it.
     ///
     /// A differential fill keeps its colour in `bgColor`, the reverse of a
     /// cell fill's `fgColor`: with no pattern named, it is solid in that colour.
-    private static func parseDifferentialStyles(_ data: Data?, theme: ThemeColorScheme) -> [ConditionalStyle] {
-        guard let data, let root = try? XMLLite.parse(data) else { return [] }
+    private static func parseDifferentialStyles(_ root: XMLElement?, theme: ThemeColorScheme) -> [ConditionalStyle] {
+        guard let root else { return [] }
         let palette = ThemeColorPalette.indexedColors(styleSheet: root)
         func color(_ element: XMLElement?) -> String? {
             ThemeColorPalette.resolvedARGB(from: element, theme: theme, indexed: palette)

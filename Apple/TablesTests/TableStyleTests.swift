@@ -177,12 +177,33 @@ struct TableStyleTests {
         #expect(format.defaultTextColorHex == "FF000000")
     }
 
-    @Test("A style the workbook defines itself draws nothing")
+    @Test("An undefined style draws nothing")
     func customStyleIsNotDrawn() throws {
         let workbook = try open(Self.tableXML(style: "My Own Style"))
         #expect(workbook.tables.first?.style?.name == "My Own Style")
         #expect(workbook.sheets[0].tableFormats.isEmpty)
         #expect(workbook.sheets[0].displayedCell(at: address("A1")).style.fillColorHex == nil)
+    }
+
+    @Test("Custom fills, type and two-row bands survive a workbook save")
+    func customStyle() throws {
+        var entries = try ZipArchive.entries(in: package(table: Self.tableXML(style: "Local")))
+        let styles = try #require(entries["xl/styles.xml"].flatMap { String(data: $0, encoding: .utf8) })
+        let extra = """
+        <dxfs count="2"><dxf><font><b/></font></dxf>
+        <dxf><fill><patternFill><bgColor rgb="FF113355"/></patternFill></fill></dxf></dxfs>
+        <tableStyles count="1"><tableStyle name="Local" count="2">
+        <tableStyleElement type="headerRow" dxfId="0"/>
+        <tableStyleElement type="firstRowStripe" size="2" dxfId="1"/></tableStyle></tableStyles>
+        """
+        entries["xl/styles.xml"] = Data(styles.replacingOccurrences(of: "</styleSheet>", with: extra + "</styleSheet>").utf8)
+        let book = try XLSXReader.workbook(from: entries)
+        for workbook in [book, try XLSXReader.workbook(from: XLSXWriter.data(from: book))] {
+            let sheet = workbook.sheets[0]
+            #expect(sheet.displayedCell(at: address("A1")).style.isBold)
+            #expect(sheet.displayedCell(at: address("A3")).style.fillColorHex == "FF113355")
+            #expect(sheet.displayedCell(at: address("A4")).style.fillColorHex == nil)
+        }
     }
 
     @Test("Every built-in style name resolves, and no other")

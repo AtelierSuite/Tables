@@ -68,6 +68,10 @@ public struct TableElementStyle: Hashable, Sendable {
 /// A table style with its colours worked out against a workbook's theme: the
 /// parts Excel's built-in styles are made of.
 public struct TableStyleDefinition: Hashable, Sendable {
+    var firstRowSize = 1
+    var secondRowSize = 1
+    var firstColumnSize = 1
+    var secondColumnSize = 1
     public var wholeTable = TableElementStyle()
     public var headerRow = TableElementStyle()
     public var totalRow = TableElementStyle()
@@ -82,8 +86,7 @@ public struct TableStyleDefinition: Hashable, Sendable {
 
     /// One of Excel's built-in styles, `TableStyleLight1` to `21`,
     /// `TableStyleMedium1` to `28` and `TableStyleDark1` to `11`, in the
-    /// colours of `theme`. Nil for any other name: a style the workbook
-    /// defines itself is not read.
+    /// colours of `theme`. Nil for any other name.
     ///
     /// Each family runs in groups of seven that share a design, the first in
     /// black and grey and the rest in the theme's six accents.
@@ -282,18 +285,25 @@ public struct TableFormat: Hashable, Sendable {
             }
         }
 
+        func band(_ position: Int, within bounds: ClosedRange<Int>, first: Int, second: Int) -> (Bool, ClosedRange<Int>) {
+            let offset = (position - bounds.lowerBound) % (first + second)
+            let start = position - offset + (offset < first ? 0 : first)
+            return (offset < first, start...min(bounds.upperBound, start + (offset < first ? first : second) - 1))
+        }
         let columns = range.start.column...range.end.column
         lay(definition.wholeTable, rows: range.start.row...range.end.row, columns: columns)
         if !isHeader, !isTotal {
             if info.showsColumnStripes {
-                let isFirst = (address.column - range.start.column) % 2 == 0
+                let (isFirst, stripe) = band(address.column, within: columns,
+                    first: definition.firstColumnSize, second: definition.secondColumnSize)
                 lay(isFirst ? definition.firstColumnStripe : definition.secondColumnStripe,
-                    rows: firstDataRow...lastDataRow, columns: address.column...address.column)
+                    rows: firstDataRow...lastDataRow, columns: stripe)
             }
             if info.showsRowStripes {
-                let isFirst = (address.row - firstDataRow) % 2 == 0
+                let (isFirst, stripe) = band(address.row, within: firstDataRow...lastDataRow,
+                    first: definition.firstRowSize, second: definition.secondRowSize)
                 lay(isFirst ? definition.firstRowStripe : definition.secondRowStripe,
-                    rows: address.row...address.row, columns: columns)
+                    rows: stripe, columns: columns)
             }
         }
         if !isHeader, firstDataRow <= range.end.row {
