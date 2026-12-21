@@ -96,6 +96,8 @@ struct FilePartFidelityTests {
         #expect(workbook.sheets[0][c].value == .number(16))
         #expect(workbook.sheets[0][d].value == .number(23))
         #expect(workbook.sheets[0][e].value == .text("A & B"))
+        #expect(workbook.sheets[0][e].savedResultInputs == nil)
+        #expect(workbook.sheets[0][c].savedResultInputs == nil)
         #expect(workbook.sheets[0][f].value == .text("[1]Prices!B1"))
         let saved = try XLSXWriter.data(from: workbook)
         let entries = try ZipArchive.entries(in: saved)

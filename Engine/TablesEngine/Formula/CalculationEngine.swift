@@ -967,13 +967,18 @@ public final class CalculationEngine: FormulaContext {
         guard let cell = workbook.sheets[sheetIndex].cells[address], let recorded = cell.savedResultInputs,
               recorded != Cell.invalidatedInputs, case .success(let node) = parsed(formula),
               !callsUnknownFunction(formula, node) else { return nil }
+        let calls = FormulaFunctions.approximatedCalls(in: node)
+        guard !calls.isEmpty else {
+            inputFingerprints[key] = .some(nil)
+            return nil
+        }
         let previousSheet = activeSheetIndex
         activeSheetIndex = sheetIndex
         let evaluator = FormulaEvaluator(context: self, currentAddress: address)
         var hasher = Hasher()
         hasher.combine(formula)
         _ = hashInputs(node, sheetIndex: sheetIndex, address: address, into: &hasher)
-        for arguments in FormulaFunctions.approximatedCalls(in: node) {
+        for arguments in calls {
             for argument in arguments { hasher.combine(evaluator.evaluate(argument)) }
         }
         activeSheetIndex = previousSheet
