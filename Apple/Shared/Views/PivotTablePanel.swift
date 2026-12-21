@@ -122,7 +122,7 @@ struct PivotTablePanel: View {
     @ViewBuilder
     private func areaSection(_ area: PivotArea, title: LocalizedStringKey, idPrefix: String) -> some View {
         let fields = pivot.fields(in: area)
-        let available = pivot.fields.indices.filter { !fields.contains($0) }
+        let available = pivot.fields.indices.filter { !fields.contains($0) && cache?.formula(for: $0) == nil }
         Section(title) {
             ForEach(fields, id: \.self) { field in
                 let labels = itemLabels.indices.contains(field) ? itemLabels[field] : []
@@ -183,6 +183,7 @@ struct PivotTablePanel: View {
                     NavigationLink {
                         PivotValueSettingsView(
                             title: data.name,
+                            formula: cache?.formula(for: data.field),
                             aggregation: Binding(
                                 get: {
                                     pivot.dataFields.indices.contains(index)
@@ -434,6 +435,7 @@ private struct PivotFieldItemsView: View {
 private struct PivotValueSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     let title: String
+    let formula: String?
     @Binding var aggregation: PivotAggregation
     @Binding var share: PivotShare?
     let aggregations: [PivotAggregation]
@@ -442,12 +444,16 @@ private struct PivotValueSettingsView: View {
     var body: some View {
         Form {
             Section {
-                Picker("Pivot.Summarize", selection: $aggregation) {
-                    ForEach(aggregations, id: \.self) { item in
-                        Text(PivotTablePanel.label(for: item)).tag(item)
+                if let formula {
+                    Text(verbatim: formula).font(.body.monospaced()).textSelection(.enabled)
+                } else {
+                    Picker("Pivot.Summarize", selection: $aggregation) {
+                        ForEach(aggregations, id: \.self) { item in
+                            Text(PivotTablePanel.label(for: item)).tag(item)
+                        }
                     }
+                    .accessibilityIdentifier("pivotSummarize")
                 }
-                .accessibilityIdentifier("pivotSummarize")
                 Picker("Pivot.ShowAs", selection: $share) {
                     Text("Pivot.ShowAs.Value").tag(PivotShare?.none)
                     ForEach(PivotShare.allCases, id: \.self) { item in

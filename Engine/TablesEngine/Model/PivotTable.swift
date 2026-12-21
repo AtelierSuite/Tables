@@ -56,7 +56,7 @@ public struct PivotCacheField: Hashable, Sendable {
     public var sharedItems: [PivotValue] = []
     /// Whether the cache keeps this field's values as shared items.
     public var usesSharedItems = false
-    /// A calculated or grouped field, which a refresh cannot work out.
+    public var formula: String?
     public var isDerived = false
     /// Whether the records hold a value for the field: all but calculated
     /// fields and the groups made of another field.
@@ -86,6 +86,10 @@ public struct PivotCache: Hashable, Sendable, Identifiable {
     public var fields: [PivotCacheField]
     /// The source's rows, a value for each field.
     public var records: [[PivotValue]]
+
+    public func formula(for field: Int) -> String? {
+        fields.indices.contains(field) ? fields[field].formula : nil
+    }
 }
 
 /// How a value field summarizes the records of one cell.

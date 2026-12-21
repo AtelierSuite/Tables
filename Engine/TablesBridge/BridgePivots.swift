@@ -103,6 +103,7 @@ extension Bridge {
 
     private func pivotInfo(_ pivot: PivotTable) -> [String: Any] {
         let workbook = session.workbook
+        let cache = workbook.pivotCache(pivot.cacheID)
         let fields = pivot.fields.indices.map { field -> [String: Any] in
             let area: String
             if pivot.rowFields.contains(field) {
@@ -121,7 +122,8 @@ extension Bridge {
                     return ["position": position, "label": label, "hidden": hidden]
                 }
             }
-            return ["name": pivot.fields[field].name, "area": area, "items": area == "none" ? [] : items]
+            return ["name": pivot.fields[field].name, "area": area, "items": area == "none" ? [] : items,
+                    "formula": cache?.formula(for: field) ?? ""]
         }
         let slicers = workbook.slicerCaches(for: pivot).map { slicer -> [String: Any] in
             let labels = workbook.slicerItemLabels(of: slicer)

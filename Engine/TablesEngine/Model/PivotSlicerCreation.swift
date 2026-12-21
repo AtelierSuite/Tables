@@ -4,7 +4,10 @@ extension Workbook {
     /// The fields of a PivotTable that have no slicer yet.
     public func pivotFieldsWithoutSlicer(of pivot: PivotTable) -> [Int] {
         let sliced = slicerCaches(for: pivot).map { $0.sourceName.lowercased() }
-        return pivot.fields.indices.filter { !sliced.contains(pivot.fields[$0].name.lowercased()) }
+        let cache = pivotCache(pivot.cacheID)
+        return pivot.fields.indices.filter {
+            cache?.formula(for: $0) == nil && !sliced.contains(pivot.fields[$0].name.lowercased())
+        }
     }
 
     /// Gives a PivotTable a slicer on one of its fields, with a button for
@@ -16,6 +19,9 @@ extension Workbook {
               let at = pivotCaches.firstIndex(where: { $0.cacheID == pivotTables[index].cacheID }),
               let sheetIndex = self.index(of: pivotTables[index].sheetID),
               pivotTables[index].fields.indices.contains(field) else { throw PivotRefreshError.missing }
+        guard pivotCaches[at].fields.indices.contains(field), pivotCaches[at].formula(for: field) == nil else {
+            throw PivotRefreshError.unsupported(.calculatedFields)
+        }
         let fieldName = pivotTables[index].fields[field].name
         if let existing = slicerCaches(for: pivotTables[index]).first(where: {
             $0.sourceName.caseInsensitiveCompare(fieldName) == .orderedSame

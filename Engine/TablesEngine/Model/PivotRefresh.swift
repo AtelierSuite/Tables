@@ -134,7 +134,13 @@ extension PivotTable {
     /// What stops the PivotTable being worked out, if anything does.
     public func blocker(in cache: PivotCache) -> PivotRefreshError? {
         guard case .worksheet = cache.source else { return .externalSource }
-        if cache.fields.contains(where: \.isDerived) { return .unsupported(.calculatedFields) }
+        if cache.fields.contains(where: \.isDerived) {
+            let axes = rowFields + columnFields + filters.map(\.field)
+            guard !axes.contains(where: { cache.fields.indices.contains($0) && cache.fields[$0].isDerived }),
+                  !dataFields.contains(where: { cache.fields.indices.contains($0.field)
+                      && cache.fields[$0.field].isDerived && $0.aggregation != .sum }),
+                  PivotCalculations(fields: cache.fields) != nil else { return .unsupported(.calculatedFields) }
+        }
         if rowFields.contains(Self.valuesField), rowFields.last != Self.valuesField || dataFields.isEmpty {
             return .unsupported(.valuesOnRows)
         }
@@ -191,6 +197,8 @@ extension PivotTable {
             var row: [Int]
             var column: [Int]
         }
+        let calculations = cache.fields.contains(where: \.isDerived) ? PivotCalculations(fields: cache.fields) : nil
+        var sums: [Key: [Double]] = [:]
         var totals: [Key: [PivotAccumulator]] = [:]
         var rowPaths: Set<[Int]> = [], columnPaths: Set<[Int]> = []
         records: for record in cache.records {
@@ -217,8 +225,20 @@ extension PivotTable {
                         cell[index].add(record[data.field])
                     }
                     totals[key] = cell
+                    if let calculations {
+                        var group = sums[key] ?? Array(repeating: 0.0, count: calculations.sources.count)
+                        for (offset, field) in calculations.sources.enumerated() where record.indices.contains(field) {
+                            group[offset] += record[field].number ?? 0
+                        }
+                        sums[key] = group
+                    }
                 }
             }
+        }
+        // Excel evaluates calculated fields on group sums, including subtotals and the grand total.
+        let calculated = calculations.map { plan in sums.mapValues { plan.evaluate(sums: $0) } } ?? [:]
+        func result(_ key: Key, _ index: Int, _ aggregation: PivotAggregation) -> PivotValue {
+            calculated[key]?[dataFields[index].field] ?? totals[key]?[index].result(aggregation) ?? .blank
         }
         func sorted(_ paths: Set<[Int]>) -> [[Int]] { paths.sorted { $0.lexicographicallyPrecedes($1) } }
         func shared(_ left: [Int], _ right: [Int]) -> Int {
@@ -462,7 +482,7 @@ extension PivotTable {
                 let data = dataFields[dataIndex]
                 let function = line.item.kind.flatMap { functions[$0] }
                 let aggregation = function ?? functions[entry.item.kind ?? ""] ?? data.aggregation
-                let value = totals[key]?[dataIndex].result(aggregation) ?? .blank
+                let value = result(key, dataIndex, aggregation)
                 if data.needsBase {
                     let onRows = rows.contains(data.baseField)
                     let axis = onRows ? rows : columns
@@ -485,7 +505,7 @@ extension PivotTable {
                     }
                     let item = neighbors[dataIndex]?[current] ?? data.baseItem
                     guard let part = value.number, item != current || data.showDataAs == "percent",
-                          let base = totals[replacing(item)]?[dataIndex].result(data.aggregation).number else { continue }
+                          let base = result(replacing(item), dataIndex, data.aggregation).number else { continue }
                     let result: PivotValue
                     if data.showDataAs == "difference" { result = .number(part - base) }
                     else if base == 0 { result = .error(CellError.divideByZero.rawValue) }
@@ -496,7 +516,7 @@ extension PivotTable {
                 guard value != .blank else { continue }
                 if data.showDataAs == "index" {
                     func total(_ row: [Int], _ column: [Int]) -> Double? {
-                        totals[Key(row: row, column: column)]?[dataIndex].result(data.aggregation).number
+                        result(Key(row: row, column: column), dataIndex, data.aggregation).number
                     }
                     guard let part = value.number, let grand = total([], []),
                           let rowTotal = total(line.path, []), let columnTotal = total([], entry.path) else {
@@ -518,7 +538,7 @@ extension PivotTable {
                 case .ofColumn: whole = Key(row: [], column: entry.path)
                 }
                 guard let part = value.number,
-                      let total = totals[whole]?[dataIndex].result(data.aggregation).number else { continue }
+                      let total = result(whole, dataIndex, data.aggregation).number else { continue }
                 cells[row][labelColumns + column] = total == 0 ? .error(CellError.divideByZero.rawValue) : .number(part / total)
             }
         }
@@ -699,7 +719,7 @@ extension Workbook {
         var taken: Set<Int> = []
         for heading in headings {
             let old = cache.fields.indices.first {
-                !taken.contains($0) && cache.fields[$0].name.caseInsensitiveCompare(heading) == .orderedSame
+                cache.fields[$0].isStored && !taken.contains($0) && cache.fields[$0].name.caseInsensitiveCompare(heading) == .orderedSame
             }
             if let old {
                 taken.insert(old)
@@ -710,6 +730,15 @@ extension Workbook {
                 fields.append(PivotCacheField(name: heading))
             }
             origin.append(old)
+        }
+        let sourceCount = fields.count
+        for index in cache.fields.indices where cache.fields[index].formula != nil {
+            fields.append(cache.fields[index])
+            headings.append(cache.fields[index].name)
+            origin.append(index)
+        }
+        if fields.count > sourceCount, PivotCalculations(fields: fields) == nil {
+            throw PivotRefreshError.unsupported(.calculatedFields)
         }
         var records: [[PivotValue]] = []
         if range.start.row < range.end.row {
@@ -726,7 +755,9 @@ extension Workbook {
                     }
                 }
                 // A row with nothing in it is not a record.
-                if record.contains(where: { $0 != .blank }) { records.append(record) }
+                if record.contains(where: { $0 != .blank }) {
+                    records.append(record + Array(repeating: .blank, count: fields.count - sourceCount))
+                }
             }
         }
         pivotCaches[at].fields = fields
@@ -857,6 +888,7 @@ extension Workbook {
         guard let at = pivotCaches.firstIndex(where: { $0.cacheID == pivotTables[index].cacheID }),
               let sheetIndex = self.index(of: pivotTables[index].sheetID) else { throw PivotRefreshError.missing }
         pivotTables[index].normalizeAreas()
+        if let blocker = pivotTables[index].blocker(in: pivotCaches[at]) { throw blocker }
         syncPivotItems(cacheAt: at, pivotAt: index)
         let old = previous ?? pivotTables[index]
         var pivot = pivotTables[index]
@@ -1058,7 +1090,8 @@ extension PivotTable {
         switch area {
         case .values:
             let isNumeric = cache.map { cache in
-                cache.records.contains { $0.indices.contains(field) && $0[field].number != nil }
+                if cache.fields.indices.contains(field), cache.fields[field].formula != nil { return true }
+                return cache.records.contains { $0.indices.contains(field) && $0[field].number != nil }
                     && !cache.records.contains { record in
                         guard record.indices.contains(field) else { return false }
                         if case .text = record[field] { return true }

@@ -306,6 +306,97 @@ struct PivotTableTests {
         #expect(layout.cells[3][2] == .blank)
     }
 
+    private func calculatedPivot(_ expression: String = "ROUND('Net Sales'/2,2)") throws -> Workbook {
+        var entries = try ZipArchive.entries(in: PivotFixture.data(withSlicer: false))
+        let cache = "xl/pivotCache/pivotCacheDefinition1.xml"
+        let table = "xl/pivotTables/pivotTable1.xml"
+        let definition = try text(entries, cache)
+            .replacingOccurrences(of: "<cacheFields count=\"3\">", with: "<cacheFields count=\"5\">")
+            .replacingOccurrences(of: "</cacheFields>", with: """
+            <cacheField name="Calculated" databaseField="0" formula="\(expression)"/>\
+            <cacheField name="Net Sales" databaseField="0" formula="Amount-2"/></cacheFields>
+            """)
+        let pivot = try text(entries, table)
+            .replacingOccurrences(of: "<pivotFields count=\"3\">", with: "<pivotFields count=\"5\">")
+            .replacingOccurrences(of: "<pivotField dataField=\"1\" showAll=\"0\"/>", with: """
+            <pivotField/><pivotField dataField="1"/><pivotField/>
+            """)
+            .replacingOccurrences(of: "name=\"Sum of Amount\" fld=\"2\"", with: "name=\"Calculated\" fld=\"3\"")
+        entries[cache] = Data(definition.utf8)
+        entries[table] = Data(pivot.utf8)
+        return try XLSXReader.workbook(from: entries)
+    }
+
+    @Test("Calculated measures run on group totals and keep their cache formulas")
+    func calculatedFields() throws {
+        var workbook = try calculatedPivot()
+        let id = workbook.pivotTables[0].id
+        try workbook.refreshPivotTable(id)
+        let cells = try grid(workbook, workbook.pivotTables[0].location)
+        #expect(cells[2][1] == .number(6))
+        #expect(cells[2][3] == .number(8.5))
+        #expect(cells[3][2] == .empty)
+        #expect(cells[5][3] == .number(23.5))
+        let entries = try saved(workbook)
+        let records = try text(entries, "xl/pivotCache/pivotCacheRecords1.xml")
+        #expect(!records.contains("<m"))
+        var again = try XLSXReader.workbook(from: entries)
+        #expect(again.pivotCaches[0].fields[3].formula == "ROUND('Net Sales'/2,2)")
+        let source = try #require(again.sheets.firstIndex { $0.name == "Data" })
+        again.sheets[source][CellAddress(row: 1, column: 2)] = Cell(value: .number(20))
+        try again.refreshPivotTable(again.pivotTables[0].id)
+        let updated = try grid(again, again.pivotTables[0].location)
+        #expect(updated[2][1] == .number(11))
+        #expect(updated[5][3] == .number(28.5))
+    }
+
+    @Test("Calculated fields follow filters, source edits and value placement")
+    func calculatedFieldLayout() throws {
+        var workbook = try calculatedPivot("IFERROR(ROUND('Net Sales'/Amount,4),0)")
+        let pivot = workbook.pivotTables[0]
+        #expect(workbook.pivotFieldsWithoutSlicer(of: pivot) == [0, 1, 2])
+        #expect(throws: PivotRefreshError.unsupported(.calculatedFields)) {
+            try workbook.addSlicer(to: pivot.id, field: 3)
+        }
+        #expect(throws: PivotRefreshError.unsupported(.calculatedFields)) {
+            try workbook.updatePivotTable(pivot.id) { $0.rowFields.append(3) }
+        }
+        let old = workbook
+        let source = try #require(workbook.sheets.firstIndex { $0.name == "Data" })
+        workbook.sheets[source][CellAddress(row: 1, column: 2)] = Cell(value: .number(20))
+        try workbook.refreshChangedPivotSources(from: old)
+        let cells = try grid(workbook, workbook.pivotTables[0].location)
+        #expect(cells[5][3] == .number(0.9661))
+        let cache = try #require(workbook.pivotCache(pivot.cacheID))
+        try workbook.updatePivotTable(pivot.id) {
+            $0.fields[0].items[0].isHidden = true
+            $0.place(field: 4, in: .values, cache: cache)
+        }
+        #expect(workbook.pivotTables[0].dataFields.last?.aggregation == .sum)
+        let updated = try grid(workbook, workbook.pivotTables[0].location)
+        #expect(updated.last?.last == .number(28))
+    }
+
+    @Test("Calculated fields refuse cycles, missing inputs and unsupported expressions atomically")
+    func calculatedFieldGuards() throws {
+        for expression in ["Calculated + Amount", "A1 + 1", "Unknown(Amount)", "Amount + Lost"] {
+            var workbook = try calculatedPivot(expression)
+            let before = workbook
+            #expect(throws: PivotRefreshError.unsupported(.calculatedFields)) {
+                try workbook.refreshPivotTable(workbook.pivotTables[0].id)
+            }
+            #expect(workbook == before)
+        }
+        var workbook = try calculatedPivot()
+        let source = try #require(workbook.sheets.firstIndex { $0.name == "Data" })
+        workbook.sheets[source][CellAddress(row: 0, column: 2)] = Cell(value: .text("Changed"))
+        let before = workbook
+        #expect(throws: PivotRefreshError.unsupported(.calculatedFields)) {
+            try workbook.refreshPivotTable(workbook.pivotTables[0].id)
+        }
+        #expect(workbook == before)
+    }
+
     @Test("Multiple custom subtotals aggregate records and survive refresh on either axis")
     func customSubtotals() throws {
         for onRows in [true, false] {

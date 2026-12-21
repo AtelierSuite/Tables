@@ -886,7 +886,7 @@ export async function showPivotTable(app) {
       <div class="app__tool-stack">
         <fieldset class="ds-group-box"><legend class="ds-group-box__title">${escapeHTML(t("Pivot.Fields"))}</legend>
           <div class="ds-form">${pivot.fields.map((entry, index) => html.row(entry.name,
-            `${html.popup(`area${index}`, entry.name, areas, entry.area)} ${html.button("Σ", `data-add="${index}" title="${escapeHTML(t("Pivot.AddValue"))}" aria-label="${escapeHTML(t("Pivot.AddValue"))}"`)}`)).join("")}</div>
+            `${html.popup(`area${index}`, entry.name, entry.formula ? areas.slice(0, 1) : areas, entry.area)} ${html.button("Σ", `data-add="${index}" title="${escapeHTML(t("Pivot.AddValue"))}" aria-label="${escapeHTML(t("Pivot.AddValue"))}"`)}`)).join("")}</div>
         </fieldset>
         <fieldset class="ds-group-box"><legend class="ds-group-box__title">${escapeHTML(t("Pivot.Area.Values"))}</legend>
           <div class="ds-form" data-values></div>
@@ -916,7 +916,7 @@ export async function showPivotTable(app) {
   const list = form.querySelector("[data-values]");
   const drawValues = () => {
     list.innerHTML = values.length ? values.map((value, index) => html.row(pivot.fields[value.field].name,
-      `${html.popup(`kind${index}`, t("Pivot.Summarize"), [...new Set([...(value.aggregation ? [] : [""]), ...kinds, value.aggregation])].map((kind) => [kind, kind ? kindLabel(kind) : t("NumberFormat.Preset.Automatic")]), value.aggregation)}
+      `${pivot.fields[value.field].formula ? escapeHTML(pivot.fields[value.field].formula) : html.popup(`kind${index}`, t("Pivot.Summarize"), [...new Set([...(value.aggregation ? [] : [""]), ...kinds, value.aggregation])].map((kind) => [kind, kind ? kindLabel(kind) : t("NumberFormat.Preset.Automatic")]), value.aggregation)}
        ${html.popup(`share${index}`, t("Pivot.ShowAs"), shares, value.share)}
        ${html.button("−", `data-remove="${index}" title="${escapeHTML(t("Pivot.RemoveValue"))}" aria-label="${escapeHTML(t("Pivot.RemoveValue"))}"`)}`)).join("")
       : `<p class="ds-sheet__message">${escapeHTML(t("Pivot.Values.Empty"))}</p>`;

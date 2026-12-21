@@ -201,7 +201,8 @@ public enum PivotParts {
         var fields: [PivotCacheField] = []
         for element in root.firstChild(named: "cacheFields")?.children(named: "cacheField") ?? [] {
             var field = PivotCacheField(name: element.attribute("name") ?? "")
-            field.isStored = isOn(element.attribute("databaseField"), default: true)
+            if element.firstChild(named: "fieldGroup") == nil { field.formula = element.attribute("formula") }
+            field.isStored = isOn(element.attribute("databaseField"), default: field.formula == nil)
             field.isDerived = !field.isStored
                 || element.attribute("formula") != nil || element.firstChild(named: "fieldGroup") != nil
             field.sharedItems = element.firstChild(named: "sharedItems")?.children.compactMap(value(from:)) ?? []
@@ -428,6 +429,10 @@ public enum PivotParts {
                 element = found
             } else {
                 element = XMLElement(name: "cacheField", attributes: ["name": field.name, "numFmtId": "0"])
+            }
+            if let formula = field.formula {
+                element.setAttribute("formula", formula)
+                element.setAttribute("databaseField", "0")
             }
             guard !field.isDerived, let items = XMLLite.fragment(sharedItems(for: field, values: values), namespaces: [:])
             else {
