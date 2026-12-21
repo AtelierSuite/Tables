@@ -88,11 +88,20 @@ enum XLSBReader {
         try records(book) { kind, record in
             if kind == 153 { macDates = try record.number(0) & 1 != 0 }
             guard kind == 156 else { return }
-            let id = try record.string(8)
-            guard let link = links.first(where: { $0.id == id }) else { throw invalid }
+            var offset = 8
+            var id = try? record.string(offset)
+            if !links.contains(where: { $0.id == id }), try record.number(4) == 0 {
+                // Early binary workbooks use an extra word before the sheet ID.
+                offset = 12
+                id = try record.string(offset)
+                let nameOffset = offset + 4 + 2 * (try record.number(offset))
+                let length = try record.number(nameOffset)
+                guard length <= 31, nameOffset + 4 + 2 * length == record.bytes.count else { throw invalid }
+            }
+            guard let id, !id.isEmpty, let link = links.first(where: { $0.id == id }) else { throw invalid }
             if link.type.hasSuffix("/chartsheet") { skippedCharts = true; return }
             guard link.type.hasSuffix("/worksheet"), let path = Parts.packagePath(of: link, relativeTo: "xl") else { throw invalid }
-            let name = try record.string(12 + 2 * record.number(8))
+            let name = try record.string(offset + 4 + 2 * record.number(offset))
             sheets.append((name, try record.number(0), path))
         }
         guard !sheets.isEmpty else { throw invalid }

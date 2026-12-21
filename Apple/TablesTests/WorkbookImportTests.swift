@@ -28,12 +28,22 @@ struct WorkbookImportTests {
         sheet += Array(repeating: 0, count: 8)
         sheet += withUnsafeBytes(of: Double(-4.5).bitPattern.littleEndian, Array.init)
         sheet += [0x92, 1, 0]
-        func package(_ cells: [UInt8]) throws -> Data {
+        func package(_ cells: [UInt8], header: [UInt8]? = nil) throws -> Data {
             try ZipArchive.archive(entries: [
-                ("xl/workbook.bin", Data(book)), ("xl/_rels/workbook.bin.rels", Data(links.utf8)),
+                ("xl/workbook.bin", Data(header ?? book)), ("xl/_rels/workbook.bin.rels", Data(links.utf8)),
                 ("xl/worksheets/sheet1.bin", Data(cells)),
             ])
         }
+        var early = book
+        early.insert(contentsOf: [0, 0, 0, 0], at: 7)
+        early[2] += 4
+        let legacy = try WorkbookImport.open(package(sheet, header: early)).workbook
+        #expect(legacy.sheets[0].name == "S")
+        #expect(legacy.sheets[0][a1].value == .number(-4.5))
+        early.removeLast()
+        early[2] -= 1
+        let broken = try package(sheet, header: early)
+        #expect(throws: WorkbookImport.Failure.self) { try WorkbookImport.open(broken) }
         let original = try package(sheet)
         let file = try WorkbookFile(file: wrapper(original, named: "Test.xlsb"), contentType: .binaryWorkbook)
         #expect(file.isImported)
