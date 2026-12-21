@@ -403,6 +403,7 @@ public enum VBAExcelConstants {
         "xlunderlinestylesingle": 2, "xlunderlinestylenone": -4142, "xlunderlinestyledouble": -4119,
         "xla1": 1, "xlr1c1": -4150, "xlworksheet": -4167, "xlwbatworksheet": -4167,
         "xlsolid": 1, "xlcolorindexnone": -4142, "xlcolorindexautomatic": -4105,
+        "xltop10items": 3, "xlbottom10items": 4, "xltop10percent": 5, "xlbottom10percent": 6, "xlfiltervalues": 7,
         "xltopten": 1, "xland": 1, "xlor": 2, "xlfilterinplace": 1, "xlfiltercopy": 2,
         "xlopenxmlworkbook": 51, "xlopenxmlworkbookmacroenabled": 52, "xlcsv": 6,
         "xlwait": 2, "xldefault": -4143, "xlnorthwestarrow": 1, "xlibeam": 3,

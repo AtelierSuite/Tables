@@ -409,6 +409,9 @@ public final class VBARangeObject: VBAObject {
                 throw VBAError.notSupported("SpecialCells other than xlCellTypeLastCell")
             }
             return .object(make(CellRange(Self.usedRange(of: try host.sheet(sheetID)).end)))
+        case "autofilter":
+            try autoFilter(arguments, in: interpreter)
+            return .empty
         case "removeduplicates":
             try removeDuplicates(arguments, in: interpreter)
             return .empty
@@ -439,7 +442,7 @@ public final class VBARangeObject: VBAObject {
         case "autofit", "calculate", "show":
             host.refreshIfStale()
             return .empty
-        case "formular1c1", "formular1c1local", "formulaarray", "autofilter", "advancedfilter",
+        case "formular1c1", "formular1c1local", "formulaarray", "advancedfilter",
              "texttocolumns", "comment", "addcomment",
              "hyperlinks", "validation", "formatconditions", "name", "next", "previous":
             throw VBAError.notSupported("Range.\(name)")
@@ -756,6 +759,67 @@ public final class VBARangeObject: VBAObject {
             if matched, !cell.isBlank { return .object(make(CellRange(address))) }
         }
         return .nothing
+    }
+
+    private func autoFilter(_ arguments: VBAArguments, in interpreter: VBAInterpreter) throws {
+        host.refreshIfStale()
+        let sheet = try host.sheet(sheetID)
+        let area = try rowCount == 1 && columnCount == 1 ? currentRegion() : covered(in: sheet)
+        let failure = VBAError(number: 1004, "Invalid AutoFilter arguments")
+        guard !host.workbook.tables.contains(where: { $0.sheetID == sheetID && $0.range.intersects(area) }) else {
+            throw VBAError.notSupported("AutoFilter on a table")
+        }
+        if arguments.isEmpty {
+            try host.modifySheet(sheetID) { $0.setAutoFilter(on: sheet.autoFilter?.range == area ? nil : area) }
+            return
+        }
+        guard arguments.value(4, "SubField") == nil else { throw VBAError.notSupported("AutoFilter SubField") }
+        guard let field = try arguments.integer(0, "Field", in: interpreter),
+              (1...area.columnRange.count).contains(field) else { throw failure }
+        let operation = try arguments.integer(2, "Operator", in: interpreter) ?? 1
+        let first = try arguments.value(1, "Criteria1").map { try interpreter.letValue($0) }
+        let second = try arguments.value(3, "Criteria2").map { try interpreter.letValue($0) }
+        let visible = try arguments.boolean(5, "VisibleDropDown", in: interpreter)
+        let criterion: AutoFilter.Criterion?
+        switch operation {
+        case 1, 2:
+            guard first != nil || second == nil else { throw failure }
+            criterion = try first.map {
+                .conditions(try filterCondition($0), try second.map(filterCondition), matchesBoth: operation == 1)
+            }
+        case 3...6:
+            guard let count = try first?.asDouble(), count >= 1, count <= 500, second == nil else { throw failure }
+            criterion = .top(count: count, isPercent: operation >= 5, isBottom: operation.isMultiple(of: 2))
+        case 7:
+            guard let first, second == nil else { throw failure }
+            let values: [VBAValue]
+            if case .array(let array) = first { values = array.elements } else { values = [first] }
+            var selected = Set(try values.map { try $0.asString() })
+            let blanks = selected.remove("=") != nil
+            criterion = .values(selected, includesBlanks: blanks)
+        default:
+            throw VBAError.notSupported("AutoFilter operator")
+        }
+        try host.modifySheet(sheetID) { sheet in
+            if sheet.autoFilter?.range != area { sheet.setAutoFilter(on: area) }
+            if let visible {
+                if visible { sheet.autoFilter?.hiddenButtons.remove(field - 1) }
+                else { sheet.autoFilter?.hiddenButtons.insert(field - 1) }
+            }
+            sheet.setFilter(criterion, forColumn: area.start.column + field - 1)
+        }
+    }
+
+    private func filterCondition(_ value: VBAValue) throws -> AutoFilter.Condition {
+        let text = try value.asString()
+        let comparisons: [(String, AutoFilter.Comparison)] = [
+            ("<>", .notEqual), (">=", .greaterThanOrEqual), ("<=", .lessThanOrEqual),
+            (">", .greaterThan), ("<", .lessThan), ("=", .equal),
+        ]
+        for (prefix, comparison) in comparisons where text.hasPrefix(prefix) {
+            return AutoFilter.Condition(comparison, String(text.dropFirst(prefix.count)))
+        }
+        return AutoFilter.Condition(.equal, text)
     }
 
     private func removeDuplicates(_ arguments: VBAArguments, in interpreter: VBAInterpreter) throws {

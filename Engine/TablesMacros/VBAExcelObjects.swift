@@ -447,7 +447,15 @@ public final class VBAWorksheetObject: VBAObject {
             return try range.member("PasteSpecial", .none, in: interpreter)
         case "protect", "unprotect":
             return .empty
-        case "protectcontents", "autofiltermode":
+        case "autofiltermode":
+            return .boolean(sheet.autoFilter != nil)
+        case "filtermode":
+            return .boolean(sheet.autoFilter?.isFiltering == true)
+        case "showalldata":
+            guard sheet.autoFilter?.isFiltering == true else { throw VBAError(number: 1004, "No active filter") }
+            try host.modifySheet(sheetID) { $0.clearFilterCriteria() }
+            return .empty
+        case "protectcontents":
             return .boolean(false)
         case "standardwidth":
             return .double(Worksheet.columnWidthCharacters(points: Worksheet.defaultColumnWidth))
@@ -480,7 +488,12 @@ public final class VBAWorksheetObject: VBAObject {
             var succeeded = true
             host.modifyWorkbook { succeeded = $0.setSheet(sheetID, hidden: !isVisible, veryHidden: isVeryHidden) }
             guard succeeded else { throw VBAError(number: 1004, "Unable to set the Visible property of the Worksheet class") }
-        case "autofiltermode", "enableselection", "scrollarea", "displaypagebreaks":
+        case "autofiltermode":
+            guard try !lettered(value, interpreter).asBoolean() else {
+                throw VBAError(number: 1004, "Use Range.AutoFilter to enable filtering")
+            }
+            try host.modifySheet(sheetID) { $0.setAutoFilter(on: nil) }
+        case "enableselection", "scrollarea", "displaypagebreaks":
             return
         default:
             throw VBAError.unsupportedMember("Worksheet.\(name)")

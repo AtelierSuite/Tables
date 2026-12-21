@@ -125,7 +125,7 @@ struct MacroHelpTests {
 
     @Test("Search finds names with or without their object")
     func search() {
-        #expect(MacroHelp.search("autofilter").contains { $0.name == "AutoFilter" && !$0.group.isAvailable })
+        #expect(MacroHelp.search("autofilter").contains { $0.name == "AutoFilter" && $0.group.isAvailable })
         #expect(MacroHelp.search("Range.Offset").contains { $0.name == "Offset" && $0.group.isAvailable })
         #expect(MacroHelp.search("DateAdd").first?.topic.id == "Functions")
         #expect(MacroHelp.search("   ").isEmpty)
