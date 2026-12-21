@@ -197,6 +197,12 @@ struct PowerQueryM {
                                         columns: right.columns, rows: right.rows)
             return table
         }
+        if ["Table.Unpivot", "Table.UnpivotOtherColumns"].contains(function), args.count == 4 {
+            return try unpivot(table, args: args, explicit: function == "Table.Unpivot")
+        }
+        if function == "Table.Pivot", (4...5).contains(args.count) {
+            return try pivot(table, args: args)
+        }
         if function == "Table.Distinct" && args.count == 1 {
             var seen: Set<[CellValue]> = []
             table.rows = table.rows.filter { seen.insert($0).inserted }
@@ -272,6 +278,79 @@ struct PowerQueryM {
         default: throw Self.unsupported
         }
         return table
+    }
+
+    private mutating func unpivot(_ table: QueryRows, args: [Tokens], explicit: Bool) throws -> QueryRows {
+        let names = try Self.list(args[1]).map(Self.string)
+        let selected = try names.map(table.index)
+        let indices = Set(selected)
+        guard indices.count == selected.count else { throw Self.unsupported }
+        let rest = table.columns.indices.filter { !indices.contains($0) }
+        let keys = explicit ? rest : selected
+        let values = explicit ? selected : rest
+        let columns = keys.map { table.columns[$0] } + (try args.suffix(2).map(Self.string))
+        guard !values.isEmpty, Set(columns).count == columns.count else { throw Self.unsupported }
+        var result = QueryRows(columns: columns, rows: [])
+        for row in table.rows {
+            let key = keys.map { row[$0] }
+            for index in values where row[index] != .empty {
+                guard result.rows.count < 1_000_000 / columns.count else { throw Self.unsupported }
+                try charge(rows: 1, columns: columns.count)
+                result.rows.append(key + [.text(table.columns[index]), row[index]])
+            }
+        }
+        return result
+    }
+
+    private mutating func pivot(_ table: QueryRows, args: [Tokens]) throws -> QueryRows {
+        let attribute = try table.index(Self.string(args[2]))
+        let value = try table.index(Self.string(args[3]))
+        let op = args.count == 5 ? args[4].joined(separator: " ") : "null"
+        guard attribute != value, op == "null" || Self.aggregates.contains(op) else { throw Self.unsupported }
+        let names: [String]
+        if args[1].first == "{" {
+            names = try Self.list(args[1]).map(Self.string)
+        } else {
+            guard args[0].count == 1, let step = args[0].first,
+                  args[1].count == 7, args[1].starts(with: ["List.Distinct", "(", step]),
+                  args[1].last == ")", try Self.field(args[1].dropFirst(3).dropLast(), in: table) == attribute
+            else { throw Self.unsupported }
+            var seen: Set<String> = []
+            names = try table.rows.compactMap { row in
+                guard case .text(let name) = row[attribute] else { throw Self.unsupported }
+                return seen.insert(name).inserted ? name : nil
+            }
+        }
+        let keys = table.columns.indices.filter { $0 != attribute && $0 != value }
+        let columns = keys.map { table.columns[$0] } + names
+        guard !names.isEmpty, columns.count <= 16_384, Set(columns).count == columns.count else { throw Self.unsupported }
+        let offsets = Dictionary(uniqueKeysWithValues: zip(names, names.indices))
+        var groups: [[CellValue]: Int] = [:]
+        var rows: [[CellValue]] = []
+        var cells: [Int: [Int]] = [:]
+        for (index, row) in table.rows.enumerated() {
+            guard case .text(let name) = row[attribute], let offset = offsets[name] else { throw Self.unsupported }
+            let key = keys.map { row[$0] }
+            let group = groups[key] ?? rows.count
+            if group == rows.count {
+                guard group < 1_000_000 / columns.count else { throw Self.unsupported }
+                try charge(rows: 1, columns: columns.count)
+                groups[key] = group
+                rows.append(key + Array(repeating: .empty, count: names.count))
+            }
+            cells[group * columns.count + keys.count + offset, default: []].append(index)
+        }
+        for (cell, indices) in cells {
+            let result: CellValue
+            if op == "null" {
+                guard indices.count == 1 else { throw Self.unsupported }
+                result = table.rows[indices[0]][value]
+            } else {
+                result = try Self.aggregate(op, table: table, rows: indices, column: value)
+            }
+            rows[cell / columns.count][cell % columns.count] = result
+        }
+        return QueryRows(columns: columns, rows: rows)
     }
 
     private static func keys(_ spec: Tokens, in table: QueryRows) throws -> [Int] {
@@ -373,6 +452,24 @@ struct PowerQueryM {
         return { $0[index] }
     }
 
+    private static let aggregates = ["List.Sum", "List.Average", "List.Min", "List.Max", "List.Count"]
+
+    private static func aggregate(_ op: String, table: QueryRows, rows: [Int], column: Int) throws -> CellValue {
+        if op == "List.Count" { return .number(Double(rows.count)) }
+        let values = try rows.compactMap { row -> Double? in
+            let value = table.rows[row][column]
+            if value.isEmpty { return nil }
+            guard case .number(let number) = value else { throw unsupported }
+            return number
+        }
+        guard !values.isEmpty else { return .empty }
+        if op == "List.Min", let value = values.min() { return .number(value) }
+        if op == "List.Max", let value = values.max() { return .number(value) }
+        let sum = values.reduce(0, +)
+        guard sum.isFinite else { throw unsupported }
+        return .number(op == "List.Average" ? sum / Double(values.count) : sum)
+    }
+
     private static func grouped(_ table: QueryRows, by keys: Tokens, aggregations: Tokens) throws -> QueryRows {
         let names = try (keys.first == "{" ? list(keys) : [keys]).map(string)
         let indexes = try names.map(table.index)
@@ -391,23 +488,11 @@ struct PowerQueryM {
                 measures.append { .number(Double($0.count)) }
                 continue
             }
-            guard let op = expression.first, ["List.Sum", "List.Average", "List.Min", "List.Max", "List.Count"].contains(op),
+            guard let op = expression.first, aggregates.contains(op),
                   expression.dropFirst().first == "(", expression.last == ")" else { throw unsupported }
             let column = try field(expression.dropFirst(2).dropLast(), in: table)
             measures.append { rows in
-                if op == "List.Count" { return .number(Double(rows.count)) }
-                let values = try rows.compactMap { row -> Double? in
-                    let value = table.rows[row][column]
-                    if value.isEmpty { return nil }
-                    guard case .number(let number) = value else { throw unsupported }
-                    return number
-                }
-                guard !values.isEmpty else { return .empty }
-                if op == "List.Min", let value = values.min() { return .number(value) }
-                if op == "List.Max", let value = values.max() { return .number(value) }
-                let sum = values.reduce(0, +)
-                guard sum.isFinite else { throw unsupported }
-                return .number(op == "List.Average" ? sum / Double(values.count) : sum)
+                try aggregate(op, table: table, rows: rows, column: column)
             }
         }
         guard Set(result.columns).count == result.columns.count, measures.count <= 256,

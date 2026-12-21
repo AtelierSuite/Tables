@@ -374,6 +374,64 @@ struct FilePartFidelityTests {
         #expect(try run("Output", kind: "RightAnti").rows == [right])
     }
 
+    @Test("Local queries unpivot and pivot repeated measures and recalculate the saved output")
+    func queryReshape() throws {
+        let section = """
+        section Section1;
+        shared #"Top Sales" = let
+            Base = Table.TransformColumnTypes(Excel.CurrentWorkbook(){[Name="Sales"]}[Content], {{"Qty", Int64.Type}}),
+            More = Table.Combine({Base, Base}),
+            Long = Table.UnpivotOtherColumns(More, {"Item"}, "Metric", "Units"),
+            Wide = Table.Pivot(Long, List.Distinct(Long[Metric]), "Metric", "Units", List.Sum),
+            Output = Table.RenameColumns(Wide, {{"Qty", "Units"}})
+        in Output;
+        """
+        var book = try XLSXReader.workbook(from: queryWorkbook(section: section))
+        try book.refreshQueries()
+        let saved = try XLSXWriter.data(from: book)
+        let sheet = try XLSXReader.workbook(from: saved).sheets[0]
+        #expect((1...3).map { sheet[CellAddress(row: $0, column: 4)].value } ==
+                [.number(10), .number(20), .number(6)])
+        #expect(sheet[CellAddress(row: 0, column: 6)].value == .number(36))
+        for invalid in [", List.MaxNotSupported", "", ", List.Combine"] {
+            let code = section.replacingOccurrences(of: ", List.Sum", with: invalid)
+            var copy = try XLSXReader.workbook(from: queryWorkbook(section: code))
+            let before = copy
+            #expect(throws: Workbook.QueryError.self) { try copy.refreshQueries() }
+            #expect(copy == before)
+        }
+    }
+
+    @Test("Pivot keeps missing values empty and unpivot skips nulls but keeps zero")
+    func querySparsePivot() throws {
+        let code = """
+        section Section1;
+        shared T = Excel.CurrentWorkbook(){[Name="Sales"]}[Content];
+        shared Long = Table.Unpivot(T, {"A", "B"}, "Name", "Value");
+        shared Wide = Table.Pivot(Long, {"B", "C", "A"}, "Name", "Value");
+        shared Clash = Table.Unpivot(T, {"A"}, "B", "Value");
+        shared Missing = Table.Pivot(Long, {"B"}, "Name", "Value");
+        shared Repeated = Table.Pivot(Long, {"A", "A"}, "Name", "Value");
+        """
+        var program = try PowerQueryM(code) { _ in
+            QueryRows(columns: ["ID", "A", "B"], rows: [
+                [.number(1), .empty, .number(0)], [.number(2), .text("X"), .text("Y")],
+            ])
+        }
+        #expect(try program.evaluate("Long").rows == [
+            [.number(1), .text("B"), .number(0)], [.number(2), .text("A"), .text("X")],
+            [.number(2), .text("B"), .text("Y")],
+        ])
+        let wide = try program.evaluate("Wide")
+        #expect(wide.columns == ["ID", "B", "C", "A"])
+        #expect(wide.rows == [
+            [.number(1), .number(0), .empty, .empty], [.number(2), .text("Y"), .empty, .text("X")],
+        ])
+        for name in ["Clash", "Missing", "Repeated"] {
+            #expect(throws: Workbook.QueryError.self) { try program.evaluate(name) }
+        }
+    }
+
     @Test("Local query steps support append, distinct, projection and typed sorting")
     func querySteps() throws {
         let query = """
