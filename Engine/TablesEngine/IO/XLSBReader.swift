@@ -56,6 +56,29 @@ enum XLSBReader {
         }
     }
 
+    private struct Name {
+        var text: String
+        var scope: Int?
+        var hidden: Bool
+        var tokens: ArraySlice<UInt8>
+        var extra: ArraySlice<UInt8>
+
+        init?(_ record: Record, indexes: [Int?]) {
+            guard let flags = try? record.number(0, 2), flags & 0x2E == 0,
+                  let sheet = try? record.bits(5, 4), let length = try? record.number(9), (1...255).contains(length),
+                  let value = try? record.string(9), case .definedName(nil, _) = try? FormulaParser.parse(value),
+                  let expression = try? record.formula(at: 13 + 2 * length) else { return nil }
+            if sheet != 0xFFFF_FFFF {
+                guard let i = Int(exactly: sheet), indexes.indices.contains(i), let index = indexes[i] else { return nil }
+                scope = index
+            }
+            text = value
+            hidden = flags & 1 != 0
+            tokens = expression.tokens
+            extra = expression.extra
+        }
+    }
+
     private static func records(_ data: Data, _ visit: (Int, Record) throws -> Void) throws {
         let bytes = Array(data)
         var position = 0
@@ -86,9 +109,11 @@ enum XLSBReader {
         var sheets: [(name: String, state: Int, path: String)] = []
         var sheetIndexes: [Int?] = [], localBooks: [Bool] = []
         var references: [(first: Int, last: Int)?] = []
+        var nameRecords: [Record] = []
         var macDates = false, skippedCharts = false
         try records(book) { kind, record in
             switch kind {
+            case 39: nameRecords.append(record)
             case 355, 357, 358, 667:
                 // External books, same-sheet names and add-ins occupy slots alongside BrtSupSelf.
                 localBooks.append(kind == 357)
@@ -152,7 +177,34 @@ enum XLSBReader {
         }
         var keptAsValues = false, hasFormulas = false
         let sheetNames = sheets.map(\.name)
-        let worksheets = try sheets.map { info -> Worksheet in
+        let names = nameRecords.map { Name($0, indexes: sheetIndexes) }
+        var localNames: [Int: Set<String>] = [:]
+        for case let name? in names {
+            if let scope = name.scope { localNames[scope, default: []].insert(name.text.lowercased()) }
+        }
+        var active: Set<Int> = [], failed: Set<Int> = []
+        var definitions: [Int: String] = [:]
+        func resolve(_ index: Int, from sheet: Int?) -> String? {
+            guard names.indices.contains(index), let name = names[index], !failed.contains(index) else { return nil }
+            if definitions[index] == nil {
+                guard active.count < 64, active.insert(index).inserted else { return nil }
+                defer { active.remove(index) }
+                guard let formula = XLSReader.binaryFormula(
+                    name.tokens, at: nil, extra: name.extra, sheets: sheetNames, references: references,
+                    name: { resolve($0, from: name.scope) }) else {
+                    failed.insert(index)
+                    return nil
+                }
+                definitions[index] = formula
+            }
+            if let owner = name.scope, owner != sheet {
+                return "'" + sheetNames[owner].replacingOccurrences(of: "'", with: "''") + "'!" + name.text
+            }
+            if name.scope == nil, let sheet, localNames[sheet]?.contains(name.text.lowercased()) == true { return nil }
+            return name.text
+        }
+        for index in names.indices { _ = resolve(index, from: nil) }
+        let worksheets = try sheets.enumerated().map { sheetIndex, info -> Worksheet in
             guard let data = entries[info.path] else { throw invalid }
             var sheet = Worksheet(name: info.name)
             sheet.isHidden = info.state != 0
@@ -215,7 +267,8 @@ enum XLSBReader {
                             pending[address] = CellAddress(row: anchorRow, column: anchorColumn)
                         } else {
                             cell.formula = XLSReader.binaryFormula(
-                                tokens, at: address, extra: extra, sheets: sheetNames, references: references)
+                                tokens, at: address, extra: extra, sheets: sheetNames, references: references,
+                                name: { resolve($0, from: sheetIndex) })
                         }
                     }
                     if cell.formula != nil { hasFormulas = true }
@@ -227,7 +280,8 @@ enum XLSBReader {
             for (address, anchor) in pending {
                 guard let group = shared[anchor], group.range.contains(address),
                       let formula = XLSReader.binaryFormula(
-                        group.tokens, at: address, extra: group.extra, sheets: sheetNames, references: references) else {
+                        group.tokens, at: address, extra: group.extra, sheets: sheetNames, references: references,
+                        name: { resolve($0, from: sheetIndex) }) else {
                     keptAsValues = true
                     continue
                 }
@@ -237,6 +291,11 @@ enum XLSBReader {
             return sheet
         }
         var workbook = Workbook(sheets: worksheets)
+        for index in names.indices {
+            guard let name = names[index], let formula = definitions[index] else { continue }
+            workbook.definedNames.append(DefinedName(name: name.text, formula: formula,
+                                                    scope: name.scope.map { worksheets[$0].id }, isHidden: name.hidden))
+        }
         workbook.unsupportedFeatures.record(.formatting, isPreserved: false)
         if keptAsValues { workbook.unsupportedFeatures.record(.formulasAsValues, isPreserved: false) }
         if entries["xl/vbaProject.bin"] != nil { workbook.unsupportedFeatures.record(.macros, isPreserved: false) }

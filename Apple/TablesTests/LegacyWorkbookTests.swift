@@ -18,7 +18,8 @@ struct LegacyWorkbookTests {
 
     /// A two-sheet workbook written record by record, as Excel 97 would.
     func book(
-        version: Int = 0x0600, locked: Bool = false, extra: [UInt8] = [], nameReserved: Int = 0, references: Int = 1
+        version: Int = 0x0600, locked: Bool = false, extra: [UInt8] = [], nameReserved: Int = 0, references: Int = 1,
+        hiddenName: Bool = false
     ) throws -> Data {
         let bof = { (kind: Int) in self.record(0x0809, self.u16(version) + self.u16(kind) + [UInt8](repeating: 0, count: 12)) }
         let eof = record(0x0A, [])
@@ -72,7 +73,7 @@ struct LegacyWorkbookTests {
             out += record(0x85, u32(offsets[1]) + [1, 0] + short("Second"))
             out += record(0x1AE, u16(2) + u16(0x0401))
             out += record(0x17, u16(references) + u16(0) + u16(1) + u16(1))
-            out += record(0x18, u16(0) + [0, 4] + u16(7) + u16(0) + u16(0) + [0, 0, 0, 0, 0] + Array("Rate".utf8)
+            out += record(0x18, u16(hiddenName ? 1 : 0) + [0, 4] + u16(7) + u16(0) + u16(0) + [0, 0, 0, 0, 0] + Array("Rate".utf8)
                           + [0x3A] + u16(0) + u16(0) + u16(0))
             // The second string breaks off part way, and carries on a byte a character.
             out += record(0xFC, u32(2) + u32(2) + u16(5) + [0] + Array("Hello".utf8) + u16(6) + [1] + [0x57, 0, 0xF6, 0, 0x72, 0])
@@ -185,6 +186,16 @@ struct LegacyWorkbookTests {
         let sheet = try XLSReader.workbook(from: try book(extra: merges)).sheets[0]
         #expect(sheet.columnCount <= Worksheet.maximumColumnCount)
         #expect(sheet.mergedRanges == [CellRange(start: at("A6"), end: at("B7"))])
+    }
+
+    @Test("Hidden legacy names continue to calculate without becoming visible on conversion")
+    func hiddenName() throws {
+        var workbook = try XLSReader.workbook(from: book(hiddenName: true))
+        workbook.sheets[1][at("A1")].value = .number(20)
+        workbook.recalculate()
+        let converted = try XLSXReader.workbook(from: XLSXWriter.data(from: workbook))
+        #expect(converted.definedNames.first?.isHidden == true)
+        #expect(converted.sheets[0][at("B2")].value == .number(20.5))
     }
 
     @Test("A name is found by the two bytes of its index, whatever follows them")

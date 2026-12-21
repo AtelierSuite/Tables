@@ -84,6 +84,69 @@ struct WorkbookImportTests {
         #expect(throws: WorkbookImport.Failure.self) { try WorkbookImport.open(truncated) }
     }
 
+    @Test("Binary names keep their indexes, scopes and formulas through conversion")
+    func binaryNames() throws {
+        func word(_ n: UInt32) -> [UInt8] { withUnsafeBytes(of: n.littleEndian, Array.init) }
+        func string(_ s: String) -> [UInt8] {
+            word(UInt32(s.utf16.count)) + s.utf16.flatMap { withUnsafeBytes(of: $0.littleEndian, Array.init) }
+        }
+        func name(_ index: UInt32) -> [UInt8] { [0x43] + word(index) }
+        func formula(_ bytes: [UInt8]) -> [UInt8] { word(UInt32(bytes.count)) + bytes + word(0) }
+        func definition(_ text: String, _ tokens: [UInt8], scope: UInt32 = .max, flags: UInt32 = 0) -> [UInt8] {
+            var bytes = word(flags) + [0] + word(scope)
+            bytes += string(text) + formula(tokens) + word(.max)
+            return [39, UInt8(bytes.count)] + bytes
+        }
+        func cell(_ column: UInt32, _ tokens: [UInt8]) -> [UInt8] {
+            var bytes = word(column) + word(0)
+            bytes += withUnsafeBytes(of: Double(99).bitPattern.littleEndian, Array.init)
+            bytes += [0, 0] + formula(tokens)
+            return [9, UInt8(bytes.count)] + bytes
+        }
+        let links = """
+        <Relationships><Relationship Id="r" Type="test/worksheet" Target="worksheets/result.bin"/>
+        <Relationship Id="s" Type="test/worksheet" Target="worksheets/source.bin"/></Relationships>
+        """
+        var book: [UInt8] = []
+        for (id, label) in [("r", "Summary"), ("s", "Raw Data")] {
+            let bytes = word(0) + word(id == "r" ? 1 : 2) + string(id) + string(label)
+            book += [0x9C, 1, UInt8(bytes.count)] + bytes
+        }
+        book += [0xE5, 2, 0, 0xEA, 2, 16] + word(1) + word(0) + word(1) + word(1)
+        book += definition("Broken", [0xFF])
+        book += definition("DoubleRate", name(3) + [0x1E, 2, 0, 5])
+        book += definition("Rate", [0x5A, 0, 0, 0, 0, 0, 0, 0, 0], flags: 1)
+        book += definition("Bonus", [0x1E, 3, 0], scope: 1)
+        book += definition("Loop", name(5))
+        let header: [UInt8] = [0x91, 1, 0, 0, 4, 0, 0, 0, 0]
+        var cells = header + cell(0, name(2)) + cell(1, name(4) + name(3) + [3])
+        cells += cell(2, name(1)) + cell(3, name(65539)) + cell(4, name(5))
+        cells += cell(5, name(3) + [0x1E, 0, 0, 6] + name(2) + [0x41, 0xE0, 1])
+        var workbook = try XLSBReader.workbook(from: [
+            "xl/workbook.bin": Data(book), "xl/_rels/workbook.bin.rels": Data(links.utf8),
+            "xl/worksheets/result.bin": Data(cells + [0x92, 1, 0]),
+            "xl/worksheets/source.bin": Data(header + cell(1, name(4)) + [0x92, 1, 0]),
+        ])
+        #expect(workbook.definedNames.map(\.name) == ["DoubleRate", "Rate", "Bonus"])
+        #expect(workbook.unsupportedFeatures.lost.contains(.formulasAsValues))
+        workbook.sheets[1][a1].value = .number(8)
+        workbook.recalculate()
+        let saved = try XLSXReader.workbook(from: XLSXWriter.data(from: workbook))
+        #expect(saved.definedNames.first { $0.name == "Rate" }?.isHidden == true)
+        #expect(saved.definedNames.first { $0.name == "Bonus" }?.scope == saved.sheets[1].id)
+        let sheet = saved.sheets[0]
+        #expect(sheet[a1].formula == "DoubleRate")
+        #expect(sheet[a1].value == .number(16))
+        #expect(sheet[CellAddress(a1: "B1")!].formula == "'Raw Data'!Bonus+Rate")
+        #expect(sheet[CellAddress(a1: "B1")!].value == .number(11))
+        for column in 2...4 {
+            let cell = sheet[CellAddress(row: 0, column: column)]
+            #expect(cell.formula == nil)
+            #expect(cell.value == .number(99))
+        }
+        #expect(sheet[CellAddress(a1: "F1")!].value == .number(16))
+    }
+
     @Test("Binary formulas resolve only local workbook links and keep chart sheet positions")
     func binarySheetLinks() throws {
         let links = """

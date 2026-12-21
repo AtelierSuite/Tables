@@ -31,13 +31,13 @@ public enum XLSReader {
     }
 
     static func binaryFormula(
-        _ tokens: ArraySlice<UInt8>, at address: CellAddress, extra: ArraySlice<UInt8> = [],
-        sheets: [String] = [], references: [(first: Int, last: Int)?] = []
+        _ tokens: ArraySlice<UInt8>, at address: CellAddress?, extra: ArraySlice<UInt8> = [],
+        sheets: [String] = [], references: [(first: Int, last: Int)?] = [], name: ((Int) -> String?)? = nil
     ) -> String? {
         guard extra.count <= 1_048_576 else { return nil }
         let record = Record(type: 0, data: Array(tokens) + extra)
         let reader = Reader(bytes: [], sheets: sheets, references: references)
-        return reader.formula(in: record, at: 0, size: tokens.count, base: address, wide: true)
+        return reader.formula(in: record, at: 0, size: tokens.count, base: address, wide: true, name: name)
     }
 
     // MARK: - Records
@@ -204,11 +204,11 @@ public enum XLSReader {
                 let flags = record.word(0)
                 let length = record.byte(3), size = record.word(4), scope = record.word(8)
                 let name = record.text(at: 14, length: length)
-                guard flags & 0x2F == 0, !name.text.isEmpty, size > 0,
+                guard flags & 0x2E == 0, !name.text.isEmpty, size > 0,
                       let formula = formula(in: record, at: name.end, size: size, base: nil) else { continue }
                 let owner = scope > 0 ? kept[scope - 1].map { workbook.sheets[$0].id } : nil
                 guard scope == 0 || owner != nil else { continue }
-                workbook.definedNames.append(DefinedName(name: name.text, formula: formula, scope: owner))
+                workbook.definedNames.append(DefinedName(name: name.text, formula: formula, scope: owner, isHidden: flags & 1 != 0))
             }
             if keptAsValues { workbook.unsupportedFeatures.record(.formulasAsValues, isPreserved: false) }
             workbook.recalculate()
@@ -546,7 +546,8 @@ public enum XLSReader {
         }
 
         /// The tokens at `start` as a formula's text, or nil when they hold something Tables doesn't write.
-        func formula(in record: Record, at start: Int, size: Int, base: CellAddress?, wide: Bool = false) -> String? {
+        func formula(in record: Record, at start: Int, size: Int, base: CellAddress?, wide: Bool = false,
+                     name: ((Int) -> String?)? = nil) -> String? {
             var stack: [String] = []
             var at = start
             let end = start + size
@@ -687,11 +688,16 @@ public enum XLSReader {
                         guard let function = XLSReader.functions[index], call(function.name, count) else { return nil }
                     }
                 case 0x23:
-                    // The index is two bytes; the two after it are unused.
-                    let index = record.word(at)
+                    let index = wide ? record.long(at) : record.word(at)
                     at += 4
-                    guard index >= 1, index <= names.count, !names[index - 1].isEmpty else { return nil }
-                    stack.append(names[index - 1])
+                    guard index >= 1 else { return nil }
+                    if wide {
+                        guard let text = name?(index - 1) else { return nil }
+                        stack.append(text)
+                    } else {
+                        guard index <= names.count, !names[index - 1].isEmpty else { return nil }
+                        stack.append(names[index - 1])
+                    }
                 case 0x24, 0x2C:
                     guard let text = cell(row: rowNumber(at), column: record.word(at + rowBytes), relative: kind == 0x2C) else { return nil }
                     stack.append(text)
