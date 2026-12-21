@@ -504,13 +504,13 @@ public enum XLSReader {
             func rowNumber(_ index: Int) -> Int { wide ? record.long(index) : record.word(index) }
             func columnName(_ index: Int) -> String { CellAddress.columnName(index) }
             func cell(row: Int, column: Int, relative: Bool) -> String? {
-                guard (0...lastRow).contains(row), !wide || !relative else { return nil }
+                guard (0...lastRow).contains(row) else { return nil }
                 var r = row, c = column & lastColumn
                 let rowRelative = column & 0x8000 != 0, columnRelative = column & 0x4000 != 0
                 if relative {
                     guard let base else { return nil }
-                    if rowRelative { r = (base.row + Int(Int16(truncatingIfNeeded: row))) & 0xFFFF }
-                    if columnRelative { c = (base.column + Int(Int8(truncatingIfNeeded: column & 0xFF))) & 0xFF }
+                    if rowRelative { r = (base.row + row) & lastRow }
+                    if columnRelative { c = (base.column + c) & lastColumn }
                 }
                 return (columnRelative ? "" : "$") + columnName(c) + (rowRelative ? "" : "$") + String(r + 1)
             }

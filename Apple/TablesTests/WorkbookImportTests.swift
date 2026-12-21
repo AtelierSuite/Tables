@@ -60,6 +60,15 @@ struct WorkbookImportTests {
         #expect(throws: WorkbookImport.Failure.self) { try WorkbookImport.open(truncated) }
     }
 
+    @Test("Binary shared formulas follow the destination cell across the full Excel grid")
+    func sharedReferences() {
+        let tokens: [UInt8] = [0x4C, 0xFF, 0xFF, 0x0F, 0, 0xFF, 0xFF]
+        #expect(XLSReader.binaryFormula(tokens[...], at: CellAddress(a1: "B2")!) == "A1")
+        #expect(XLSReader.binaryFormula(tokens[...], at: CellAddress(a1: "XFD100000")!) == "XFC99999")
+        let fixed: [UInt8] = [0x4C, 3, 0, 0, 0, 0xFF, 0x7F]
+        #expect(XLSReader.binaryFormula(fixed[...], at: CellAddress(a1: "B2")!) == "A$4")
+    }
+
     @Test("Each kind of file is told apart by what it holds")
     func kinds() throws {
         #expect(try WorkbookImport.open(try plain()).origin == .workbook)
