@@ -658,7 +658,16 @@ private struct TableWriter {
     func write(into patch: inout Patch) throws {
         guard var model = patch[table.modelIdentifier], var store = model.message(4) else { return }
         if sheet.mergedRanges != imported.mergedRanges {
-            try writeMerges(store: &store, patch: &patch)
+            let removed = table.trackedMerges.subtracting(sheet.mergedRanges)
+            if !removed.isEmpty {
+                let change = try NumbersUnmerge(removing: removed, table: table, archive: patch.archive) { patch[$0] }
+                for (id, updated) in change.changes { try patch.change(id, to: updated) }
+                guard let updated = patch[table.modelIdentifier] else { throw NumbersEditPolicy.Violation.structure }
+                model = updated
+            }
+            if store.has(13) || sheet.mergedRanges.contains(where: { !table.trackedMerges.contains($0) }) {
+                try writeMerges(store: &store, patch: &patch)
+            }
         }
         if sheet.frozenRows != imported.frozenRows { model.set(12, bool: sheet.frozenRows > 0) }
         if sheet.frozenColumns != imported.frozenColumns { model.set(13, bool: sheet.frozenColumns > 0) }

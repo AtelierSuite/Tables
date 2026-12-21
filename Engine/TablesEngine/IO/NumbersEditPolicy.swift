@@ -256,7 +256,13 @@ public enum NumbersEditPolicy {
                       sheet.frozenColumns == 0 || sheet.frozenColumns == table.headerColumns else { return .structure }
             }
             if sheet.mergedRanges != previous.mergedRanges {
-                guard !table.isPivot, !moved, table.trackedMerges.isSubset(of: sheet.mergedRanges) else { return .structure }
+                guard !table.isPivot, !moved else { return .structure }
+                let removed = table.trackedMerges.subtracting(sheet.mergedRanges)
+                if !removed.isEmpty {
+                    do {
+                        _ = try NumbersUnmerge(removing: removed, table: table, archive: source.archive) { source.archive[$0]?.message }
+                    } catch { return error as? Violation ?? .structure }
+                }
                 let footer = sheet.rowCount - min(sheet.rowCount, table.footerRows)
                 for box in sheet.mergedRanges where !previous.mergedRanges.contains(box) {
                     guard box == box.normalized, !box.isSingleCell, sheet.contains(box.start), sheet.contains(box.end),

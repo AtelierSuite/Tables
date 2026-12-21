@@ -375,6 +375,7 @@ struct NumbersDocumentBuilder {
         var mergeRegions: [CellRange] = []
         /// Merges as newer versions record them, with the calculation engine.
         var mergeOwnerRanges: [CellRange] = []
+        var hasMergeFormulas = false
         var isPreBNC = false
         /// Stores the table's model as collaboration leaves an object it
         /// hasn't merged: a base and a patch over it.
@@ -666,7 +667,9 @@ struct NumbersDocumentBuilder {
             }
         }
         if !table.mergeOwnerRanges.isEmpty || table.uuid != nil {
-            model = model.message(84, ProtobufWriter().message(1, addMergeOwner(table.mergeOwnerRanges, base: table.uuid)))
+            let owner = addMergeOwner(table.mergeOwnerRanges, base: table.uuid, complete: table.hasMergeFormulas)
+            model = model.message(84, ProtobufWriter().message(1, owner.haunted))
+            if let store = owner.store { model = model.message(47, store) }
         }
         let modelIdentifier = add(type: 6001, model)
         if table.isPatched { patched.insert(modelIdentifier) }
@@ -785,7 +788,9 @@ struct NumbersDocumentBuilder {
     /// haunted owner, standing in for its base owner, which the merge owner's
     /// ranges name by the engine's internal number. Returns the haunted
     /// owner's UUID, for the table to point at.
-    private mutating func addMergeOwner(_ ranges: [CellRange], base uuid: MergeOwners.UUID? = nil) -> ProtobufWriter {
+    private mutating func addMergeOwner(
+        _ ranges: [CellRange], base uuid: MergeOwners.UUID? = nil, complete: Bool
+    ) -> (haunted: ProtobufWriter, store: ProtobufWriter?) {
         let seed = nextIdentifier
         let lower = uuid?.lower ?? seed, upper = uuid?.upper ?? 0xBBBB
         let haunted = ProtobufWriter().varint(1, seed).varint(2, 0xAAAA)
@@ -799,16 +804,28 @@ struct NumbersDocumentBuilder {
             .varint(4, upper & 0xFFFF_FFFF).varint(5, upper >> 32)
         ownerMapEntries.append(ProtobufWriter().varint(1, internalID).message(2, words))
 
-        let dependencies = ranges.reduce(ProtobufWriter()) { dependencies, range in
-            let range = range.normalized
+        var records = ProtobufWriter()
+        var store = ProtobufWriter().varint(2, ranges.count)
+        var dependencies = ProtobufWriter()
+        for (index, box) in ranges.enumerated() {
+            let range = box.normalized
             let coordinates = ProtobufWriter()
                 .varint(1, range.start.column).varint(2, range.start.row)
                 .varint(3, range.end.column).varint(4, range.end.row)
-            return dependencies.message(2, ProtobufWriter()
+            dependencies = dependencies.message(2, ProtobufWriter().varint(1, 0).varint(2, index)
                 .message(4, ProtobufWriter().varint(1, internalID).message(2, coordinates)))
+            records = records.message(1, ProtobufWriter().varint(1, index).varint(2, 0))
+            store = store.message(3, ProtobufWriter().varint(1, index).message(2, ProtobufWriter()))
         }
-        add(type: 4008, ProtobufWriter().varint(3, 5).message(5, dependencies))
-        return haunted
+        var owner = ProtobufWriter().varint(3, 5).message(5, dependencies)
+        if complete {
+            let id = ProtobufWriter().varint(1, seed).varint(2, 0xCCCC)
+            owner = owner.message(1, id).varint(2, 1000 + internalID).message(4, records).message(12, base)
+            formulaCount += ranges.count
+        }
+        add(type: 4008, owner)
+        let mergeID = ProtobufWriter().varint(2, seed).varint(4, 0xCCCC)
+        return (haunted, complete ? ProtobufWriter().message(1, mergeID).message(2, store) : nil)
     }
 
     private mutating func addRuleSet(_ rules: [HighlightRule]) -> UInt64 {

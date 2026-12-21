@@ -710,6 +710,34 @@ struct NumbersWriterTests {
         #expect(reread.sheets[0][CellAddress(a1: "A2")!].value == .text("Rent"))
     }
 
+    @Test("Unmerging a tracked range removes just its formula and leaves the other indices stable")
+    func unmergeTrackedCells() throws {
+        var document = NumbersDocumentBuilder()
+        var table = NumbersDocumentBuilder.Table(name: "Prices", rows: [
+            [.text("One"), .empty], [.text("Two"), .empty], [.text("Three"), .empty]
+        ])
+        let ranges = (0..<3).map { row in
+            CellRange(start: CellAddress(row: row, column: 0), end: CellAddress(row: row, column: 1))
+        }
+        table.mergeOwnerRanges = ranges
+        table.hasMergeFormulas = true
+        document.addSheet("Stock", tables: [table])
+        var (book, source) = try NumbersReader.document(from: document.singleFile())
+        book.sheets[0].unmerge(ranges[1])
+        #expect(NumbersEditPolicy.violation(in: book, source: source) == nil)
+        (book, source) = try NumbersReader.document(from: save(book, source))
+        #expect(book.sheets[0].mergedRanges == [ranges[0], ranges[2]])
+        #expect(book.sheets[0][ranges[1].start].value == .text("Two"))
+        let read = try #require(source.tables[book.sheets[0].id])
+        let store = try #require(source.archive[read.modelIdentifier]?.message.message(47)?.message(2))
+        #expect(store.messages(3).compactMap { $0.uint(1) } == [0, 2])
+        #expect(source.archive[3]?.message.message(2)?.uint(5) == 2)
+        for range in ranges { book.sheets[0].unmerge(range) }
+        let final = try NumbersReader.document(from: save(book, source))
+        #expect(final.workbook.sheets[0].mergedRanges.isEmpty)
+        #expect(final.source.archive[3]?.message.message(2)?.uint(5) == 0)
+    }
+
     @Test("Numbers saves new merges, removes them and protects header boundaries and tracked ranges")
     func mergeRoundTrip() throws {
         var document = NumbersDocumentBuilder()
