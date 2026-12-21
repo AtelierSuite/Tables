@@ -84,8 +84,32 @@ enum XLSBReader {
         var strings: [String] = [], formats = XLSXReader.builtInNumberFormats
         var styles: [Int] = [], inStyles = false
         var sheets: [(name: String, state: Int, path: String)] = []
+        var sheetIndexes: [Int?] = [], localBooks: [Bool] = []
+        var references: [(first: Int, last: Int)?] = []
         var macDates = false, skippedCharts = false
         try records(book) { kind, record in
+            switch kind {
+            case 355, 357, 358, 667:
+                // External books, same-sheet names and add-ins occupy slots alongside BrtSupSelf.
+                localBooks.append(kind == 357)
+            case 362:
+                let count = try record.number(0)
+                guard count <= (record.bytes.count - 4) / 12 else { throw invalid }
+                for index in 0..<min(count, 65_536 - references.count) {
+                    let offset = 4 + index * 12
+                    let book = try record.number(offset)
+                    let first = try record.number(offset + 4), last = try record.number(offset + 8)
+                    guard localBooks.indices.contains(book), localBooks[book],
+                          sheetIndexes.indices.contains(first), sheetIndexes.indices.contains(last),
+                          let start = sheetIndexes[first], let end = sheetIndexes[last],
+                          end - start == last - first else {
+                        references.append(nil)
+                        continue
+                    }
+                    references.append((start, end))
+                }
+            default: break
+            }
             if kind == 153 { macDates = try record.number(0) & 1 != 0 }
             guard kind == 156 else { return }
             var offset = 8
@@ -99,7 +123,12 @@ enum XLSBReader {
                 guard length <= 31, nameOffset + 4 + 2 * length == record.bytes.count else { throw invalid }
             }
             guard let id, !id.isEmpty, let link = links.first(where: { $0.id == id }) else { throw invalid }
-            if link.type.hasSuffix("/chartsheet") { skippedCharts = true; return }
+            if link.type.hasSuffix("/chartsheet") {
+                sheetIndexes.append(nil)
+                skippedCharts = true
+                return
+            }
+            sheetIndexes.append(sheets.count)
             guard link.type.hasSuffix("/worksheet"), let path = Parts.packagePath(of: link, relativeTo: "xl") else { throw invalid }
             let name = try record.string(offset + 4 + 2 * record.number(offset))
             sheets.append((name, try record.number(0), path))
@@ -122,6 +151,7 @@ enum XLSBReader {
             }
         }
         var keptAsValues = false, hasFormulas = false
+        let sheetNames = sheets.map(\.name)
         let worksheets = try sheets.map { info -> Worksheet in
             guard let data = entries[info.path] else { throw invalid }
             var sheet = Worksheet(name: info.name)
@@ -184,7 +214,8 @@ enum XLSBReader {
                            let anchorRow = try? record.number(offset + 5), let anchorColumn = try? record.number(offset + 13) {
                             pending[address] = CellAddress(row: anchorRow, column: anchorColumn)
                         } else {
-                            cell.formula = XLSReader.binaryFormula(tokens, at: address, extra: extra)
+                            cell.formula = XLSReader.binaryFormula(
+                                tokens, at: address, extra: extra, sheets: sheetNames, references: references)
                         }
                     }
                     if cell.formula != nil { hasFormulas = true }
@@ -195,7 +226,8 @@ enum XLSBReader {
             guard completed else { throw invalid }
             for (address, anchor) in pending {
                 guard let group = shared[anchor], group.range.contains(address),
-                      let formula = XLSReader.binaryFormula(group.tokens, at: address, extra: group.extra) else {
+                      let formula = XLSReader.binaryFormula(
+                        group.tokens, at: address, extra: group.extra, sheets: sheetNames, references: references) else {
                     keptAsValues = true
                     continue
                 }

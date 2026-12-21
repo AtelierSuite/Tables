@@ -31,11 +31,13 @@ public enum XLSReader {
     }
 
     static func binaryFormula(
-        _ tokens: ArraySlice<UInt8>, at address: CellAddress, extra: ArraySlice<UInt8> = []
+        _ tokens: ArraySlice<UInt8>, at address: CellAddress, extra: ArraySlice<UInt8> = [],
+        sheets: [String] = [], references: [(first: Int, last: Int)?] = []
     ) -> String? {
         guard extra.count <= 1_048_576 else { return nil }
         let record = Record(type: 0, data: Array(tokens) + extra)
-        return Reader(bytes: []).formula(in: record, at: 0, size: tokens.count, base: address, wide: true)
+        let reader = Reader(bytes: [], sheets: sheets, references: references)
+        return reader.formula(in: record, at: 0, size: tokens.count, base: address, wide: true)
     }
 
     // MARK: - Records
@@ -123,8 +125,10 @@ public enum XLSReader {
         private var names: [String] = []
         private var keptAsValues = false
 
-        init(bytes: [UInt8]) {
+        init(bytes: [UInt8], sheets: [String] = [], references: [(first: Int, last: Int)?] = []) {
             self.bytes = bytes
+            sheetNames = sheets
+            sheetReferences = references
         }
 
         mutating func workbook() throws -> Workbook {
@@ -720,19 +724,19 @@ public enum XLSReader {
                     stack.append(books[book].names[index - 1])
                 case 0x3A:
                     guard let prefix = sheetPrefix(record.word(at)),
-                          let text = cell(row: record.word(at + 2), column: record.word(at + 4), relative: false) else { return nil }
+                          let text = cell(row: rowNumber(at + 2), column: record.word(at + 2 + rowBytes), relative: false) else { return nil }
                     stack.append(prefix + text)
-                    at += 6
+                    at += rowBytes + 4
                 case 0x3B:
                     guard let prefix = sheetPrefix(record.word(at)), let text = area(at + 2, relative: false) else { return nil }
                     stack.append(prefix + text)
-                    at += 10
+                    at += 2 * rowBytes + 6
                 case 0x3C:
                     stack.append("#REF!")
-                    at += 6
+                    at += rowBytes + 4
                 case 0x3D:
                     stack.append("#REF!")
-                    at += 10
+                    at += 2 * rowBytes + 6
                 default:
                     return nil
                 }

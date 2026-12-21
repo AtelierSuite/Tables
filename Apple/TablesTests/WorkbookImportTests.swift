@@ -84,6 +84,52 @@ struct WorkbookImportTests {
         #expect(throws: WorkbookImport.Failure.self) { try WorkbookImport.open(truncated) }
     }
 
+    @Test("Binary formulas resolve only local workbook links and keep chart sheet positions")
+    func binarySheetLinks() throws {
+        let links = """
+        <Relationships>
+        <Relationship Id="r" Type="test/worksheet" Target="worksheets/result.bin"/>
+        <Relationship Id="c" Type="test/chartsheet" Target="chartsheets/chart.bin"/>
+        <Relationship Id="s" Type="test/worksheet" Target="worksheets/source.bin"/>
+        </Relationships>
+        """
+        func sheet(_ id: UInt8, _ name: String) -> [UInt8] {
+            let text = name.utf16.flatMap { [UInt8($0), UInt8(0)] }
+            return [0x9C, 1, UInt8(18 + text.count), 0, 0, 0, 0, id, 0, 0, 0, 1, 0, 0, 0, id, 0,
+                    UInt8(name.utf16.count), 0, 0, 0] + text
+        }
+        var book = sheet(114, "Result") + sheet(99, "Plot") + sheet(115, "Bill's Data")
+        book += [0xE3, 2, 6, 1, 0, 0, 0, 120, 0, 0xE5, 2, 0, 0xEA, 2, 40, 3, 0, 0, 0]
+        for (bookID, index): (UInt8, UInt8) in [(0, 2), (1, 1), (1, 2)] {
+            book += [bookID, 0, 0, 0, index, 0, 0, 0, index, 0, 0, 0]
+        }
+        var cells: [UInt8] = [0x91, 1, 0, 0, 4, 0, 0, 0, 0]
+        for column in UInt8(0)...3 {
+            var tokens: [UInt8] = [0x5A, column, 0, 0, 0, 0, 0, 0, 0xC0]
+            if column == 3 {
+                tokens = [0x3B, 2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0x19, 0x10, 0, 0]
+            }
+            cells += [9, UInt8(26 + tokens.count), column, 0, 0, 0, 0, 0, 0, 0]
+            cells += withUnsafeBytes(of: Double(42).bitPattern.littleEndian, Array.init)
+            cells += [0, 0, UInt8(tokens.count), 0, 0, 0] + tokens + [0, 0, 0, 0]
+        }
+        var workbook = try XLSBReader.workbook(from: [
+            "xl/workbook.bin": Data(book), "xl/_rels/workbook.bin.rels": Data(links.utf8),
+            "xl/worksheets/result.bin": Data(cells + [0x92, 1, 0]),
+            "xl/worksheets/source.bin": Data([0x91, 1, 0, 0x92, 1, 0]),
+        ])
+        #expect(workbook.sheets[0][a1].formula == nil)
+        #expect(workbook.sheets[0][a1].value == .number(42))
+        #expect(workbook.sheets[0][CellAddress(a1: "B1")!].formula == nil)
+        workbook.sheets[1][a1].value = .number(7)
+        workbook.sheets[1][CellAddress(a1: "A2")!].value = .number(5)
+        workbook.recalculate()
+        let saved = try XLSXReader.workbook(from: XLSXWriter.data(from: workbook))
+        #expect(saved.sheets[0][CellAddress(a1: "C1")!].formula == "'Bill''s Data'!A1")
+        #expect(saved.sheets[0][CellAddress(a1: "C1")!].value == .number(7))
+        #expect(saved.sheets[0][CellAddress(a1: "D1")!].value == .number(12))
+    }
+
     @Test("Binary shared formulas follow the destination cell across the full Excel grid")
     func sharedReferences() {
         let tokens: [UInt8] = [0x4C, 0xFF, 0xFF, 0x0F, 0, 0xFF, 0xFF]
