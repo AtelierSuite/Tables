@@ -83,11 +83,16 @@ struct WorkbookFile {
     /// `NumbersEditPolicy` allows.
     var isNumbers: Bool { numbersSource != nil }
 
+    var numbersEditingSource: NumbersSource? {
+        guard let numbersSource else { return nil }
+        return (try? numbersSource.includingSheets(of: workbook)) ?? numbersSource
+    }
+
     /// Whether rows and columns can be inserted into and deleted from a sheet:
     /// in a Numbers document, only where nothing Tables can't move depends on
     /// where its cells are.
     func allowsMovingCells(in sheetID: Worksheet.ID?) -> Bool {
-        guard let source = numbersSource else { return true }
+        guard let source = numbersEditingSource else { return true }
         guard let sheetID, let table = source.tables[sheetID], let imported = source.imported[sheetID] else { return false }
         return NumbersEditPolicy.canMoveCells(in: table, imported: imported, source: source)
     }
@@ -96,7 +101,7 @@ struct WorkbookFile {
     /// document only what `NumbersEditPolicy` can save.
     func formatting(in sheetID: Worksheet.ID?) -> FormattingKinds {
         if isPlainText { return [] }
-        guard let source = numbersSource else { return .all }
+        guard let source = numbersEditingSource else { return .all }
         guard let sheetID, let table = source.tables[sheetID] else { return [] }
         return NumbersEditPolicy.formatting(in: table)
     }

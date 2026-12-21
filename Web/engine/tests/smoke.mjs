@@ -342,6 +342,39 @@ test("keeps Numbers comments and replies on the right cell through moves and sav
   assert.equal(messages(), undefined);
 });
 
+test("adds editable Numbers sheets, undoes additions and saves references in both directions", () => {
+  call("new", { name: "Base.xlsx" });
+  call("commit", { row: 0, column: 0, text: "4" });
+  const { result, payload } = call("exportNumbersSheet");
+  const open = bytes => call("open", { name: result.fileName }, bytes).result;
+  const base = open(payload).sheets[0];
+  call("renameSheet", { id: base.id, name: "Base" });
+  call("addSheet");
+  assert.equal(call("info").result.sheets.length, 2);
+  call("undo");
+  assert.equal(call("info").result.sheets.length, 1);
+  call("redo");
+  const added = call("info").result.sheets[1];
+  call("renameSheet", { id: added.id, name: "More" });
+  call("selectSheet", { id: added.id });
+  assert.equal(call("info").result.allowsComments, true);
+  call("commit", { row: 0, column: 0, text: "=Base!A1*3" });
+  call("select", { row: 0, column: 0 });
+  call("addComment", { text: "Tripled", author: "Pat", note: false });
+  call("selectSheet", { id: base.id });
+  call("commit", { row: 1, column: 0, text: "=More!A1+1" });
+  const saved = open(call("save").payload);
+  assert.deepEqual(saved.sheets.map(s => s.name), ["Base", "More"]);
+  call("selectSheet", { id: saved.sheets[0].id });
+  assert.equal(call("cellTexts").result.rows[1].texts[0], "13");
+  call("commit", { row: 0, column: 0, text: "6" });
+  const reopened = open(call("save").payload);
+  call("selectSheet", { id: reopened.sheets[1].id });
+  assert.equal(call("cellTexts").result.rows[0].texts[0], "18");
+  call("select", { row: 0, column: 0 });
+  assert.equal(call("commentInfo").result.entries[0].text, "Tripled");
+});
+
 test("exports all workbook sheets and keeps cross-sheet calculations live", () => {
   call("new", { name: "Rates.xlsx" });
   call("addSheet");

@@ -64,10 +64,10 @@ final class WebSession {
 
     var formatting: FormattingKinds { document.formatting(in: activeSheet.id) }
     var allowsComments: Bool {
-        document.numbersSource?.allowsComments(in: activeSheet.id) ?? !document.isPlainText
+        document.numbersEditingSource?.allowsComments(in: activeSheet.id) ?? !document.isPlainText
     }
     var allowsFreezingPanes: Bool {
-        guard let source = document.numbersSource else { return !document.isPlainText }
+        guard let source = document.numbersEditingSource else { return !document.isPlainText }
         guard let table = source.tables[activeSheet.id] else { return false }
         return !table.isPivot && !table.hasUnmergedChanges && (table.headerRows > 0 || table.headerColumns > 0)
     }

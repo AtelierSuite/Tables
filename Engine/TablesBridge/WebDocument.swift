@@ -55,6 +55,11 @@ struct WebDocument {
     var isMacroEnabled: Bool { kind == .xlsm }
     var isNumbers: Bool { numbersSource != nil }
 
+    var numbersEditingSource: NumbersSource? {
+        guard let numbersSource else { return nil }
+        return (try? numbersSource.includingSheets(of: workbook)) ?? numbersSource
+    }
+
     init(workbook: Workbook = Workbook(), fileName: String) {
         self.workbook = workbook
         kind = .new
@@ -133,7 +138,7 @@ struct WebDocument {
     /// in a Numbers document, only where nothing Tables can't move depends on
     /// where its cells are.
     func allowsMovingCells(in sheetID: Worksheet.ID?) -> Bool {
-        guard let source = numbersSource else { return true }
+        guard let source = numbersEditingSource else { return true }
         guard let sheetID, let table = source.tables[sheetID], let imported = source.imported[sheetID] else { return false }
         return NumbersEditPolicy.canMoveCells(in: table, imported: imported, source: source)
     }
@@ -142,7 +147,7 @@ struct WebDocument {
     /// document only what `NumbersEditPolicy` can save.
     func formatting(in sheetID: Worksheet.ID?) -> FormattingKinds {
         if isPlainText { return [] }
-        guard let source = numbersSource else { return .all }
+        guard let source = numbersEditingSource else { return .all }
         guard let sheetID, let table = source.tables[sheetID] else { return [] }
         return NumbersEditPolicy.formatting(in: table)
     }
