@@ -630,15 +630,46 @@ public final class NumbersSource: @unchecked Sendable {
     private let expansionLock = NSLock()
     private var expansion: NumbersSource?
 
+    private(set) var removedPaths = Set<String>()
+
     public func includingSheets(of workbook: Workbook) throws -> NumbersSource {
-        let added = workbook.sheets.filter { tables[$0.id] == nil }
-        guard !added.isEmpty else { return self }
-        guard !tables.isEmpty, Set(workbook.sheets.map(\.id)).count == workbook.sheets.count,
-              tables.keys.allSatisfy({ workbook[$0] != nil }) else { throw NumbersEditPolicy.Violation.structure }
+        let ids = Set(workbook.sheets.map(\.id))
+        guard !ids.isEmpty, ids.count == workbook.sheets.count else { throw NumbersEditPolicy.Violation.structure }
+        if ids.count == tables.count && tables.keys.allSatisfy(ids.contains) { return self }
+        guard !tables.isEmpty else { throw NumbersEditPolicy.Violation.structure }
         expansionLock.lock()
         defer { expansionLock.unlock() }
-        if let expansion, expansion.tables.count == tables.count + added.count,
-           added.allSatisfy({ expansion.tables[$0.id] != nil }) { return expansion }
+        if let expansion, expansion.tables.count == ids.count, expansion.tables.keys.allSatisfy(ids.contains) {
+            return expansion
+        }
+        let added = workbook.sheets.filter { tables[$0.id] == nil }
+        let base = try added.isEmpty ? self : adding(added)
+        let removed = Set(tables.keys).subtracting(ids)
+        let result = try removed.isEmpty ? base : base.removing(removed)
+        expansion = result
+        return result
+    }
+
+    private func removing(_ removed: Set<Worksheet.ID>) throws -> NumbersSource {
+        var removal = NumbersSheetRemoval(source: self, sheets: removed)
+        let remaining = try removal.entries()
+        var baseline = imported
+        baseline.sheets.removeAll { removed.contains($0.id) }
+        let kept = tables.filter { !removed.contains($0.key) }
+        let read = try NumbersReader.document(entries: remaining, layout: layout, package: package).source
+        guard read.tables.count == kept.count else { throw NumbersEditPolicy.Violation.structure }
+        for (before, after) in zip(baseline.sheets, read.imported.sheets) {
+            guard kept[before.id]?.modelIdentifier == read.tables[after.id]?.modelIdentifier,
+                  before.name == after.name, before.cells == after.cells, before.comments == after.comments
+            else { throw NumbersEditPolicy.Violation.structure }
+        }
+        let source = NumbersSource(layout: layout, entries: remaining, package: package, archive: read.archive,
+                                   tables: kept, imported: baseline, hasLinkedContent: hasLinkedContent, features: read.features)
+        source.removedPaths = removedPaths.union(Set(entries.map(\.path)).subtracting(remaining.map(\.path)))
+        return source
+    }
+
+    private func adding(_ added: [Worksheet]) throws -> NumbersSource {
         guard let data = NumbersTemplate.data else { throw IWAArchive.Failure.corrupt }
         let template = IWAArchive(entries: Dictionary(try ZipArchive.orderedEntries(in: data), uniquingKeysWith: { _, last in last }))
         var builder = NumbersSheetTemplate(archive: template, destination: archive)
@@ -666,7 +697,7 @@ public final class NumbersSource: @unchecked Sendable {
         }
         let source = NumbersSource(layout: layout, entries: entries, package: package, archive: result.archive,
                                    tables: expanded, imported: baseline, hasLinkedContent: hasLinkedContent, features: features)
-        expansion = source
+        source.removedPaths = removedPaths
         return source
     }
 

@@ -28,10 +28,12 @@ public enum NumbersWriter {
     /// `existing` is the package on disk, when the document is one: its files
     /// other than the index are carried over from it.
     public static func fileWrapper(for workbook: Workbook, source: NumbersSource, existing: FileWrapper?) throws -> FileWrapper {
+        let deleted = source.imported.sheets.contains { workbook[$0.id] == nil }
         let source = try source.includingSheets(of: workbook)
-        guard var entries = try patchedEntries(for: workbook, source: source) else {
-            return try unchanged(source, existing: existing)
-        }
+        let patched = try patchedEntries(for: workbook, source: source)
+        guard deleted || patched != nil else { return try unchanged(source, existing: existing) }
+        var entries = patched ?? source.entries
+        let obsolete = deleted ? Set(NumbersPreview.names) : []
         switch source.layout {
         case .singleFile:
             // The previews are entries of the archive, like everything else.
@@ -39,17 +41,20 @@ public enum NumbersWriter {
                 entries.filter { NumbersPreview.names.contains($0.path) }, uniquingKeysWith: { first, _ in first }
             )
             let previews = NumbersPreview.previews(replacing: originals, workbook: workbook, source: source)
-            entries = entries.map { (path: $0.path, data: previews[$0.path] ?? $0.data) }
+            entries = entries.compactMap { entry in
+                if obsolete.contains(entry.path), previews[entry.path] == nil { return nil }
+                return (entry.path, previews[entry.path] ?? entry.data)
+            }
             return FileWrapper(regularFileWithContents: try ZipArchive.archive(entries: entries, compressing: false))
         case .packageWithIndexArchive:
             let index = try ZipArchive.archive(entries: entries, compressing: false)
             let original = existing ?? source.package
             return package(from: original, replacing: packagePreviews(of: original, workbook: workbook, source: source)
-                .merging(["Index.zip": index], uniquingKeysWith: { $1 }))
+                .merging(["Index.zip": index], uniquingKeysWith: { $1 }), omitting: obsolete)
         case .packageWithIndexFolder:
             let original = existing ?? source.package
             return package(from: original, replacing: packagePreviews(of: original, workbook: workbook, source: source)
-                .merging(entries, uniquingKeysWith: { $1 }))
+                .merging(entries, uniquingKeysWith: { $1 }), omitting: source.removedPaths.union(obsolete))
         }
     }
 
@@ -75,18 +80,21 @@ public enum NumbersWriter {
         case .packageWithIndexArchive:
             return package(from: existing ?? source.package, replacing: ["Index.zip": container])
         case .packageWithIndexFolder:
-            return package(from: existing ?? source.package, replacing: Dictionary(source.entries, uniquingKeysWith: { $1 }))
+            return package(from: existing ?? source.package, replacing: Dictionary(source.entries, uniquingKeysWith: { $1 }), omitting: source.removedPaths)
         }
     }
 
     /// A copy of a package with the files at the given paths replaced or
     /// added.
-    private static func package(from original: FileWrapper?, replacing replacements: [String: Data]) -> FileWrapper {
+    private static func package(
+        from original: FileWrapper?, replacing replacements: [String: Data], omitting removed: Set<String> = []
+    ) -> FileWrapper {
         func copy(_ wrapper: FileWrapper?, path: String) -> FileWrapper {
             var children: [String: FileWrapper] = [:]
             let existing = wrapper?.isDirectory == true ? wrapper?.fileWrappers ?? [:] : [:]
             for (name, child) in existing {
                 let childPath = path.isEmpty ? name : path + "/" + name
+                if removed.contains(childPath) { continue }
                 if child.isDirectory {
                     children[name] = copy(child, path: childPath)
                 } else if replacements[childPath] == nil, child.isRegularFile, let contents = child.regularFileContents {

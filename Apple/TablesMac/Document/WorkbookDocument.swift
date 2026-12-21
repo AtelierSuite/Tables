@@ -368,6 +368,7 @@ final class WorkbookDocument: NSDocument {
         state.allowsArrangingCanvases = !file.isPlainText && !file.isNumbers
         state.allowsLayingOutTables = !file.isPlainText
         state.isNumbersDocument = file.isNumbers
+        state.numbersSource = file.numbersSource
         refreshCapabilities()
     }
 
@@ -381,6 +382,7 @@ final class WorkbookDocument: NSDocument {
         state.allowsArrangingCanvases = !file.isPlainText && !file.isNumbers
         state.allowsLayingOutTables = !file.isPlainText
         state.isNumbersDocument = file.isNumbers
+        state.numbersSource = file.numbersSource
         state.allowsInsertingAndDeleting = file.allowsMovingCells(in: state.activeSheetID)
         state.formatting = file.formatting(in: state.activeSheetID)
     }

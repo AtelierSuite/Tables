@@ -14,6 +14,7 @@ public enum NumbersEditPolicy {
         /// A formula Numbers can't be given: one using a function or a kind
         /// of reference it doesn't have.
         case formula
+        case referencedSheet
         /// A change to a cell holding a formula Tables can't read, or in a
         /// pivot table.
         case protectedCell
@@ -28,6 +29,7 @@ public enum NumbersEditPolicy {
 
         public var errorDescription: String? {
             switch self {
+            case .referencedSheet: return String(localized: "Numbers.Restriction.ReferencedSheet", bundle: .engine)
             case .formula: return String(localized: "Numbers.Restriction.Formula", bundle: .engine)
             case .protectedCell: return String(localized: "Numbers.Restriction.ProtectedCell", bundle: .engine)
             case .structure: return String(localized: "Numbers.Restriction.Structure", bundle: .engine)
@@ -56,7 +58,10 @@ public enum NumbersEditPolicy {
         do { source = try original.includingSheets(of: new) }
         catch { return (old, error as? Violation ?? .structure) }
         var baseline = old
-        baseline.sheets.removeAll { original.tables[$0.id] == nil && new[$0.id] == nil }
+        if old.sheets.contains(where: { new[$0.id] == nil }) {
+            guard NumbersSheetRemoval.canRemove(Set(old.sheets.map(\.id)).subtracting(new.sheets.map(\.id)), from: old) else { return (old, .referencedSheet) }
+            baseline.sheets.removeAll { new[$0.id] == nil }
+        }
         for sheet in new.sheets where old[sheet.id] == nil {
             guard original.tables[sheet.id] == nil, let blank = source.imported[sheet.id] else { return (old, .structure) }
             baseline.sheets.append(blank)

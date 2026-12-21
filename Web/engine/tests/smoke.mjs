@@ -380,6 +380,38 @@ test("adds editable Numbers sheets, undoes additions and saves references in bot
   assert.equal(call("cellTexts").result.rows[1].texts[0], "19");
 });
 
+test("deletes independent Numbers sheets and protects sheets used by formulas", () => {
+  call("new", { name: "Summary.xlsx" });
+  call("addSheet");
+  call("addSheet");
+  const sheets = call("info").result.sheets;
+  sheets.forEach(({ id }, index) => call("renameSheet", { id, name: ["Remove", "Input", "Total"][index] }));
+  call("selectSheet", { id: sheets[1].id });
+  call("commit", { row: 0, column: 0, text: "8" });
+  call("selectSheet", { id: sheets[2].id });
+  call("commit", { row: 0, column: 0, text: "=Input!A1*3" });
+  const { result, payload } = call("exportNumbersWorkbook");
+  const open = data => call("open", { name: result.fileName }, data).result.sheets;
+  const original = open(payload);
+  const names = () => call("info").result.sheets.map(s => s.name);
+  call("selectSheet", { id: original[1].id });
+  call("deleteSheet", { id: original[1].id });
+  assert.deepEqual(names(), ["Remove", "Input", "Total"]);
+  call("deleteSheet", { id: original[0].id });
+  assert.deepEqual(names(), ["Input", "Total"]);
+  call("undo");
+  assert.deepEqual(names(), ["Remove", "Input", "Total"]);
+  call("redo");
+  assert.deepEqual(names(), ["Input", "Total"]);
+  const saved = open(call("save").payload);
+  assert.deepEqual(names(), ["Input", "Total"]);
+  call("selectSheet", { id: saved[0].id });
+  call("commit", { row: 0, column: 0, text: "9" });
+  const reopened = open(call("save").payload);
+  call("selectSheet", { id: reopened[1].id });
+  assert.equal(call("cellTexts").result.rows[0].texts[0], "27");
+});
+
 test("exports all workbook sheets and keeps cross-sheet calculations live", () => {
   call("new", { name: "Rates.xlsx" });
   call("addSheet");

@@ -204,6 +204,7 @@ struct WorkbookView: View {
             state.allowsArrangingCanvases = !document.isPlainText && !document.isNumbers
             state.allowsLayingOutTables = !document.isPlainText
             state.isNumbersDocument = document.isNumbers
+            state.numbersSource = document.numbersSource
             if state.activeSheetID == nil {
                 state.activeSheetID = document.workbook.openingSheetID
                 state.adoptSavedZoom(in: document.workbook)
@@ -512,6 +513,7 @@ struct WorkbookView: View {
             state.allowsArrangingCanvases = true
             state.allowsLayingOutTables = true
             state.isNumbersDocument = false
+            state.numbersSource = nil
         }
     }
 

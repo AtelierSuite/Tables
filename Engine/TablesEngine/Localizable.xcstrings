@@ -2836,6 +2836,41 @@
         }
       }
     },
+    "Numbers.Restriction.ReferencedSheet" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Numbers sheet can’t be deleted because another sheet may still use it. Check formulas and linked tables first."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかのシートで参照されている可能性があるため、このNumbersシートは削除できません。数式とリンクされた表を確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 시트에서 이 Numbers 시트를 참조할 수 있어 삭제할 수 없습니다. 수식과 연결된 표를 먼저 확인하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他工作表可能仍在引用此 Numbers 工作表，因此无法删除。请先检查公式和关联的表格。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他工作表可能仍在參照此 Numbers 工作表，因此無法刪除。請先檢查公式和連結的表格。"
+          }
+        }
+      }
+    },
     "Numbers.Restriction.Structure" : {
       "extractionState" : "manual",
       "localizations" : {

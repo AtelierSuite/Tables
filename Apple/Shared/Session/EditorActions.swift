@@ -763,7 +763,18 @@ extension EditorState {
             return
         }
         let wasActive = activeSheet(in: workbook).id == id
-        workbook.removeSheet(id)
+        if let numbersSource {
+            var proposed = workbook
+            guard proposed.removeSheet(id) else { return }
+            let checked = NumbersEditPolicy.reconcile(proposed, from: workbook, source: numbersSource)
+            if let violation = checked.violation {
+                errorMessage = violation.localizedDescription
+                return
+            }
+            workbook = checked.workbook
+        } else {
+            workbook.removeSheet(id)
+        }
         if wasActive, let first = workbook.visibleSheets.first {
             selectSheet(first.id, in: workbook)
         }

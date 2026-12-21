@@ -777,7 +777,7 @@ final class WebSession {
         }
         let wasActive = activeSheet.id == id
         change(layout: true) { _ = workbook.removeSheet(id) }
-        if wasActive, let first = workbook.visibleSheets.first { selectSheet(first.id) }
+        if wasActive, workbook[id] == nil, let first = workbook.visibleSheets.first { selectSheet(first.id) }
     }
 
     func renameSheet(_ id: Worksheet.ID, to name: String) {

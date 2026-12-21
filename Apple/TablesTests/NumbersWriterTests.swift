@@ -181,7 +181,92 @@ struct NumbersWriterTests {
         #expect(try save(checked.workbook, source) == data)
         var replaced = added
         _ = replaced.removeSheet(book.sheets[0].id)
-        #expect(NumbersEditPolicy.reconcile(replaced, from: added, source: source).violation == .structure)
+        let remaining = NumbersEditPolicy.reconcile(replaced, from: added, source: source)
+        #expect(remaining.violation == nil)
+        let saved = try NumbersReader.workbook(from: save(remaining.workbook, source))
+        #expect(saved.sheets.map(\.name) == [added.sheets[1].name])
+    }
+
+    @Test("Removing a Numbers sheet prunes its cells and comments without dropping shared styles or other formulas")
+    func removeNumbersSheet() throws {
+        let a = CellAddress(row: 0, column: 0)
+        var discard = Worksheet(name: "Obsolete")
+        discard[a] = Cell(value: .text("Discarded title"))
+        discard.comments[a] = .thread(author: "Jo", text: "Discarded thread")
+        var keep = Worksheet(name: "Source")
+        keep[a] = Cell(value: .number(4))
+        keep.comments[a] = .thread(author: "Jo", text: "Keep")
+        var total = Worksheet(name: "Total")
+        total[a] = Cell(formula: "Source!A1*3")
+        let exported = try NumbersWriter.exportWorkbook(Workbook(sheets: [discard, keep, total]))
+        var entries = try ZipArchive.orderedEntries(in: exported).filter { !NumbersPreview.names.contains($0.path) }
+        entries.append(("preview.jpg", Data("obsolete preview".utf8)))
+        let data = try ZipArchive.archive(entries: entries, compressing: false)
+        let (book, source) = try NumbersReader.document(from: data)
+        let id = book.sheets[0].id
+        let model = try #require(source.tables[id]?.modelIdentifier)
+        var edit = book
+        _ = edit.removeSheet(id)
+        let checked = NumbersEditPolicy.reconcile(edit, from: book, source: source)
+        #expect(checked.violation == nil)
+        let saved = try NumbersReader.document(from: save(checked.workbook, source))
+        #expect(saved.workbook.sheets.map(\.name) == ["Source", "Total"])
+        #expect(saved.workbook.sheets[0].comments[a]?.text == "Keep")
+        #expect(saved.workbook.sheets[1][a].value == .number(12))
+        let archive = saved.source.archive
+        #expect(archive[model] == nil)
+        #expect(archive.identifiers(ofType: 3056).count == 1)
+        let deleted = Set(source.archive.objects.keys).subtracting(archive.objects.keys)
+        #expect(!deleted.isEmpty)
+        #expect(archive.objects.keys.allSatisfy { deleted.isDisjoint(with: archive.messageInfo(for: $0)?.uints(5) ?? []) })
+        let remaining = Set(saved.source.entries.map(\.path))
+        #expect(remaining.count < source.entries.count)
+        #expect(!remaining.contains("preview.jpg"))
+        for component in archive[2]?.message.messages(3) ?? [] {
+            #expect(!deleted.contains(component.uint(1) ?? 0))
+            #expect(component.messages(6).allSatisfy { !deleted.contains($0.uint(1) ?? 0) && !deleted.contains($0.uint(2) ?? 0) })
+        }
+        var again = saved.workbook
+        again.sheets[0][a].value = .number(7)
+        _ = again.addSheet(named: "New")
+        again.recalculate()
+        let reopened = try NumbersReader.workbook(from: save(again, saved.source))
+        #expect(reopened.sheets[1][a].value == .number(21))
+        #expect(reopened.sheets.last?.name == "New")
+        #expect(try save(book, source) == data)
+    }
+
+    @Test("A Numbers sheet used by another sheet stays put, including references added since opening")
+    @MainActor
+    func referencedNumbersSheet() throws {
+        let a = CellAddress(row: 0, column: 0)
+        var input = Worksheet(name: "Input Data")
+        input[a] = Cell(value: .number(8))
+        let total = Worksheet(name: "Total")
+        let data = try NumbersWriter.exportWorkbook(Workbook(sheets: [input, total]))
+        let (book, source) = try NumbersReader.document(from: data)
+        for formula in ["'Input Data'!A1*3", "INDIRECT(\"'Input Data'!A1\")"] {
+            var edited = book
+            edited.sheets[1][a] = Cell(formula: formula)
+            edited.recalculate()
+            let state = EditorState()
+            state.numbersSource = source
+            state.activeSheetID = book.sheets[0].id
+            var removed = edited
+            state.deleteSheet(book.sheets[0].id, in: &removed)
+            #expect(removed == edited)
+            #expect(state.activeSheetID == book.sheets[0].id)
+            #expect(state.errorMessage == NumbersEditPolicy.Violation.referencedSheet.localizedDescription)
+            _ = removed.removeSheet(book.sheets[0].id)
+            let checked = NumbersEditPolicy.reconcile(removed, from: edited, source: source)
+            #expect(checked.violation == .referencedSheet)
+            #expect(checked.workbook == edited)
+            let saved = try NumbersReader.document(from: save(edited, source))
+            var next = saved.workbook
+            _ = next.removeSheet(next.sheets[0].id)
+            #expect(NumbersEditPolicy.violation(in: next, source: saved.source) == .referencedSheet)
+            #expect(throws: NumbersEditPolicy.Violation.self) { try save(next, saved.source) }
+        }
     }
 
     @Test("Workbook export assigns independent owners to every Numbers table")
