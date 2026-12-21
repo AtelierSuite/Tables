@@ -204,13 +204,12 @@ extension Bridge {
     }
 
     /// The sheet's filter, for the buttons along its header row.
-    func filterLayout(of sheet: Worksheet) -> Any {
-        guard let filter = sheet.autoFilter else { return NSNull() }
+    func filterLayout(_ filter: AutoFilter) -> [String: Any] {
         let box = filter.range.normalized
         return [
             "range": range(box),
             "buttons": (box.start.column...box.end.column).filter {
-                sheet.hasFilterButton(at: CellAddress(row: box.start.row, column: $0))
+                !filter.hiddenButtons.contains($0 - box.start.column)
             },
             "active": filter.columns.keys.map { filter.sheetColumn($0) }.sorted(),
         ] as [String: Any]
@@ -218,15 +217,15 @@ extension Bridge {
 
     private func filterInfo(column wanted: Int?) -> Any {
         let sheet = session.activeSheet
-        guard let filter = sheet.autoFilter else { return NSNull() }
+        guard let filter = sheet.filter(at: session.selectedAddress) else { return NSNull() }
         let box = filter.range.normalized
         let column = min(max(wanted ?? session.selectedAddress.column, box.start.column), box.end.column)
-        let (values, hasBlanks) = sheet.filterValues(forColumn: column)
+        let (values, hasBlanks) = sheet.filterValues(forColumn: column, at: session.selectedAddress)
         var info: [String: Any] = [
-            "column": column, "letter": CellAddress.columnName(column),
+            "range": range(box), "column": column, "letter": CellAddress.columnName(column),
             "values": Array(values.prefix(2000)), "more": max(values.count - 2000, 0), "hasBlanks": hasBlanks,
         ]
-        switch sheet.filterCriterion(forColumn: column) {
+        switch sheet.filterCriterion(forColumn: column, at: session.selectedAddress) {
         case .values(let shown, let includesBlanks, _)?:
             info["shown"] = shown.sorted()
             info["blanks"] = includesBlanks
@@ -435,17 +434,19 @@ extension WebSession {
         guard allowsFiltering else { return }
         let index = activeIndex
         let range = dataRange.range
-        filterEdit { $0.sheets[index].setAutoFilter(on: $0.sheets[index].autoFilter == nil ? range : nil) }
+        filterEdit { $0.sheets[index].toggleFilter(in: range) }
     }
 
     func setFilter(_ criterion: AutoFilter.Criterion?, forColumn column: Int) {
         let index = activeIndex
-        filterEdit { $0.sheets[index].setFilter(criterion, forColumn: column) }
+        let address = selectedAddress
+        filterEdit { $0.sheets[index].setFilter(criterion, forColumn: column, at: address) }
     }
 
     func clearFilters() {
         let index = activeIndex
-        filterEdit { $0.sheets[index].clearFilterCriteria() }
+        let address = selectedAddress
+        filterEdit { $0.sheets[index].clearFilterCriteria(at: address) }
     }
 
     private func filterEdit(_ body: (inout Workbook) -> Void) {

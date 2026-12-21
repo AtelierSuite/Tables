@@ -787,7 +787,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         case #selector(freezeTopRow(_:)): menuItem.state = sheet.frozenRows == 1 && sheet.frozenColumns == 0 ? .on : .off
         case #selector(freezeFirstColumn(_:)):
             menuItem.state = sheet.frozenRows == 0 && sheet.frozenColumns == 1 ? .on : .off
-        case #selector(toggleFilter(_:)): menuItem.state = sheet.autoFilter != nil ? .on : .off
+        case #selector(toggleFilter(_:)): menuItem.state = sheet.filter(at: document.state.selectedAddress) != nil ? .on : .off
         case #selector(toggleAutoComplete(_:)): menuItem.state = EditorState.isAutoCompleteEnabled ? .on : .off
         case #selector(toggleGridLines(_:)): menuItem.state = sheet.showsGridLines ? .on : .off
         case #selector(toggleHeadings(_:)): menuItem.state = sheet.showsHeadings ? .on : .off
@@ -870,7 +870,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         case #selector(toggleAbsoluteReference(_:)):
             return formulaEditor != nil
         case #selector(clearFilters(_:)):
-            return isCells && sheet.autoFilter?.isFiltering == true
+            return isCells && sheet.filter(at: state.selectedAddress)?.isFiltering == true
         case #selector(groupRows(_:)), #selector(groupColumns(_:)):
             return isCells && !onCanvas && !document.isNumbers && !document.isPlainText
         case #selector(ungroupRows(_:)):

@@ -491,7 +491,7 @@ final class Bridge {
                 "linked": session.workbook.hyperlink(at: active, onSheet: sheet.id) != nil,
                 "comment": sheet.comments[active].map { $0.kind == .note ? "note" : "thread" } ?? NSNull(),
                 "sheetProtected": sheet.isProtected, "workbookLocked": session.workbook.isStructureLocked,
-                "filter": sheet.autoFilter != nil, "filtering": sheet.autoFilter?.isFiltering == true,
+                "filter": sheet.filter(at: active) != nil, "filtering": sheet.filter(at: active)?.isFiltering == true,
                 "gridLines": sheet.showsGridLines, "headings": sheet.showsHeadings,
                 "zeros": sheet.showsZeros, "formulas": sheet.showsFormulas,
                 "dropDown": session.dropDownRule != nil, "validation": session.selectedDataValidation != nil,
@@ -593,7 +593,8 @@ final class Bridge {
             "zoomScale": sheet.zoomScale,
             "chart": sheet.isChartSheet,
             "merges": sheet.mergedRanges.map(range),
-            "filter": filterLayout(of: sheet),
+            "filter": sheet.filter(at: session.selectedAddress).map { filterLayout($0) as Any } ?? NSNull(),
+            "filters": sheet.filters.map(filterLayout),
             "outline": ["rows": outlineLayout(of: sheet, axis: .row), "columns": outlineLayout(of: sheet, axis: .column)],
         ]
     }

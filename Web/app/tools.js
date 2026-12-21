@@ -280,10 +280,13 @@ export function selectAllState(total, on) {
 }
 
 export async function showFilter(app) {
-  if (!app.engine.layout?.filter) await app.engine.call("toggleFilter");
-  const box = app.engine.layout?.filter?.range;
-  if (!box) return;
   let info = await app.engine.call("filterInfo", {});
+  if (!info) {
+    await app.engine.call("toggleFilter");
+    info = await app.engine.call("filterInfo", {});
+  }
+  const box = info?.range;
+  if (!box) return;
   const columns = [];
   for (let column = box[1]; column <= box[3]; column += 1) columns.push([column, t("Sort.ColumnName", columnName(column))]);
   const { backdrop, form, close, field } = openSheet(app, {

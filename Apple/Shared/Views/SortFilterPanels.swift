@@ -304,7 +304,7 @@ struct FilterPanel: View {
 
     var body: some View {
         Form {
-            if let filter = sheet.autoFilter {
+            if let filter = sheet.filter(at: state.selectedAddress) {
                 let column = column(in: filter)
                 columnSection(column, in: filter)
                 valuesSection(column)
@@ -312,7 +312,7 @@ struct FilterPanel: View {
                 colorSection(column, in: filter)
                 Section {
                     Button("Filter.ClearColumn") { state.setFilter(nil, forColumn: column, in: &workbook) }
-                        .disabled(sheet.filterCriterion(forColumn: column) == nil)
+                        .disabled(sheet.filterCriterion(forColumn: column, at: state.selectedAddress) == nil)
                     Button("Filter.ClearAll") { state.clearFilters(in: &workbook) }
                         .disabled(!filter.isFiltering)
                     Button("Filter.Remove", role: .destructive) { state.toggleAutoFilter(in: &workbook) }
@@ -355,8 +355,8 @@ struct FilterPanel: View {
 
     @ViewBuilder
     private func valuesSection(_ column: Int) -> some View {
-        let list = sheet.filterValues(forColumn: column)
-        let criterion = sheet.filterCriterion(forColumn: column)
+        let list = sheet.filterValues(forColumn: column, at: state.selectedAddress)
+        let criterion = sheet.filterCriterion(forColumn: column, at: state.selectedAddress)
         let matches = search.isEmpty ? list.values : list.values.filter { $0.localizedCaseInsensitiveContains(search) }
         Section("Filter.Values") {
             if list.values.count > 12 {
@@ -408,7 +408,7 @@ struct FilterPanel: View {
     /// the last tick stays, since a list showing nothing is not a filter
     /// Excel can open.
     private func toggle(_ value: String?, column: Int, list: (values: [String], hasBlanks: Bool)) {
-        let criterion = sheet.filterCriterion(forColumn: column)
+        let criterion = sheet.filterCriterion(forColumn: column, at: state.selectedAddress)
         var shown = Set(list.values.filter { isShown($0, by: criterion) }.map { $0.lowercased() })
         var blanks = list.hasBlanks && isShown(nil, by: criterion)
         if let value {
@@ -448,7 +448,7 @@ struct FilterPanel: View {
 
     private func colorMenu(_ title: LocalizedStringKey, _ colors: [String?], column: Int, text: Bool) -> some View {
         Picker(title, selection: Binding<String?> {
-            if case .color(let color, text, _) = sheet.filterCriterion(forColumn: column) {
+            if case .color(let color, text, _) = sheet.filterCriterion(forColumn: column, at: state.selectedAddress) {
                 return color?.uppercased() ?? Self.noColor
             }
             return nil
@@ -527,8 +527,8 @@ struct FilterPanel: View {
         join = .single
         (kind, conditionValue) = (.equals, "")
         (secondKind, secondValue) = (.equals, "")
-        guard let filter = sheet.autoFilter else { return }
-        let criterion = sheet.filterCriterion(forColumn: column(in: filter))
+        guard let filter = sheet.filter(at: state.selectedAddress) else { return }
+        let criterion = sheet.filterCriterion(forColumn: column(in: filter), at: state.selectedAddress)
         if case .conditions(let left, let right?, let both) = criterion,
            let first = FilterConditionKind.described(.conditions(left)),
            let second = FilterConditionKind.described(.conditions(right)) {

@@ -87,8 +87,7 @@ public sealed class SheetMetrics
     public readonly int FrozenRows, FrozenColumns;
     public readonly bool ShowsHeadings;
     public readonly List<CellRange> Merges = new();
-    public readonly int FilterRow = -1;
-    public readonly HashSet<int> FilterButtons = new(), FilterActive = new();
+    public readonly List<(int Row, int Column, bool Active)> FilterButtons = new();
     public readonly record struct OutlineGroup(int Start, int End, int Level, int Summary, bool Collapsed);
     public readonly List<OutlineGroup> RowGroups = new(), ColumnGroups = new();
 
@@ -101,11 +100,17 @@ public sealed class SheetMetrics
         FrozenColumns = layout.GetProperty("frozenColumns").GetInt32();
         ShowsHeadings = layout.GetProperty("showsHeadings").GetBoolean();
         foreach (var merge in layout.GetProperty("merges").EnumerateArray()) Merges.Add(CellRange.Parse(merge));
-        if (layout.TryGetProperty("filter", out var filter) && filter.ValueKind == JsonValueKind.Object)
+        foreach (var filter in layout.GetProperty("filters").EnumerateArray())
         {
-            FilterRow = CellRange.Parse(filter.GetProperty("range")).Top;
-            foreach (var column in filter.GetProperty("buttons").EnumerateArray()) FilterButtons.Add(column.GetInt32());
-            foreach (var column in filter.GetProperty("active").EnumerateArray()) FilterActive.Add(column.GetInt32());
+            var row = CellRange.Parse(filter.GetProperty("range")).Top;
+            var active = filter.GetProperty("active").EnumerateArray().Select(v => v.GetInt32()).ToHashSet();
+            foreach (var value in filter.GetProperty("buttons").EnumerateArray())
+            {
+                var column = value.GetInt32();
+                if (row >= 0 && row < Rows.Count && column >= 0 && column < Columns.Count &&
+                    Columns.Length(column) > 0 && Rows.Length(row) > 0)
+                    FilterButtons.Add((row, column, active.Contains(column)));
+            }
         }
         if (layout.TryGetProperty("outline", out var outline))
         {

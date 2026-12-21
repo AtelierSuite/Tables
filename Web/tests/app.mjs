@@ -6,7 +6,7 @@ import { strict as assert } from "node:assert";
 import { onDroppedFiles } from "../app/files.js";
 import { drawChart } from "../app/charts.js";
 import { callAround } from "../app/formula-assist.js";
-import { paneAt, shownIn } from "../app/metrics.js";
+import { SheetMetrics, paneAt, shownIn } from "../app/metrics.js";
 import { selectAllState, wellColor } from "../app/tools.js";
 
 let failures = 0;
@@ -146,6 +146,16 @@ test("drops a Numbers folder as a copy with nested attachments", () => {
   assert.equal(dropped.handle, undefined);
   assert.deepEqual(dropped.parts, [{ path: "Index.zip", size: 3 }, { path: "Data/image", size: 2 }]);
   assert.equal(new TextDecoder().decode(dropped.bytes), "abcde");
+});
+
+test("Table filter buttons follow their pane, zoom and hidden headers", () => {
+  const metrics = new SheetMetrics({
+    columns: 5, rows: 10, columnWidth: 80, rowHeight: 24, widths: [], heights: [5, 0], merges: [],
+  });
+  const pane = { screen: { x: 30, y: 20 }, sheetX: 80, sheetY: 24 };
+  assert.deepEqual(metrics.filterButton(pane, 1, 1, 1), { x: 92, y: 26, size: 16 });
+  assert.deepEqual(metrics.filterButton(pane, 3, 1, 2), { x: 156, y: 130, size: 32 });
+  assert.equal(metrics.filterButton(pane, 5, 1, 1), null);
 });
 
 if (failures) {

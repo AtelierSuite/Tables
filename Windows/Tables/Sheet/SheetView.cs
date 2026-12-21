@@ -596,39 +596,41 @@ public sealed class SheetView : UserControl
         }
     }
 
-    Rect FilterButton(Pane pane, int column)
+    Rect FilterButton(Pane pane, int row, int column)
     {
-        var cell = ToScreen(pane, metrics!.CellFrame(metrics.FilterRow, column));
+        var cell = ToScreen(pane, metrics!.CellFrame(row, column));
         var size = Math.Min(15 * zoom, Math.Max(cell.Height - 4, 4));
         return new Rect(cell.Right - size - 3, cell.Y + (cell.Height - size) / 2, size, size);
     }
 
     void DrawFilterButtons(CanvasDrawingSession ds, Pane pane)
     {
-        if (metrics == null || metrics.FilterRow < 0) return;
-        foreach (var column in metrics.FilterButtons)
+        if (metrics == null) return;
+        foreach (var (row, column, active) in metrics.FilterButtons)
         {
-            if (metrics.Columns.Length(column) <= 0 || metrics.Rows.Length(metrics.FilterRow) <= 0) continue;
-            var button = FilterButton(pane, column);
-            var active = metrics.FilterActive.Contains(column);
+            var button = FilterButton(pane, row, column);
             ds.FillRoundedRectangle(button, 3, 3, active ? palette.Accent : palette.Header);
             ds.DrawRoundedRectangle(button, 3, 3, active ? palette.Accent : palette.HeaderLine, 1);
             DrawArrow(ds, button, active ? palette.OnAccent : palette.SecondaryText);
         }
     }
 
-    int FilterColumnAt(Point point)
+    (int Row, int Column)? FilterButtonAt(Point point)
     {
-        if (metrics == null || metrics.FilterRow < 0) return -1;
+        if (metrics == null) return null;
         foreach (var pane in Panes())
         {
             if (!pane.Clip.Contains(point)) continue;
-            foreach (var column in metrics.FilterButtons)
-            {
-                if (FilterButton(pane, column).Contains(point)) return column;
-            }
+            foreach (var (row, column, _) in metrics.FilterButtons)
+                if (FilterButton(pane, row, column).Contains(point)) return (row, column);
         }
-        return -1;
+        return null;
+    }
+
+    async void OpenFilter(int row, int column)
+    {
+        var selection = await engine.Call("select", new JsonObject { ["row"] = row, ["column"] = column });
+        if (selection.Ok && selection.State?.HasFilter == true) FilterRequested?.Invoke(column);
     }
 
     void DrawFrozenLines(CanvasDrawingSession ds)
@@ -1090,10 +1092,9 @@ public sealed class SheetView : UserControl
                 break;
             case Hit.Cell:
             {
-                var filtered = FilterColumnAt(point);
-                if (filtered >= 0)
+                if (FilterButtonAt(point) is { } filtered)
                 {
-                    FilterRequested?.Invoke(filtered);
+                    OpenFilter(filtered.Row, filtered.Column);
                     e.Handled = true;
                     return;
                 }

@@ -106,6 +106,7 @@ export class WorkbookWindow {
     this.grid = new GridView(this.root.querySelector(".app__grid"), engine, {
       t,
       contextMenu: (kind, event, hit) => this.contextMenu(kind, hit),
+      filterColumn: () => tools.showFilter(this).catch((error) => this.showMessage(error.message, "error")),
       editChart: (id) => tools.showChart(this, id).catch((error) => this.showMessage(error.message, "error")),
       editObject: (id) => tools.showObject(this, id).catch((error) => this.showMessage(error.message, "error")),
     });
