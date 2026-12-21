@@ -126,7 +126,7 @@ extension Workbook {
         let table = tables[index]
         guard let sheetIndex = self.index(of: table.sheetID), table.headerRowCount == 1, table.totalsRowCount == 0,
               table.columnDetails.allSatisfy({ $0.calculatedFormula == nil }),
-              !result.columns.isEmpty, result.rows.count <= 1_000_000 / result.columns.count,
+              result.join == nil, !result.columns.isEmpty, result.rows.count <= 1_000_000 / result.columns.count,
               table.range.columnRange.count == result.columns.count, Set(result.columns) == Set(table.columns),
               Set(result.columns).count == result.columns.count, table.columns.count == result.columns.count
         else { throw QueryError.unsupported }

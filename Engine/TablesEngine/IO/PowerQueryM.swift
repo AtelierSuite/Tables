@@ -4,6 +4,17 @@ struct QueryRows {
     var columns: [String]
     var rows: [[CellValue]]
 
+    struct Join {
+        var name: String
+        var kind: String
+        var leftKeys: [Int]
+        var rightKeys: [Int]
+        var columns: [String]
+        var rows: [[CellValue]]
+    }
+
+    var join: Join?
+
     func index(_ column: String) throws -> Int {
         guard let i = columns.firstIndex(of: column) else { throw Workbook.QueryError.unsupported }
         return i
@@ -141,19 +152,51 @@ struct PowerQueryM {
         }
         guard input.dropFirst().first == "(", input.last == ")" else { throw Self.unsupported }
         let args = try Self.split(input.dropFirst(2).dropLast())
-        if function == "Table.Combine", args.count == 1 {
-            var combined = QueryRows(columns: [], rows: [])
+        if function == "Table.Combine", (1...2).contains(args.count) {
+            var tables: [QueryRows] = []
+            var columns: [String] = []
+            var names: Set<String> = []
             for part in try Self.list(args[0]) {
                 let next = try run(part, steps: steps, depth: depth + 1)
+                guard next.join == nil else { throw Self.unsupported }
                 try charge(next)
-                if combined.columns.isEmpty { combined.columns = next.columns }
-                guard next.columns == combined.columns else { throw Self.unsupported }
-                combined.rows += next.rows
+                tables.append(next)
+                for name in next.columns where names.insert(name).inserted { columns.append(name) }
+            }
+            if args.count == 2 { columns = try Self.list(args[1]).map(Self.string) }
+            guard Set(columns).count == columns.count else { throw Self.unsupported }
+            var combined = QueryRows(columns: columns, rows: [])
+            for table in tables {
+                try charge(rows: table.rows.count, columns: columns.count)
+                let indices = Dictionary(uniqueKeysWithValues: zip(table.columns, table.columns.indices))
+                let positions = columns.map { indices[$0] }
+                for row in table.rows { combined.rows.append(positions.map { $0.map { row[$0] } ?? .empty }) }
             }
             return combined
         }
         var table = try run(args[0], steps: steps, depth: depth + 1)
         try charge(table)
+        if function == "Table.ExpandTableColumn", (3...4).contains(args.count),
+           let join = table.join, try Self.string(args[1]) == join.name {
+            let fields = try Self.list(args[2]).map(Self.string)
+            let names = args.count == 4 ? try Self.list(args[3]).map(Self.string) : fields
+            return try expand(table, join: join, fields: fields, names: names)
+        }
+        guard table.join == nil else { throw Self.unsupported }
+        if function == "Table.NestedJoin", (5...6).contains(args.count) {
+            let right = try run(args[2], steps: steps, depth: depth + 1)
+            try charge(right)
+            let name = try Self.string(args[4])
+            let kind = args.count == 6 ? args[5].joined(separator: " ") : "JoinKind.LeftOuter"
+            let leftKeys = try Self.keys(args[1], in: table)
+            let rightKeys = try Self.keys(args[3], in: right)
+            guard right.join == nil, !table.columns.contains(name), leftKeys.count == rightKeys.count,
+                  ["JoinKind.LeftOuter", "JoinKind.Inner", "JoinKind.FullOuter", "JoinKind.RightOuter",
+                   "JoinKind.LeftAnti", "JoinKind.RightAnti"].contains(kind) else { throw Self.unsupported }
+            table.join = QueryRows.Join(name: name, kind: kind, leftKeys: leftKeys, rightKeys: rightKeys,
+                                        columns: right.columns, rows: right.rows)
+            return table
+        }
         if function == "Table.Distinct" && args.count == 1 {
             var seen: Set<[CellValue]> = []
             table.rows = table.rows.filter { seen.insert($0).inserted }
@@ -231,8 +274,59 @@ struct PowerQueryM {
         return table
     }
 
+    private static func keys(_ spec: Tokens, in table: QueryRows) throws -> [Int] {
+        let names = try (spec.first == "{" ? list(spec) : [spec]).map(string)
+        guard Set(names).count == names.count else { throw unsupported }
+        return try names.map(table.index)
+    }
+
+    private mutating func expand(_ left: QueryRows, join: QueryRows.Join, fields: [String], names: [String]) throws -> QueryRows {
+        var result = QueryRows(columns: left.columns + names, rows: [])
+        guard fields.count == names.count, Set(fields).count == fields.count,
+              Set(result.columns).count == result.columns.count else { throw Self.unsupported }
+        let selected = try fields.map { field in
+            guard let i = join.columns.firstIndex(of: field) else { throw Self.unsupported }
+            return i
+        }
+        try charge(rows: join.rows.count, columns: join.columns.count)
+        let right = Dictionary(grouping: join.rows.indices) { i in join.rightKeys.map { join.rows[i][$0] } }
+        let keepLeft = ["JoinKind.LeftOuter", "JoinKind.FullOuter", "JoinKind.LeftAnti"].contains(join.kind)
+        let keepRight = ["JoinKind.RightOuter", "JoinKind.FullOuter", "JoinKind.RightAnti"].contains(join.kind)
+        let anti = join.kind == "JoinKind.LeftAnti" || join.kind == "JoinKind.RightAnti"
+        var seen: Set<[CellValue]> = []
+        let limit = 1_000_000 / result.columns.count
+        let blankRight = Array(repeating: CellValue.empty, count: fields.count)
+        for row in left.rows {
+            let key = join.leftKeys.map { row[$0] }
+            if let matches = right[key] {
+                if keepRight { seen.insert(key) }
+                if anti { continue }
+                guard matches.count <= limit - result.rows.count else { throw Self.unsupported }
+                try charge(rows: matches.count, columns: result.columns.count)
+                for i in matches { result.rows.append(row + selected.map { join.rows[i][$0] }) }
+            } else if keepLeft {
+                guard result.rows.count < limit else { throw Self.unsupported }
+                try charge(rows: 1, columns: result.columns.count)
+                result.rows.append(row + blankRight)
+            }
+        }
+        if keepRight {
+            let blankLeft = Array(repeating: CellValue.empty, count: left.columns.count)
+            for row in join.rows where !seen.contains(join.rightKeys.map({ row[$0] })) {
+                try charge(rows: 1, columns: result.columns.count)
+                guard result.rows.count < limit else { throw Self.unsupported }
+                result.rows.append(blankLeft + selected.map { row[$0] })
+            }
+        }
+        return result
+    }
+
     private mutating func charge(_ table: QueryRows) throws {
-        budget -= max(1, table.rows.count) * max(1, table.columns.count)
+        try charge(rows: table.rows.count, columns: table.columns.count)
+    }
+
+    private mutating func charge(rows: Int, columns: Int) throws {
+        budget -= max(1, rows) * max(1, columns)
         guard budget >= 0 else { throw Self.unsupported }
     }
 

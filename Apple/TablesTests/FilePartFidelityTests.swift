@@ -167,7 +167,7 @@ struct FilePartFidelityTests {
         #expect(entries["xl/" + paths[1]] == nil)
     }
 
-    private func queryWorkbook(external: Bool = false) throws -> Data {
+    private func queryWorkbook(external: Bool = false, section: String? = nil) throws -> Data {
         let source = external ? #"File.Contents("other.xlsx")"# : #"Excel.CurrentWorkbook(){[Name="Sales"]}[Content]"#
         let formula = """
         section Section1;
@@ -181,7 +181,7 @@ struct FilePartFidelityTests {
             Renamed = Table.RenameColumns(Ordered, {{"Qty", "Units"}})
         in Renamed;
         """
-        let zip = try ZipArchive.archive(entries: [("Formulas/Section1.m", Data(formula.utf8))])
+        let zip = try ZipArchive.archive(entries: [("Formulas/Section1.m", Data((section ?? formula).utf8))])
         var size = UInt32(zip.count).littleEndian
         var bytes = Data(repeating: 0, count: 4)
         withUnsafeBytes(of: &size) { bytes.append(contentsOf: $0) }
@@ -302,6 +302,76 @@ struct FilePartFidelityTests {
             #expect(throws: Workbook.QueryError.self) { try copy.refreshQueries() }
             #expect(copy == before)
         }
+    }
+
+    @Test("Merging local queries expands duplicate matches and preserves unmatched rows and query definitions")
+    func queryMerge() throws {
+        let section = """
+        section Section1;
+        shared Base = Table.TransformColumnTypes(Excel.CurrentWorkbook(){[Name="Sales"]}[Content], {{"Qty", Int64.Type}});
+        shared #"Top Sales" = let
+            More = Table.SelectRows(Base, each [Qty] >= 5),
+            Keys = Table.SelectColumns(Base, {"Item"}),
+            Values = Table.Combine({Table.ReorderColumns(More, {"Qty", "Item"}), More}),
+            Merged = Table.NestedJoin(Keys, {"Item"}, Values, {"Item"}, "Sales", JoinKind.LeftOuter),
+            Expanded = Table.ExpandTableColumn(Merged, "Sales", {"Qty"}, {"Units"})
+        in Expanded;
+        """
+        let data = try queryWorkbook(section: section)
+        var book = try XLSXReader.workbook(from: data)
+        try book.refreshQueries()
+        let saved = try XLSXWriter.data(from: book)
+        let entries = try ZipArchive.entries(in: saved)
+        let original = try ZipArchive.entries(in: data)
+        for path in ["customXml/item1.xml", "xl/queryTables/queryTable1.xml", "xl/connections.xml"] {
+            #expect(entries[path] == original[path])
+        }
+        let sheet = try XLSXReader.workbook(from: saved).sheets[0]
+        #expect((1...5).map { sheet[CellAddress(row: $0, column: 4)].value } ==
+                [.number(5), .number(5), .number(10), .number(10), .empty])
+        #expect(sheet[CellAddress(row: 5, column: 3)].value == .text("Lime"))
+        #expect(sheet[CellAddress(row: 0, column: 6)].value == .number(30))
+        for invalid in [section.replacingOccurrences(of: "in Expanded", with: "in Merged"),
+                        section.replacingOccurrences(of: #"{"Units"}"#, with: #"{"Item"}"#)] {
+            var copy = try XLSXReader.workbook(from: queryWorkbook(section: invalid))
+            let before = copy
+            #expect(throws: Workbook.QueryError.self) { try copy.refreshQueries() }
+            #expect(copy == before)
+        }
+    }
+
+    @Test("Append aligns columns by name and merge matches composite keys")
+    func queryKeys() throws {
+        let section = """
+        section Section1;
+        shared A = Excel.CurrentWorkbook(){[Name="A"]}[Content];
+        shared B = Excel.CurrentWorkbook(){[Name="B"]}[Content];
+        shared Both = Table.Combine({A, B});
+        shared Project = Table.Combine({A, B}, {"Qty", "Missing"});
+        shared Output = Table.ExpandTableColumn(
+          Table.NestedJoin(A, {"Item", "Region"}, B, {"Code", "Region"}, "Joined", JoinKind.FullOuter),
+          "Joined", {"Qty"});
+        """
+        let a = QueryRows(columns: ["Item", "Region"], rows: [[.text("A"), .empty], [.text("A"), .number(1)]])
+        let b = QueryRows(columns: ["Region", "Code", "Qty"], rows: [
+            [.number(2), .text("A"), .number(6)], [.empty, .text("A"), .number(8)],
+        ])
+        func run(_ name: String, kind: String = "FullOuter") throws -> QueryRows {
+            var program = try PowerQueryM(section.replacingOccurrences(of: "FullOuter", with: kind)) { $0 == "A" ? a : b }
+            return try program.evaluate(name)
+        }
+        let both = try run("Both")
+        #expect(both.columns == ["Item", "Region", "Code", "Qty"])
+        #expect(both.rows.last == [.empty, .empty, .text("A"), .number(8)])
+        #expect(try run("Project").rows[2] == [.number(6), .empty])
+        let match: [CellValue] = [.text("A"), .empty, .number(8)]
+        let left: [CellValue] = [.text("A"), .number(1), .empty]
+        let right: [CellValue] = [.empty, .empty, .number(6)]
+        #expect(try run("Output").rows == [match, left, right])
+        #expect(try run("Output", kind: "Inner").rows == [match])
+        #expect(try run("Output", kind: "RightOuter").rows == [match, right])
+        #expect(try run("Output", kind: "LeftAnti").rows == [left])
+        #expect(try run("Output", kind: "RightAnti").rows == [right])
     }
 
     @Test("Local query steps support append, distinct, projection and typed sorting")
