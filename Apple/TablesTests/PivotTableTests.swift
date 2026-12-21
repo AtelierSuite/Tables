@@ -306,6 +306,51 @@ struct PivotTableTests {
         #expect(layout.cells[3][2] == .blank)
     }
 
+    @Test("Running totals follow the selected axis and carry through empty intersections")
+    func runningTotals() throws {
+        let workbook = try read()
+        var pivot = try #require(workbook.pivotTables.first)
+        let cache = try #require(workbook.pivotCache(pivot.cacheID))
+        pivot.dataFields[0].showDataAs = "runTotal"
+        #expect(pivot.blocker(in: cache) == nil)
+        let rows = pivot.layout(from: cache).cells
+        #expect(rows[3][1] == .number(17))
+        #expect(rows[3][2] == .number(5))
+        #expect(rows[4][3] == .number(49))
+        pivot.dataFields[0].baseField = 1
+        let columns = pivot.layout(from: cache).cells
+        #expect(columns[2][2] == .number(19))
+        #expect(columns[4][2] == .number(27))
+    }
+
+    @Test("Pivot comparisons keep the chosen base field and item through a refresh and save")
+    func comparisonBases() throws {
+        var workbook = try read()
+        let id = workbook.pivotTables[0].id
+        try workbook.updatePivotTable(id) { pivot in
+            pivot.dataFields[0].showDataAs = "difference"
+            pivot.dataFields[0].baseField = 1
+            pivot.dataFields[0].baseItem = 1_048_828
+        }
+        try workbook.refreshPivotTable(id)
+        let again = try XLSXReader.workbook(from: XLSXWriter.data(from: workbook))
+        var pivot = again.pivotTables[0]
+        let cache = try #require(again.pivotCache(pivot.cacheID))
+        #expect(pivot.dataFields[0].baseField == 1)
+        #expect(pivot.dataFields[0].baseItem == 1_048_828)
+        let cells = pivot.layout(from: cache).cells
+        #expect(cells[2][1] == .blank)
+        #expect(cells[2][2] == .number(-9))
+        pivot.dataFields[0].baseItem = 1_048_829
+        pivot.dataFields[0].showDataAs = "percentDiff"
+        #expect(pivot.layout(from: cache).cells[2][1] == .number(1.8))
+        pivot.dataFields[0].baseItem = 0
+        pivot.dataFields[0].showDataAs = "percent"
+        #expect(pivot.layout(from: cache).cells[2][2] == .number(5.0 / 14))
+        pivot.dataFields[0].baseField = 99
+        #expect(pivot.blocker(in: cache) == .unsupported(.showValuesAs))
+    }
+
     // MARK: - Keeping
 
     @Test("An untouched PivotTable, its cache and its slicer come through a save byte for byte")

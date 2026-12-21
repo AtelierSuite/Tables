@@ -286,6 +286,8 @@ public enum PivotParts {
             var data = PivotDataField(
                 name: element.attribute("name") ?? "", field: field,
                 aggregation: PivotAggregation(rawValue: element.attribute("subtotal") ?? "sum") ?? .sum)
+            data.baseField = element.attribute("baseField").flatMap(Int.init) ?? 0
+            data.baseItem = element.attribute("baseItem").flatMap(Int.init) ?? 0
             data.showDataAs = element.attribute("showDataAs").flatMap { $0 == "normal" ? nil : $0 }
             if let subtotal = element.attribute("subtotal"), PivotAggregation(rawValue: subtotal) == nil {
                 data.showDataAs = subtotal
@@ -550,7 +552,7 @@ public enum PivotParts {
             var xml = "<dataField name=\"\(XMLLite.escape(data.name))\" fld=\"\(data.field)\""
             if data.aggregation != .sum { xml += " subtotal=\"\(data.aggregation.rawValue)\"" }
             if let shown = data.showDataAs { xml += " showDataAs=\"\(XMLLite.escape(shown))\"" }
-            xml += " baseField=\"0\" baseItem=\"0\""
+            xml += " baseField=\"\(data.baseField)\" baseItem=\"\(data.baseItem)\""
             if let format = data.numberFormatID { xml += " numFmtId=\"\(format)\"" }
             return xml + "/>"
         }))

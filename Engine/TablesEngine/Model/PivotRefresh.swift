@@ -136,8 +136,12 @@ extension PivotTable {
         guard case .worksheet = cache.source else { return .externalSource }
         if cache.fields.contains(where: \.isDerived) { return .unsupported(.calculatedFields) }
         if rowFields.contains(Self.valuesField) { return .unsupported(.valuesOnRows) }
-        if dataFields.contains(where: { $0.showDataAs != nil && $0.showDataAs != "index" && $0.share == nil }) { return .unsupported(.showValuesAs) }
         let placed = rowFields + columnFields
+        for data in dataFields where data.showDataAs != nil && data.showDataAs != "index" && data.share == nil {
+            guard data.needsBase, fields.indices.contains(data.baseField), placed.contains(data.baseField),
+                  data.showDataAs == "runTotal" || data.baseItem == 1_048_828 || data.baseItem == 1_048_829
+                    || fields[data.baseField].items.indices.contains(data.baseItem) else { return .unsupported(.showValuesAs) }
+        }
         if placed.contains(where: { fields.indices.contains($0) && fields[$0].hasCustomSubtotals }) {
             return .unsupported(.customSubtotals)
         }
@@ -400,14 +404,62 @@ extension PivotTable {
         for (offset, entry) in entries.enumerated() {
             for header in entry.headers { cells[header.row][labelColumns + offset] = header.value }
         }
+        struct ComparisonKey: Hashable {
+            var field: Int
+            var group: Key
+        }
+        var running: [ComparisonKey: Double] = [:]
+        var neighbors: [Int: [Int: Int]] = [:]
+        for (index, data) in dataFields.enumerated() where data.needsBase && data.showDataAs != "runTotal" {
+            guard data.baseItem == 1_048_828 || data.baseItem == 1_048_829 else { continue }
+            let axis = rows.contains(data.baseField) ? rows : columns
+            guard let depth = axis.firstIndex(of: data.baseField) else { continue }
+            let paths = rows.contains(data.baseField) ? rowPaths : columnPaths
+            let items = Set(paths.map { $0[depth] }).sorted()
+            for (previous, next) in zip(items, items.dropFirst()) {
+                if data.baseItem == 1_048_828 { neighbors[index, default: [:]][next] = previous }
+                else { neighbors[index, default: [:]][previous] = next }
+            }
+        }
         for (offset, line) in lines.enumerated() {
             let row = headerRows + offset
             for label in line.labels { cells[row][label.column] = label.value }
             guard line.hasValues, valueCount > 0 else { continue }
             for (column, entry) in entries.enumerated() {
-                guard let cell = totals[Key(row: line.path, column: entry.path)] else { continue }
+                let key = Key(row: line.path, column: entry.path)
                 let data = dataFields[entry.dataIndex]
-                let value = cell[entry.dataIndex].result(data.aggregation)
+                let value = totals[key]?[entry.dataIndex].result(data.aggregation) ?? .blank
+                if data.needsBase {
+                    let onRows = rows.contains(data.baseField)
+                    let axis = onRows ? rows : columns
+                    var path = onRows ? line.path : entry.path
+                    guard let depth = axis.firstIndex(of: data.baseField), path.indices.contains(depth) else {
+                        if data.showDataAs == "runTotal" { cells[row][labelColumns + column] = value }
+                        continue
+                    }
+                    let current = path[depth]
+                    func replacing(_ item: Int) -> Key {
+                        path[depth] = item
+                        return onRows ? Key(row: path, column: entry.path) : Key(row: line.path, column: path)
+                    }
+                    if data.showDataAs == "runTotal" {
+                        let group = ComparisonKey(field: entry.dataIndex, group: replacing(-1))
+                        if let number = value.number { running[group, default: 0] += number }
+                        if case .error = value { cells[row][labelColumns + column] = value }
+                        else if let total = running[group] { cells[row][labelColumns + column] = .number(total) }
+                        continue
+                    }
+                    let item = neighbors[entry.dataIndex]?[current] ?? data.baseItem
+                    guard let part = value.number, item != current || data.showDataAs == "percent",
+                          let base = totals[replacing(item)]?[entry.dataIndex].result(data.aggregation).number else { continue }
+                    let result: PivotValue
+                    if data.showDataAs == "difference" { result = .number(part - base) }
+                    else if base == 0 { result = .error(CellError.divideByZero.rawValue) }
+                    else { result = .number((data.showDataAs == "percent" ? part : part - base) / base) }
+                    cells[row][labelColumns + column] = result
+                    continue
+                }
+                guard value != .blank else { continue }
                 if data.showDataAs == "index" {
                     func total(_ row: [Int], _ column: [Int]) -> Double? {
                         totals[Key(row: row, column: column)]?[entry.dataIndex].result(data.aggregation).number
@@ -719,6 +771,12 @@ extension Workbook {
             var tail = subtotals
             if tail.isEmpty, pivot.fields[field].hasDefaultSubtotal { tail = [PivotItem(sharedIndex: nil, kind: "default")] }
             pivotTables[index].fields[field].items = data + tail
+            for (position, measure) in pivot.dataFields.enumerated()
+            where measure.needsBase && measure.baseField == field && measure.showDataAs != "runTotal"
+                && pivot.fields[field].items.indices.contains(measure.baseItem) {
+                let base = pivot.fields[field].items[measure.baseItem].sharedIndex
+                pivotTables[index].dataFields[position].baseItem = data.firstIndex { $0.sharedIndex == base } ?? -1
+            }
             if let filter = pivotTables[index].filters.firstIndex(where: { $0.field == field }) {
                 pivotTables[index].filters[filter].selectedItem = selectedShared.flatMap { shared in
                     data.firstIndex { $0.sharedIndex == shared }
@@ -789,7 +847,7 @@ extension Workbook {
                 let field = column - layout.firstDataColumn
                 let isShare = isData && layout.valueFields.indices.contains(field)
                     && pivot.dataFields.indices.contains(layout.valueFields[field])
-                    && pivot.dataFields[layout.valueFields[field]].share != nil
+                    && pivot.dataFields[layout.valueFields[field]].isPercentage
                 writes.append((CellAddress(row: origin.row + row, column: origin.column + column), value, isData, isShare))
             }
         }
@@ -923,6 +981,7 @@ extension PivotTable {
             guard let field = moved[data.field] else { return nil }
             var data = data
             data.field = field
+            if data.needsBase { data.baseField = moved[data.baseField] ?? -1 }
             return data
         }
         // What the file's formats pointed at may have moved or gone.

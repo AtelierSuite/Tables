@@ -176,6 +176,17 @@ public struct PivotDataField: Hashable, Sendable {
     public var aggregation: PivotAggregation
     /// "Show values as", when it is anything but the values themselves.
     public var showDataAs: String?
+    public var baseField = 0
+    public var baseItem = 0
+
+    var needsBase: Bool {
+        switch showDataAs {
+        case "runTotal", "difference", "percent", "percentDiff": return true
+        default: return false
+        }
+    }
+
+    var isPercentage: Bool { share != nil || showDataAs == "percent" || showDataAs == "percentDiff" }
     public var numberFormatID: Int?
 
     public init(name: String, field: Int, aggregation: PivotAggregation) {
