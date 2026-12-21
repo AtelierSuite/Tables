@@ -175,6 +175,7 @@ public enum NumbersEditPolicy {
         if ids != old.sheets.map(\.id) {
             guard ids.count == old.sheets.count, Set(ids) == Set(old.sheets.map(\.id)) else { return .structure }
             guard !source.archive.patchedObjects.contains(NumbersReader.documentIdentifier) else { return .unmergedChanges }
+            if let sidebar = source.sheetSidebar, source.archive.patchedObjects.contains(sidebar) { return .unmergedChanges }
             var groups: [UInt64: [Worksheet.ID]] = [:]
             for sheet in old.sheets {
                 guard let id = source.tables[sheet.id]?.sheetIdentifier else { return .structure }

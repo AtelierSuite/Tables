@@ -617,6 +617,16 @@ public final class NumbersSource: @unchecked Sendable {
     public let archive: IWAArchive
     /// By the worksheet each table became.
     public let tables: [Worksheet.ID: Table]
+    var sheetSidebar: UInt64? {
+        let ids = Set(archive[NumbersReader.documentIdentifier]?.message.messages(1).compactMap { $0.uint(1) } ?? [])
+        guard !ids.isEmpty else { return nil }
+        return archive.identifiers(ofType: 205).first { id in
+            guard let node = archive[id]?.message, !node.has(3) else { return false }
+            let children = node.messages(2)
+            return children.count == ids.count && Set(children.compactMap { archive[$0]?.message.message(3)?.uint(1) }) == ids
+        }
+    }
+
     private let expansionLock = NSLock()
     private var expansion: NumbersSource?
 

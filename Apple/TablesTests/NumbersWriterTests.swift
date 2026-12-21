@@ -151,6 +151,10 @@ struct NumbersWriterTests {
         let saved = try NumbersReader.document(from: save(copy, source))
         #expect(saved.source.entries.first(where: { $0.path == "Data/kept.bin" })?.data == attachment)
         #expect(saved.workbook.sheets.map(\.name) == ["Total", "Base", "More"])
+        let sidebar = try #require(saved.source.sheetSidebar)
+        let archive = saved.source.archive
+        let order = archive[sidebar]?.message.messages(2).compactMap { archive[$0]?.message.message(3)?.uint(1) }
+        #expect(order == saved.workbook.sheets.compactMap { saved.source.tables[$0.id]?.sheetIdentifier })
         #expect(saved.workbook.sheets[0][a].value == .number(25))
         #expect(saved.workbook.sheets[1].comments[a]?.text == "Keep")
         #expect(saved.workbook.sheets[2].comments[a]?.text == "Tripled")

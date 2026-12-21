@@ -305,6 +305,19 @@ private struct Patch {
         }
         document.set(1, messages: references)
         try change(id, to: document)
+        if let sidebarID = source.sheetSidebar, var sidebar = self[sidebarID] {
+            var children: [UInt64: ProtobufMessage] = [:]
+            for child in sidebar.messages(2) {
+                guard let target = archive[child]?.message.message(3)?.uint(1) else { throw NumbersEditPolicy.Violation.structure }
+                children[target] = child
+            }
+            let ordered = try references.map { ref in
+                guard let target = ref.uint(1), let child = children[target] else { throw NumbersEditPolicy.Violation.structure }
+                return child
+            }
+            sidebar.set(2, messages: ordered)
+            try change(sidebarID, to: sidebar)
+        }
     }
 
     // MARK: - Recalculation

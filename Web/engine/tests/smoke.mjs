@@ -373,6 +373,11 @@ test("adds editable Numbers sheets, undoes additions and saves references in bot
   assert.equal(call("cellTexts").result.rows[0].texts[0], "18");
   call("select", { row: 0, column: 0 });
   assert.equal(call("commentInfo").result.entries[0].text, "Tripled");
+  call("moveSheet", { id: reopened.sheets[1].id, index: 0 });
+  const moved = open(call("save").payload);
+  assert.deepEqual(moved.sheets.map(s => s.name), ["More", "Base"]);
+  call("selectSheet", { id: moved.sheets[1].id });
+  assert.equal(call("cellTexts").result.rows[1].texts[0], "19");
 });
 
 test("exports all workbook sheets and keeps cross-sheet calculations live", () => {
