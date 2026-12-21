@@ -79,11 +79,15 @@ public struct AutoFilter: Hashable, Sendable {
     }
 
     /// Whether any column asks for something.
+    var numbersExclusions: [Int: Set<NumbersFilterValue>]?
+    var includesFirstRow = false
+
     public var isFiltering: Bool { !columns.isEmpty }
 
     /// The rows under the header.
     public var dataRows: ClosedRange<Int>? {
-        range.start.row < range.end.row ? (range.start.row + 1)...range.end.row : nil
+        if includesFirstRow { return range.rowRange }
+        return range.start.row < range.end.row ? (range.start.row + 1)...range.end.row : nil
     }
 
     /// The sheet column of a filter column, and back.
@@ -261,6 +265,10 @@ extension Worksheet {
             let column = filter.sheetColumn(offset)
             guard filter.range.columnRange.contains(column) else { continue }
             func cell(_ row: Int) -> Cell { self[CellAddress(row: row, column: column)] }
+            if let excluded = filter.numbersExclusions?[offset] {
+                for row in rows where excluded.contains(NumbersFilterValue(cell(row))) { hidden.insert(row) }
+                continue
+            }
             switch criterion {
             case .values(let values, let includesBlanks, let dates):
                 let wanted = Set(values.map { $0.lowercased() })
@@ -340,7 +348,7 @@ extension Worksheet {
     }
 
     public func isFilteredRow(_ row: Int) -> Bool {
-        worksheetFilter?.filteredRows.contains(row) == true || tableFilters.values.contains { $0.filteredRows.contains(row) }
+        nativeFilteredRows.contains(row) || worksheetFilter?.filteredRows.contains(row) == true || tableFilters.values.contains { $0.filteredRows.contains(row) }
     }
 
     private mutating func replaceFilter(in range: CellRange, with replacement: AutoFilter?) {
@@ -408,13 +416,18 @@ extension Worksheet {
 
     public mutating func setFilter(_ criterion: AutoFilter.Criterion?, forColumn column: Int, at address: CellAddress? = nil) {
         guard var filter = filter(at: address), let offset = filter.offset(ofSheetColumn: column) else { return }
-        filter.columns[offset] = criterion
+        if filter.numbersExclusions != nil {
+            guard setQuickFilter(criterion, offset: offset, filter: &filter) else { return }
+        } else {
+            filter.columns[offset] = criterion
+        }
         replaceFilter(in: filter.range, with: filter)
     }
 
     public mutating func clearFilterCriteria(at address: CellAddress? = nil) {
         guard var filter = filter(at: address) else { return }
         filter.columns = [:]
+        filter.numbersExclusions?.removeAll()
         replaceFilter(in: filter.range, with: filter)
     }
 
@@ -436,7 +449,7 @@ extension Worksheet {
               let offset = filter.offset(ofSheetColumn: column) else { return ([], false) }
         var others = filter
         others.columns[offset] = nil
-        let hidden = rowsFilteredOut(by: others)
+        let hidden = filter.numbersExclusions == nil ? rowsFilteredOut(by: others) : []
         var seen: Set<String> = []
         var found: [(key: CellValue, text: String)] = []
         var hasBlanks = false

@@ -128,7 +128,17 @@ public enum NumbersEditPolicy {
             }
         }
         // Formulas worked out from what was taken back need working out again.
-        if violation != nil { result.recalculate() }
+        var needsRecalculation = violation != nil
+        for index in result.sheets.indices {
+            guard var filter = result.sheets[index].worksheetFilter, filter.numbersExclusions != nil,
+                  result.sheets[index] != baseline[result.sheets[index].id] else { continue }
+            let before = result.sheets[index].hiddenRows
+            result.sheets[index].refreshQuickChoices(&filter)
+            result.sheets[index].worksheetFilter = filter
+            result.sheets[index].applyAutoFilter()
+            if before != result.sheets[index].hiddenRows { needsRecalculation = true }
+        }
+        if needsRecalculation { result.recalculate() }
         return (result, violation)
     }
 
@@ -239,6 +249,9 @@ public enum NumbersEditPolicy {
                     }
                 }
             }
+            if sheet.worksheetFilter != previous.worksheetFilter || sheet.worksheetFilter != nil {
+                guard table.acceptsQuickFilter(sheet) else { return .structure }
+            }
             let moved = sheet.origins?.hasMoved ?? false
             if moved || previous.origins?.hasMoved ?? false {
                 if !canMoveCells(in: table, imported: imported, source: source) { return .movingCells }
@@ -247,7 +260,7 @@ public enum NumbersEditPolicy {
                 guard sheet.rowCount >= previous.rowCount, sheet.columnCount >= previous.columnCount else { return .structure }
                 // Nothing writes these into a Numbers document, so a change to them would be lost on save.
                 guard sheet.hyperlinks == previous.hyperlinks,
-                      sheet.dataValidations == previous.dataValidations, sheet.autoFilter == previous.autoFilter,
+                      sheet.dataValidations == previous.dataValidations,
                       sheet.rowOutline == previous.rowOutline, sheet.columnOutline == previous.columnOutline
                 else { return .structure }
             }
@@ -362,9 +375,10 @@ public enum NumbersEditPolicy {
     /// by a filter or a pivot table.
     private static func canHide(_ sheet: Worksheet, table: NumbersSource.Table, imported: Worksheet) -> Bool {
         let rows = sheet.hiddenRows.symmetricDifference(imported.hiddenRows)
+        let locked = table.allowsQuickFilters ? table.hidden.lockedRows.subtracting(table.hidden.filteredRows) : table.hidden.lockedRows
         let columns = sheet.hiddenColumns.symmetricDifference(imported.hiddenColumns)
         return table.hasHiddenStates && !table.isPivot
-            && rows.allSatisfy { $0 < min(table.rowCount, table.rowIdentifiers.count) && !table.hidden.lockedRows.contains($0) }
+            && rows.allSatisfy { $0 < min(table.rowCount, table.rowIdentifiers.count) && !locked.contains($0) }
             && columns.allSatisfy {
                 $0 < min(table.columnCount, table.columnIdentifiers.count) && !table.hidden.lockedColumns.contains($0)
             }

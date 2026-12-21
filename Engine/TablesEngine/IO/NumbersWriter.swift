@@ -736,13 +736,28 @@ private struct TableWriter {
         model.set(4, message: store)
         if rowCount != table.rowCount { model.set(6, uint: UInt64(rowCount)) }
         if columnCount != table.columnCount { model.set(7, uint: UInt64(columnCount)) }
-        if sheet.hiddenRows != imported.hiddenRows || sheet.hiddenColumns != imported.hiddenColumns {
+        let changedFilter = sheet.worksheetFilter != imported.worksheetFilter
+        if changedFilter {
+            guard let id = table.quickFilterID, var set = patch[id] else { throw NumbersEditPolicy.Violation.structure }
+            try table.writeQuickFilter(sheet.worksheetFilter, into: &set)
+            try patch.change(id, to: set)
+            patch.noteChangedValues()
+        }
+        if changedFilter || sheet.hiddenRows != imported.hiddenRows || sheet.hiddenColumns != imported.hiddenColumns {
+            let filter = sheet.worksheetFilter
+            let filtered = filter?.filteredRows ?? []
+            let locked = table.allowsQuickFilters ? table.hidden.lockedRows.subtracting(table.hidden.filteredRows) : table.hidden.lockedRows
+            let manual = sheet.hiddenRows.subtracting(locked).subtracting(filtered).union(filter?.rowsHiddenByHand ?? [])
             model = NumbersHiddenStates.model(
-                model,
-                hidingRows: sheet.hiddenRows.subtracting(table.hidden.lockedRows),
-                columns: sheet.hiddenColumns.subtracting(table.hidden.lockedColumns),
-                rowIdentifiers: table.rowIdentifiers, columnIdentifiers: table.columnIdentifiers
+                model, hidingRows: manual, columns: sheet.hiddenColumns.subtracting(table.hidden.lockedColumns),
+                rowIdentifiers: table.rowIdentifiers, columnIdentifiers: table.columnIdentifiers,
+                filtered: changedFilter ? filtered : nil
             ) ?? model
+            if changedFilter || filter != nil {
+                model.set(14, uint: UInt64(sheet.hiddenRows.count))
+                model.set(40, uint: UInt64(filtered.count))
+                model.set(41, uint: UInt64(manual.count))
+            }
         }
         try patch.change(table.modelIdentifier, to: model)
     }

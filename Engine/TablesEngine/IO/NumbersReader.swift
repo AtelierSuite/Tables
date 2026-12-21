@@ -240,6 +240,11 @@ public enum NumbersReader {
         for index in workbook.sheets.indices {
             let id = workbook.sheets[index].id
             guard let reader = readers[id], let table = tables[id] else { continue }
+            workbook.sheets[index].nativeFilteredRows = table.hidden.filteredRows
+            if let model = archive[table.modelIdentifier]?.message,
+               let filterID = table.readQuickFilter(in: &workbook.sheets[index], model: model, archive: archive) {
+                tables[id]?.quickFilterID = filterID
+            }
             for (address, nodes) in reader.formulas {
                 let context = NumbersFormula.Context(host: address, hostTable: table.uuid, sheetNames: sheetNames)
                 // Only formulas that can be written back, too: they are
@@ -583,6 +588,7 @@ public final class NumbersSource: @unchecked Sendable {
         public var rowIdentifiers: [MergeOwners.UUID] = []
         public var columnIdentifiers: [MergeOwners.UUID] = []
         public var hidden = NumbersHiddenStates.Hidden()
+        var quickFilterID: UInt64?
         /// Whether the table keeps a list of hidden rows and columns.
         public var hasHiddenStates = false
         /// Whether the table keeps a list of styles, and defaults for its

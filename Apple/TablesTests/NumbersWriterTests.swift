@@ -1415,6 +1415,93 @@ struct NumbersHidingTests {
         try #require(NumbersWriter.fileWrapper(for: workbook, source: source, existing: nil).regularFileContents)
     }
 
+    @Test("Numbers quick filters preserve typed values and manual hiding through edits and saves")
+    func quickFilters() throws {
+        var initial = Workbook()
+        for (row, city) in ["East", "North", "West", "East", "West"].enumerated() {
+            initial.sheets[0][CellAddress(row: row, column: 0)].value = .text(city)
+            initial.sheets[0][CellAddress(row: row, column: 1)].value = .number(Double(row + 1))
+        }
+        let data = try NumbersWriter.exportWorkbook(initial)
+        var (book, source) = try NumbersReader.document(from: data)
+        let table = try #require(source.tables[book.sheets[0].id])
+        #expect(table.allowsQuickFilters)
+        book.sheets[0].hiddenRows.insert(3)
+        table.toggleQuickFilter(in: &book.sheets[0])
+        book.sheets[0].setFilter(.values(["North", "West"], includesBlanks: true), forColumn: 0)
+        book.sheets[0].setFilter(.values(["1", "2", "4", "5"], includesBlanks: true), forColumn: 1)
+        for _ in 0..<3 {
+            (book, source) = try NumbersReader.document(from: save(book, source))
+            #expect(book.sheets[0].hiddenRows == [0, 2, 3])
+            #expect(book.sheets[0].autoFilter?.rowsHiddenByHand == [3])
+            #expect(book.sheets[0].autoFilter?.numbersExclusions == [0: [.scalar(.text("East"))], 1: [.scalar(.number(3))]])
+        }
+        let current = try #require(source.tables[book.sheets[0].id])
+        let filterID = try #require(current.quickFilterID)
+        let rules = try #require(source.archive[filterID]?.message)
+        #expect(rules.uints(5) == [0, 1, 2])
+        #expect(rules.messages(7).last?.message(1)?.message(7)?.message(1)?.messages(1).first?.message(26)?.uint(1) == 2)
+        var edited = book
+        edited.sheets[0][CellAddress(row: 0, column: 0)].value = .text("South")
+        edited.sheets[0][CellAddress(row: 4, column: 0)].value = .text("East")
+        let change = NumbersEditPolicy.reconcile(edited, from: book, source: source)
+        #expect(change.violation == nil)
+        #expect(change.workbook.sheets[0].hiddenRows == [2, 3, 4])
+        (book, source) = try NumbersReader.document(from: save(change.workbook, source))
+        #expect(book.sheets[0].hiddenRows == [2, 3, 4])
+        book.sheets[0].clearFilterCriteria()
+        (book, source) = try NumbersReader.document(from: save(book, source))
+        #expect(book.sheets[0].hiddenRows == [3])
+        #expect(book.sheets[0].autoFilter?.isFiltering == false)
+        let cleared = try #require(source.tables[book.sheets[0].id])
+        cleared.toggleQuickFilter(in: &book.sheets[0])
+        let removed = try NumbersReader.document(from: save(book, source))
+        #expect(removed.workbook.sheets[0].autoFilter == nil)
+        #expect(removed.workbook.sheets[0].hiddenRows == [3])
+    }
+
+    @Test("Numbers quick filters distinguish dates and durations from numbers with the same value")
+    func typedQuickFilters() throws {
+        var initial = Workbook()
+        let date = CellAddress(row: 0, column: 0), duration = CellAddress(row: 1, column: 0)
+        let value = NumbersCellStorage.epochSerial
+        initial.sheets[0][date].value = .number(value)
+        initial.sheets[0][date].style.numberFormat = NumberFormatPreset.date.code
+        initial.sheets[0][duration].value = .number(0.5)
+        initial.sheets[0][duration].style.numberFormat = NumbersCellStorage.durationFormat
+        initial.sheets[0][CellAddress(row: 2, column: 0)].value = .number(value)
+        initial.sheets[0][CellAddress(row: 3, column: 0)].value = .boolean(true)
+        let data = try NumbersWriter.exportWorkbook(initial)
+        var (book, source) = try NumbersReader.document(from: data)
+        let table = try #require(source.tables[book.sheets[0].id])
+        table.toggleQuickFilter(in: &book.sheets[0])
+        let number = AutoFilter.text(of: book.sheets[0][CellAddress(row: 2, column: 0)])
+        book.sheets[0].setFilter(.values([number], includesBlanks: true), forColumn: 0)
+        let saved = try NumbersReader.document(from: save(book, source)).workbook
+        #expect(saved.sheets[0].hiddenRows == [0, 1, 3])
+        #expect(saved.sheets[0].autoFilter?.numbersExclusions?[0] == [.date(value), .duration(0.5), .scalar(.boolean(true))])
+    }
+
+    @Test("Numbers preserves both hide flags on a locked row and skips filtered values in SUBTOTAL")
+    func lockedFilter() throws {
+        var builder = NumbersDocumentBuilder()
+        var table = NumbersDocumentBuilder.Table(name: "Amounts", rows: [
+            [.text("Amount")], [.number(10, exponent: 0)], [.number(20, exponent: 0)], [.number(30, exponent: 0)], [],
+        ])
+        table.hasIdentifiers = true
+        table.hasHiddenStates = true
+        table.userHiddenRows = [1, 2]
+        table.filteredRows = [2]
+        builder.addSheet("Costs", tables: [table])
+        var (book, source) = try NumbersReader.document(from: builder.singleFile())
+        #expect(source.tables[book.sheets[0].id]?.allowsQuickFilters == false)
+        book.sheets[0].hiddenRows.insert(3)
+        (book, source) = try NumbersReader.document(from: save(book, source))
+        #expect(source.tables[book.sheets[0].id]?.hidden.alsoHiddenByHand == [2])
+        #expect(CalculationEngine.preview(formula: "SUBTOTAL(9,A2:A4)", in: book, sheetIndex: 0) == .number(40))
+        #expect(CalculationEngine.preview(formula: "SUBTOTAL(109,A2:A4)", in: book, sheetIndex: 0) == .number(0))
+    }
+
     @Test("Rows and columns are hidden and shown by their UUIDs, leaving filtered ones be")
     func hidesAndShows() throws {
         let (workbook, source) = try document()

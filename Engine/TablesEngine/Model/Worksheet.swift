@@ -327,6 +327,7 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
     public var phonetics: [CellAddress: PhoneticReading] = [:]
     /// The sheet's filter, if it has one: the header row with its buttons
     /// and what each column shows.
+    var nativeFilteredRows: Set<Int> = []
     public internal(set) var worksheetFilter: AutoFilter?
     public internal(set) var tableFilters: [CellRange: AutoFilter] = [:]
     var tableFilterParts: [CellRange: String] = [:]
