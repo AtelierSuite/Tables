@@ -86,6 +86,9 @@ extension Workbook {
                     guard pair.count == 2 else { throw QueryError.unsupported }
                     properties[pair[0].trimmingCharacters(in: .whitespaces).lowercased()] = String(pair[1])
                 }
+                if let location = properties["location"], location.count >= 2, location.hasPrefix("\""), location.hasSuffix("\"") {
+                    properties["location"] = location.dropFirst().dropLast().replacingOccurrences(of: "\"\"", with: "\"")
+                }
                 guard properties["provider"]?.lowercased() == "microsoft.mashup.oledb.1",
                       properties["data source"] == "$Workbook$", let name = properties["location"],
                       db.attribute("command") == "SELECT * FROM [\(name)]", targets[index] == nil

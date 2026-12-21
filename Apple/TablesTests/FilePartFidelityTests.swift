@@ -319,6 +319,20 @@ struct FilePartFidelityTests {
         #expect(changed.sheets[0][CellAddress(row: 0, column: 6)].value == .number(10))
     }
 
+    @Test("Power Query refresh accepts the quoted query names Excel writes for names with spaces")
+    func quotedQueryName() throws {
+        var parts = try ZipArchive.entries(in: queryWorkbook())
+        let path = "xl/connections.xml"
+        let xml = try text(parts, path)
+        let quoted = xml.replacingOccurrences(of: "Location=Top Sales;", with: "Location=&quot;Top Sales&quot;;")
+        #expect(quoted != xml)
+        parts[path] = Data(quoted.utf8)
+        var book = try XLSXReader.workbook(from: parts)
+        try book.refreshQueries()
+        #expect(book.tables.first { $0.name == "TopSales" }?.range.a1 == "D1:E3")
+        #expect(book.sheets[0][CellAddress(row: 0, column: 6)].value == .number(15))
+    }
+
     @Test("Unsupported Power Query sources, formulas and occupied cells leave the workbook intact")
     func queryGuards() throws {
         let original = try XLSXReader.workbook(from: queryWorkbook())
