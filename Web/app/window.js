@@ -333,6 +333,7 @@ export class WorkbookWindow {
       sortAscending: { label: t("Sort.Ascending"), enabled: hasDocument, run: () => this.engine.call("sort", { ascending: true }) },
       sortDescending: { label: t("Sort.Descending"), enabled: hasDocument, run: () => this.engine.call("sort", { ascending: false }) },
       sortCustom: { label: t("Sort.Custom"), enabled: hasDocument, run: () => tools.showSort(this) },
+      refreshLink: { label: t("LinkRefresh.Choose"), enabled: hasDocument && !!this.engine.info?.hasLinks, run: () => this.refreshLink() },
       toggleFilter: { label: t("Mac.Menu.Filter"), checked: Boolean(state?.flags?.filter), enabled: hasDocument, run: () => this.engine.call("toggleFilter") },
       filterColumn: { label: t("Filter.Show"), enabled: hasDocument, run: () => tools.showFilter(this) },
       clearFilters: { label: t("Filter.ClearAll"), enabled: hasDocument && Boolean(state?.flags?.filtering), run: () => this.engine.call("clearFilters") },
@@ -499,7 +500,7 @@ export class WorkbookWindow {
           "deleteRow", "deleteColumn", "-", "hideRow", "hideColumn", "unhideRow", "unhideColumn", "unhideAll", "-",
           "groupRows", "groupColumns", "ungroupRows", "ungroupColumns", "toggleGroup", "-", "fitColumn", "fitRow");
       } },
-      { label: t("Mac.Menu.Tools"), get items() { return self.items("names", "pivotTable", "-", "protectSheet", "protectWorkbook"); } },
+      { label: t("Mac.Menu.Tools"), get items() { return self.items("names", "pivotTable", "refreshLink", "-", "protectSheet", "protectWorkbook"); } },
       { label: t("Mac.Menu.View"), get items() {
         const current = readSetting("appearance", "");
         return [
@@ -1581,6 +1582,16 @@ export class WorkbookWindow {
     const name = t("Web.Document.Untitled");
     await this.engine.call("new", { name });
     this.showDocument({ id: crypto.randomUUID(), name, openedAt: Date.now() });
+  }
+
+  async refreshLink() {
+    const document = this.document;
+    try {
+      const file = await files.pickFile();
+      if (file && this.document === document) await this.engine.call("refreshLink", { name: file.name }, file.bytes);
+    } catch (error) {
+      this.showMessage(error.message, "error");
+    }
   }
 
   async openPicked() {

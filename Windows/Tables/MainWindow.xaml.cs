@@ -129,6 +129,7 @@ public sealed partial class MainWindow : Window
 
     readonly MenuFlyoutSubItem numberFormatsItem = new(), hiddenSheetsItem = new();
     readonly ToggleMenuFlyoutItem gridLinesItem = new(), headingsItem = new(), zerosItem = new(), formulasItem = new(), filterItem = new();
+    readonly MenuFlyoutItem refreshLinkItem = new();
     readonly MenuFlyoutItem numbersWorkbookItem = new(), numbersSheetItem = new(), pivotEditorItem = new();
     readonly MenuFlyoutItem protectSheetItem = new(), protectWorkbookItem = new(), pivotsItem = new(), passwordItem = new();
     readonly List<MenuFlyoutItem> linkItems = new(), commentItems = new(), filterItems = new();
@@ -216,6 +217,7 @@ public sealed partial class MainWindow : Window
 
         var tools = Bar("Mac.Menu.Tools",
             Configure(validationItem, "DataValidation.Title", "validation"), Line(),
+            Configure(refreshLinkItem, "LinkRefresh.Choose", "refreshLink"),
             Configure(pivotsItem, "Mac.Menu.RefreshPivotTables", "refreshPivots"), Line(),
             Configure(protectSheetItem, "Protection.ProtectSheet", "protectSheet"), Configure(protectWorkbookItem, "Protection.ProtectWorkbook", "protectWorkbook"));
 
@@ -280,6 +282,7 @@ public sealed partial class MainWindow : Window
         filterItem.IsEnabled = Allows("allowsFiltering");
         foreach (var item in filterItems) item.IsEnabled = state.HasFilter;
         foreach (var item in new[] { gridLinesItem, headingsItem, zerosItem, formulasItem }) item.IsEnabled = Allows("allowsViewOptions");
+        refreshLinkItem.IsEnabled = Allows("hasLinks");
         pivotsItem.IsEnabled = Allows("hasPivots");
         pivotEditorItem.IsEnabled = Allows("allowsPassword");
         validationItem.IsEnabled = rulesItem.IsEnabled = Allows("allowsValidation");
@@ -802,6 +805,7 @@ public sealed partial class MainWindow : Window
                 _ = engine.Call(command);
                 break;
             case "pivotBegin": _ = ShowPivotTable(); return;
+            case "refreshLink": _ = RefreshLink(); break;
             case "refreshPivots": _ = Try(command); break;
             case "sortAscending": _ = engine.Call("sort", new JsonObject { ["ascending"] = true }); break;
             case "sortDescending": _ = engine.Call("sort", new JsonObject { ["ascending"] = false }); break;
@@ -997,6 +1001,23 @@ public sealed partial class MainWindow : Window
         documentPath = null;
         await engine.Call("new", new JsonObject { ["name"] = "Untitled" });
         await RefreshLayout();
+    }
+
+    async Task RefreshLink()
+    {
+        var picker = new FileOpenPicker();
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        foreach (var ext in new[] { ".xlsx", ".xlsm", ".xlsb", ".xls" }) picker.FileTypeFilter.Add(ext);
+        try
+        {
+            var file = await picker.PickSingleFileAsync();
+            if (file == null) return;
+            var bytes = await File.ReadAllBytesAsync(file.Path);
+            var result = await engine.Call("refreshLink", new JsonObject { ["name"] = file.Name }, bytes);
+            if (!result.Ok) await ShowMessage(result.Error ?? "");
+        }
+        catch (Exception error) { await ShowMessage(error.Message); }
+        finally { grid.FocusGrid(); }
     }
 
     async Task PickAndOpen()

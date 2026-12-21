@@ -24580,6 +24580,41 @@
         }
       }
     },
+    "LinkRefresh.Choose" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refresh from Linked Workbook…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リンク元のブックから更新…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결된 통합 문서에서 새로 고침…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从链接的工作簿刷新…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從連結的活頁簿重新整理…"
+          }
+        }
+      }
+    },
     "Mac.Border.All" : {
       "extractionState" : "manual",
       "localizations" : {

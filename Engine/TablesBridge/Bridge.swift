@@ -90,6 +90,12 @@ final class Bridge {
             session.document.password = password
             session.markChanged(layout: false)
             return nil
+        case "refreshLink":
+            guard let payload, let name = r["name"] as? String else { throw Workbook.LinkError.unmatched }
+            var updated = session.workbook
+            try updated.refreshLink(fileName: name, data: payload)
+            session.change { session.workbook = updated }
+            return nil
         case "exportNumbersSheet", "exportNumbersWorkbook":
             guard session.document.password == nil else { throw NumbersEditPolicy.Violation.structure }
             if command == "exportNumbersWorkbook" {
@@ -531,6 +537,7 @@ final class Bridge {
             "allowsComments": session.allowsComments,
             "allowsCharts": session.allowsCharts,
             "allowsFiltering": session.allowsFiltering, "allowsValidation": session.allowsDataValidation,
+            "hasLinks": document.workbook.hasWorkbookLinks,
             "hasPivots": !document.workbook.pivotTables.isEmpty,
             "allowsNumbersWorkbookExport": document.password == nil && NumbersWriter.canExportWorkbook(document.workbook),
             "allowsPassword": document.allowsPassword, "hasPassword": document.password != nil,

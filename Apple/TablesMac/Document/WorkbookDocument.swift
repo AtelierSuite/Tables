@@ -171,6 +171,21 @@ final class WorkbookDocument: NSDocument {
 
     // MARK: - Exporting
 
+    @objc func refreshLink(_ sender: Any?) {
+        guard !file.isLocked, let window = windowControllers.first?.window else { return }
+        if state.editingAddress != nil { edit { state.commitEditing(in: &$0, then: nil) } }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.openXMLWorkbook, .macroEnabledWorkbook, .binaryWorkbook, .legacyWorkbook]
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let url = panel.url else { return }
+            do {
+                var copy = self.workbook
+                try copy.refreshLink(fileName: url.lastPathComponent, data: Data(contentsOf: url))
+                self.edit { $0 = copy }
+            } catch { self.presentError(error) }
+        }
+    }
+
     @objc func exportAsWorkbook(_ sender: Any?) { export(as: .openXMLWorkbook) }
     @objc func exportNumbersWorkbook(_ sender: Any?) { export(as: .numbersDocument, allSheets: true) }
     @objc func exportNumbersSheet(_ sender: Any?) { export(as: .numbersDocument) }
@@ -222,6 +237,9 @@ final class WorkbookDocument: NSDocument {
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(refreshLink(_:)) {
+            return !file.isLocked && !file.isImported && workbook.hasWorkbookLinks
+        }
         if item.action == #selector(exportNumbersWorkbook(_:)) {
             return !file.isLocked && file.password == nil && NumbersWriter.canExportWorkbook(workbook)
         }

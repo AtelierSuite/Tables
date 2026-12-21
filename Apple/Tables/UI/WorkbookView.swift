@@ -2,6 +2,7 @@ import AppIntents
 import SwiftUI
 import TablesEngine
 import TablesMacros
+import UniformTypeIdentifiers
 
 /// The document's root view: the grid, the formula bar beneath it, sheet tabs,
 /// and whichever platform chrome belongs on top.
@@ -20,6 +21,7 @@ struct WorkbookView: View {
     @State private var macroInput = ""
     @State private var isShowingDocumentProperties = false
     @State private var isShowingPageSetup = false
+    @State private var isRefreshingLink = false
     @State private var isSettingPassword = false
     /// The workbook has just been swapped for the one a password unlocked,
     /// which is no edit to undo.
@@ -107,6 +109,17 @@ struct WorkbookView: View {
             }
         } message: { _ in
             Text("Macros.Confirm.Message")
+        }
+        .fileImporter(isPresented: $isRefreshingLink, allowedContentTypes: [
+            .openXMLWorkbook, .macroEnabledWorkbook, .binaryWorkbook, .legacyWorkbook,
+        ]) { result in
+            do {
+                let url = try result.get()
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                let bytes = try Data(contentsOf: url)
+                try document.workbook.refreshLink(fileName: url.lastPathComponent, data: bytes)
+            } catch { state.errorMessage = error.localizedDescription }
         }
         .toolbarTitleMenu { if !document.isLocked { titleMenu } }
         .modifier(PivotTableEditor(workbook: workbook, state: state))
@@ -378,6 +391,13 @@ struct WorkbookView: View {
         RenameButton()
         // Delimited text and Numbers documents have nowhere to keep them.
         if !document.isPlainText && !document.isNumbers {
+            if !document.isImported && document.workbook.hasWorkbookLinks {
+                Button("LinkRefresh.Choose", systemImage: "arrow.triangle.2.circlepath") {
+                    state.commitEditing(in: &document.workbook, then: nil)
+                    isRefreshingLink = true
+                }
+                .accessibilityIdentifier("refreshLink")
+            }
             Button("TitleMenu.DocumentProperties", systemImage: "info.circle") {
                 isShowingDocumentProperties = true
             }
