@@ -30,7 +30,7 @@ public sealed partial class MainWindow
         Text = text, TextWrapping = TextWrapping.Wrap, Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
     };
 
-    async Task<ContentDialogResult> Ask(string title, object content, string? primary, string? secondary = null, string? close = null)
+    async Task<ContentDialogResult> Ask(string title, object content, string? primary, string? secondary = null, string? close = null, Func<bool>? validate = null)
     {
         if (prompting) return ContentDialogResult.None;
         prompting = true;
@@ -43,6 +43,7 @@ public sealed partial class MainWindow
             };
             if (primary != null) dialog.PrimaryButtonText = primary;
             if (secondary != null) dialog.SecondaryButtonText = secondary;
+            if (validate != null) dialog.PrimaryButtonClick += (_, args) => args.Cancel = !validate();
             return await dialog.ShowAsync();
         }
         catch
@@ -225,11 +226,32 @@ public sealed partial class MainWindow
             kind.SelectedIndex = index;
             conditionValue.Text = value;
         }
+        var join = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, Header = Loc.T("Filter.Condition.Join") };
+        foreach (var key in new[] { "Single", "And", "Or" }) join.Items.Add(Loc.T("Filter.Condition." + key));
+        join.SelectedIndex = 0;
+        var secondKind = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, Header = Loc.T("Filter.Condition.Kind") };
+        foreach (var item in FilterConditions.TakeWhile(item => item.Kind != "top")) secondKind.Items.Add(Loc.T(item.Key));
+        secondKind.SelectedIndex = 0;
+        var secondValue = new TextBox { PlaceholderText = Loc.T("Filter.Condition.Value") };
+        if (info.TryGetProperty("second", out var second))
+        {
+            var (index, value) = DescribeCondition(Text(second, "comparison"), Text(second, "value"));
+            secondKind.SelectedIndex = index;
+            secondValue.Text = value;
+            join.SelectedIndex = info.GetProperty("matchesBoth").GetBoolean() ? 1 : 2;
+        }
         var rows = new List<UIElement> { search, all, scroll };
         var more = info.GetProperty("more").GetInt32();
         if (more > 0) rows.Add(Note(Loc.T("Filter.MoreValues", more)));
-        void ShowConditionValue() => conditionValue.Visibility =
-            kind.SelectedIndex >= 0 && FilterConditions[kind.SelectedIndex].Shape == "none" ? Visibility.Collapsed : Visibility.Visible;
+        void ShowConditionValue()
+        {
+            conditionValue.Visibility = kind.SelectedIndex >= 0 && FilterConditions[kind.SelectedIndex].Shape == "none"
+                ? Visibility.Collapsed : Visibility.Visible;
+            var canCombine = kind.SelectedIndex >= 0 && kind.SelectedIndex < secondKind.Items.Count;
+            join.Visibility = canCombine ? Visibility.Visible : Visibility.Collapsed;
+            secondKind.Visibility = secondValue.Visibility = canCombine && join.SelectedIndex > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        join.SelectionChanged += (_, _) => ShowConditionValue();
         kind.SelectionChanged += (_, _) => ShowConditionValue();
         // Choosing values by hand takes the place of a condition that has no value to clear.
         void LeaveCondition(object sender, RoutedEventArgs e)
@@ -242,13 +264,29 @@ public sealed partial class MainWindow
         ShowConditionValue();
         rows.Add(kind);
         rows.Add(conditionValue);
+        rows.Add(join);
+        rows.Add(secondKind);
+        rows.Add(secondValue);
 
         var title = $"{Heading("Filter.Show")} ({Text(info, "letter")})";
-        var choice = await Ask(title, Form(rows.ToArray()), Loc.T("Common.Apply"), Loc.T("Filter.ClearColumn"));
+        bool ValidatePair()
+        {
+            if (secondKind.Visibility != Visibility.Visible) return true;
+            if (string.IsNullOrWhiteSpace(conditionValue.Text)) conditionValue.Focus(FocusState.Programmatic);
+            else if (string.IsNullOrWhiteSpace(secondValue.Text)) secondValue.Focus(FocusState.Programmatic);
+            else return true;
+            return false;
+        }
+        var choice = await Ask(title, Form(rows.ToArray()), Loc.T("Common.Apply"), Loc.T("Filter.ClearColumn"), validate: ValidatePair);
         if (choice == ContentDialogResult.None) return;
         var request = new JsonObject { ["column"] = target };
         if (choice == ContentDialogResult.Primary)
         {
+            if (secondKind.Visibility == Visibility.Visible)
+            {
+                request["second"] = new JsonObject { ["condition"] = FilterConditions[secondKind.SelectedIndex].Kind, ["value"] = secondValue.Text };
+                request["matchesBoth"] = join.SelectedIndex == 1;
+            }
             if (kind.SelectedIndex >= 0 && FilterConditions[kind.SelectedIndex].Shape == "none")
             {
                 request["condition"] = FilterConditions[kind.SelectedIndex].Kind;

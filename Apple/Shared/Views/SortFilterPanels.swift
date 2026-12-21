@@ -291,6 +291,11 @@ struct FilterPanel: View {
     @State private var search = ""
     @State private var kind = FilterConditionKind.equals
     @State private var conditionValue = ""
+    @State private var secondKind = FilterConditionKind.equals
+    @State private var secondValue = ""
+    @State private var join = Join.single
+
+    private enum Join { case single, and, or }
 
     /// How many values the list shows at once; the search narrows a longer one.
     private static let valueLimit = 500
@@ -483,24 +488,55 @@ struct FilterPanel: View {
                     .onSubmit { applyCondition(column) }
                     .accessibilityIdentifier("filter.condition.value")
             }
+            if kind.canCombine {
+                Picker("Filter.Condition.Join", selection: $join) {
+                    Text("Filter.Condition.Single").tag(Join.single)
+                    Text("Filter.Condition.And").tag(Join.and)
+                    Text("Filter.Condition.Or").tag(Join.or)
+                }
+                if join != .single {
+                    Picker("Filter.Condition.Kind", selection: $secondKind) {
+                        ForEach(FilterConditionKind.allCases.filter(\.canCombine)) { item in Text(item.title).tag(item) }
+                    }
+                    TextField("Filter.Condition.Value", text: $secondValue)
+                        .onSubmit { applyCondition(column) }
+                        .accessibilityIdentifier("filter.condition.secondValue")
+                }
+            }
             Button("Filter.Condition.Apply") { applyCondition(column) }
-                .disabled(kind.criterion(for: conditionValue) == nil)
+                .disabled(selectedCriterion == nil)
                 .accessibilityIdentifier("filter.condition.apply")
         }
     }
 
+    private var selectedCriterion: AutoFilter.Criterion? {
+        let first = kind.criterion(for: conditionValue)
+        guard join != .single, kind.canCombine else { return first }
+        guard case .conditions(let left, nil, _) = first,
+              case .conditions(let right, nil, _) = secondKind.criterion(for: secondValue) else { return nil }
+        return .conditions(left, right, matchesBoth: join == .and)
+    }
+
     private func applyCondition(_ column: Int) {
-        guard let criterion = kind.criterion(for: conditionValue) else { return }
+        guard let criterion = selectedCriterion else { return }
         state.setFilter(criterion, forColumn: column, in: &workbook)
     }
 
     /// Shows the column's condition, if it has one the panel offers.
     private func loadCondition() {
-        guard let filter = sheet.autoFilter,
-              let shown = FilterConditionKind.described(sheet.filterCriterion(forColumn: column(in: filter))) else {
-            conditionValue = ""
-            return
+        join = .single
+        (kind, conditionValue) = (.equals, "")
+        (secondKind, secondValue) = (.equals, "")
+        guard let filter = sheet.autoFilter else { return }
+        let criterion = sheet.filterCriterion(forColumn: column(in: filter))
+        if case .conditions(let left, let right?, let both) = criterion,
+           let first = FilterConditionKind.described(.conditions(left)),
+           let second = FilterConditionKind.described(.conditions(right)) {
+            (kind, conditionValue) = first
+            (secondKind, secondValue) = second
+            join = both ? .and : .or
+        } else if let shown = FilterConditionKind.described(criterion) {
+            (kind, conditionValue) = shown
         }
-        (kind, conditionValue) = shown
     }
 }

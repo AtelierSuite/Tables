@@ -251,6 +251,7 @@ const FILTER_CONDITIONS = [
   ["thisMonth", "ThisMonth"], ["lastMonth", "LastMonth"], ["nextMonth", "NextMonth"], ["thisQuarter", "ThisQuarter"], ["lastQuarter", "LastQuarter"],
   ["nextQuarter", "NextQuarter"], ["thisYear", "ThisYear"], ["lastYear", "LastYear"], ["nextYear", "NextYear"], ["yearToDate", "YearToDate"],
 ];
+const PAIR_CONDITIONS = FILTER_CONDITIONS.slice(0, 10);
 const VALUE_CONDITIONS = new Set(FILTER_CONDITIONS.slice(0, 12).map(([id]) => id));
 
 /** The condition the panel offers for one the file holds: Excel writes "contains" as an equality with wildcards. */
@@ -294,6 +295,12 @@ export async function showFilter(app) {
           ${html.row(t("Filter.Condition.Kind"), html.popup("kind", t("Filter.Condition"), [["", t("Filter.Values")], ...FILTER_CONDITIONS.map(([id, key]) => [id, t(`Filter.Condition.${key}`)])]))}
           <span class="ds-form__label" data-value-row>${escapeHTML(t("Filter.Condition.Value"))}</span>
           <span class="ds-form__control" data-value-row>${html.input("value", t("Filter.Condition.Value"))}</span>
+          <span class="ds-form__label" data-join>${escapeHTML(t("Filter.Condition.Join"))}</span>
+          <span class="ds-form__control" data-join>${html.popup("join", t("Filter.Condition.Join"), ["Single", "And", "Or"].map(id => [id, t(`Filter.Condition.${id}`)]))}</span>
+          <span class="ds-form__label" data-second>${escapeHTML(t("Filter.Condition.Kind"))}</span>
+          <span class="ds-form__control" data-second>${html.popup("secondKind", t("Filter.Condition.Kind"), PAIR_CONDITIONS.map(([id, key]) => [id, t(`Filter.Condition.${key}`)]))}</span>
+          <span class="ds-form__label" data-second>${escapeHTML(t("Filter.Condition.Value"))}</span>
+          <span class="ds-form__control" data-second>${html.input("secondValue", t("Filter.Condition.Value"))}</span>
         </div>
         <div class="app__tool-stack" data-values>
           ${html.input("search", t("Filter.Search"), "", `type="search" placeholder="${escapeHTML(t("Filter.Search"))}"`)}
@@ -326,6 +333,16 @@ export async function showFilter(app) {
   const drawKind = () => {
     const kind = field("kind").value;
     valuesPart.hidden = kind !== "";
+    const canCombine = PAIR_CONDITIONS.some(([id]) => id === kind);
+    const paired = canCombine && field("join").value !== "Single";
+    for (const part of backdrop.querySelectorAll("[data-join]")) part.hidden = !canCombine;
+    for (const part of backdrop.querySelectorAll("[data-second]")) part.hidden = !paired;
+    field("secondValue").required = paired;
+    field("value").required = VALUE_CONDITIONS.has(kind);
+    for (const name of ["value", "secondValue"]) {
+      field(name).disabled = !field(name).required;
+      field(name).pattern = ".*\\S.*";
+    }
     for (const part of backdrop.querySelectorAll("[data-value-row]")) part.hidden = !VALUE_CONDITIONS.has(kind);
   };
   const load = () => {
@@ -336,6 +353,10 @@ export async function showFilter(app) {
     field("kind").value = condition?.kind ?? "";
     if (field("kind").value !== (condition?.kind ?? "")) field("kind").value = "";
     field("value").value = condition?.value ?? "";
+    const second = shownCondition(info.second);
+    field("join").value = info.second ? (info.matchesBoth ? "And" : "Or") : "Single";
+    field("secondKind").value = second.kind;
+    field("secondValue").value = second.value;
     field("search").value = "";
     drawKind();
     drawValues();
@@ -347,6 +368,7 @@ export async function showFilter(app) {
     load();
   });
   field("kind").addEventListener("change", drawKind);
+  field("join").addEventListener("change", drawKind);
   field("search").addEventListener("input", drawValues);
   field("all").addEventListener("change", () => {
     checked = new Set(field("all").checked ? info.values : []);
@@ -372,7 +394,14 @@ export async function showFilter(app) {
   backdrop.querySelector("[data-clear]").addEventListener("click", () => apply({}));
   form.addEventListener("submit", () => {
     const kind = field("kind").value;
-    if (kind) return apply({ condition: kind, value: field("value").value });
+    if (kind) {
+      const args = { condition: kind, value: field("value").value };
+      if (field("secondValue").required) {
+        args.second = { condition: field("secondKind").value, value: field("secondValue").value };
+        args.matchesBoth = field("join").value === "And";
+      }
+      return apply(args);
+    }
     const everything = checked.size === info.values.length && (blanks || !info.hasBlanks) && !info.more;
     return apply(everything ? {} : { values: [...checked], blanks: blanks && info.hasBlanks });
   });

@@ -199,6 +199,8 @@ enum FilterConditionKind: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    var canCombine: Bool { dynamicFilter == nil && self != .top && self != .bottom }
+
     /// The filter that needs no value typed: one measured against the
     /// column's average, or against today.
     var dynamicFilter: DynamicFilter? { DynamicFilter(rawValue: rawValue) }

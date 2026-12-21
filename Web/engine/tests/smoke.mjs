@@ -390,6 +390,25 @@ test("exports editable Numbers cells without replacing the open workbook", () =>
   assert.ok(texts().some((op) => op.t === "34"));
 });
 
+test("edits paired Excel filter conditions and retains both through saves", () => {
+  call("new", { name: "Scores" });
+  ["Score", "10", "20", "30"].forEach((text, row) => call("commit", { row, column: 0, text }));
+  call("selectRange", { row: 0, column: 0, endRow: 3, endColumn: 0 });
+  call("toggleFilter");
+  for (const matchesBoth of [true, false]) {
+    const condition = matchesBoth ? "greaterThan" : "lessThan";
+    const second = { condition: matchesBoth ? "lessThan" : "greaterThan", value: "30" };
+    call("setFilter", { column: 0, condition, value: "10", second, matchesBoth });
+    call("open", { name: "Scores.xlsx" }, call("save").payload);
+    const info = call("filterInfo", { column: 0 }).result;
+    assert.deepEqual(info.condition, { comparison: condition, value: "10" });
+    assert.deepEqual(info.second, { comparison: second.condition, value: "30" });
+    assert.equal(info.matchesBoth, matchesBoth);
+  }
+  call("setFilter", { column: 0, condition: "equals", value: "20" });
+  assert.equal(call("filterInfo", { column: 0 }).result.second, undefined);
+});
+
 for (const path of process.argv.slice(2)) {
   const name = path.split("/").pop();
   test(`opens ${name}`, () => {

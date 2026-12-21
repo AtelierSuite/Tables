@@ -33,7 +33,14 @@ extension Bridge {
             return filterInfo(column: r["column"] as? Int)
         case "setFilter":
             guard let column = r["column"] as? Int else { break }
-            session.setFilter(criterion(from: r), forColumn: column)
+            var criterion = criterion(from: r)
+            if let second = r["second"] as? [String: Any] {
+                guard case .conditions(let left, nil, _) = criterion,
+                      case .conditions(let right, nil, _) = self.criterion(from: second),
+                      let both = r["matchesBoth"] as? Bool else { break }
+                criterion = .conditions(left, right, matchesBoth: both)
+            }
+            session.setFilter(criterion, forColumn: column)
 
         // Find
         case "find":
@@ -223,8 +230,12 @@ extension Bridge {
         case .values(let shown, let includesBlanks, _)?:
             info["shown"] = shown.sorted()
             info["blanks"] = includesBlanks
-        case .conditions(let condition, nil, _)?:
+        case .conditions(let condition, let second, let both)?:
             info["condition"] = ["comparison": condition.comparison.rawValue, "value": condition.value]
+            if let second {
+                info["second"] = ["comparison": second.comparison.rawValue, "value": second.value]
+                info["matchesBoth"] = both
+            }
         case .top(let count, false, let isBottom)?:
             info["condition"] = ["comparison": isBottom ? "bottom" : "top", "value": CellValue.plainNumberString(count)]
         case .dynamic(let kind)?:
