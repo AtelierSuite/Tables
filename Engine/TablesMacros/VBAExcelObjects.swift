@@ -170,8 +170,7 @@ public final class VBAApplicationObject: VBAObject {
         case "wait", "volatile", "doevents", "calculatefull", "calculatefullrebuild", "screenrefresh":
             host.refreshIfStale()
             return key == "wait" ? .boolean(true) : .empty
-        case "max", "min", "sum", "average", "count", "counta", "vlookup", "hlookup", "match", "index", "round",
-             "countif", "sumif", "trim", "text", "isna", "iserror":
+        case _ where FormulaFunctions.isKnown(name):
             // `Application.Sum` works like WorksheetFunction.Sum but hands
             // back an error value instead of raising one.
             return try VBAWorksheetFunctionObject(host: host, raisesErrors: false).member(name, arguments, in: interpreter)

@@ -225,6 +225,19 @@ struct VBAExcelHostTests {
         #expect(printed == [" 16  9 ", " 3 ", " 1 ", " 30  1 ", " 1004 "])
     }
 
+    @Test("Application delegates worksheet functions including multi-criteria aggregates")
+    func applicationFunctions() throws {
+        let (_, printed) = try run("""
+        Sub Main()
+            Range("A1:A4").Value = 5
+            Range("A4").Value = 1
+            Debug.Print Application.SumIfs(Range("A1:A4"), Range("A1:A4"), ">2")
+            Debug.Print Application.Median(1, 8, 4)
+        End Sub
+        """)
+        #expect(printed == [" 15 ", " 4 "])
+    }
+
     @Test("Selection and ActiveCell follow Select and Activate")
     func selection() throws {
         let host = VBAExcelHost(workbook: workbook(), name: "Book1.xlsm")
