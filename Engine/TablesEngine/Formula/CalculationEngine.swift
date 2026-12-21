@@ -224,11 +224,13 @@ public final class CalculationEngine: FormulaContext {
             }
         }
         func named(_ name: String, on scope: Int) -> Bool {
-            guard let definition = workbook.definedName(name, visibleFrom: workbook.sheets[scope].id),
-                  case .success(let inner) = parsed(definition.formula) else { return true }
+            guard let definition = workbook.definedName(name, visibleFrom: workbook.sheets[scope].id) else { return true }
+            if forSavedResult { found.definitions.append(definition.formula) }
+            guard case .success(let inner) = parsed(definition.formula) else { return true }
             guard depth < 6 else { return false }
             return collect(
-                inner, sheet: definition.scope.flatMap { workbook.index(of: $0) } ?? scope, address: nil,
+                inner, sheet: definition.scope.flatMap { workbook.index(of: $0) } ?? scope,
+                address: forSavedResult ? address : nil,
                 bound: [], depth: depth + 1, forSavedResult: forSavedResult, into: &found)
         }
         switch node {
@@ -974,6 +976,7 @@ public final class CalculationEngine: FormulaContext {
         var inputs = CalculationMemo.Dependencies()
         guard collect(node, sheet: sheetIndex, address: address, bound: [], depth: 0,
                       forSavedResult: true, into: &inputs) else { return false }
+        for definition in inputs.definitions { hasher.combine(definition) }
         for input in inputs.cells {
             hasher.combine(value(at: input.address, sheetIndex: input.sheet))
         }

@@ -254,6 +254,35 @@ struct SavedResultTests {
         #expect(book.sheets[0][result].value == .error(.nameError))
     }
 
+    @Test("Unsupported calls track nested named ranges, indirect inputs and named constants")
+    func namedSavedInputs() throws {
+        var sheet = Worksheet(name: "Data")
+        let results = (0..<3).map { CellAddress(row: $0, column: 1) }
+        for (address, formula) in zip(results, ["ADDIN(SeriesData)", "ADDIN(Rate)", "ADDIN(SelectedValue)"]) {
+            sheet[address] = Cell(value: .number(15), formula: formula)
+        }
+        var book = Workbook(sheets: [sheet])
+        book.definedNames = [
+            DefinedName(name: "SeriesData", formula: "WindowData", scope: nil),
+            DefinedName(name: "WindowData", formula: "A1:OFFSET(A1,2,0)", scope: nil),
+            DefinedName(name: "Rate", formula: "2", scope: nil),
+            DefinedName(name: "SelectedValue", formula: #"INDIRECT("A2")"#, scope: sheet.id),
+        ]
+        book = try XLSXReader.workbook(from: XLSXWriter.data(from: book))
+        book.sheets[0][CellAddress(a1: "A4")!] = Cell(value: .number(4))
+        book.recalculate()
+        #expect(results.map { book.sheets[0][$0].value } == [.number(15), .number(15), .number(15)])
+        book.sheets[0][CellAddress(a1: "A2")!] = Cell(value: .number(5))
+        book.recalculate()
+        #expect(results.map { book.sheets[0][$0].value } == [.error(.nameError), .number(15), .error(.nameError)])
+        let rate = try #require(book.definedNames.firstIndex { $0.name == "Rate" })
+        book.definedNames[rate].formula = "3"
+        book.recalculate()
+        #expect(book.sheets[0][results[1]].value == .error(.nameError))
+        let saved = try XLSXReader.workbook(from: XLSXWriter.data(from: book))
+        #expect(results.allSatisfy { saved.sheets[0][$0].value == .error(.nameError) })
+    }
+
     @Test("Dynamic inputs and cycles in unknown calls are bounded")
     func dynamicSavedResults() {
         var sheet = Worksheet(name: "Data")
