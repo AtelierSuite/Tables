@@ -673,7 +673,8 @@ public enum XLSReader {
                     guard let function = XLSReader.functions[index], function.count >= 0,
                           call(function.name, function.count) else { return nil }
                 case 0x22:
-                    let count = record.byte(at) & 0x7F, index = record.word(at + 1) & 0x7FFF
+                    let count = record.byte(at) & 0x7F, index = record.word(at + 1)
+                    guard index < 0x8000 else { return nil }
                     at += 3
                     if index == 255 {
                         // An add-in's function, named by the first of its arguments.
@@ -803,9 +804,9 @@ public enum XLSReader {
             (163, "MDETERM", 1), (164, "MINVERSE", 1), (165, "MMULT", 2), (167, "IPMT", -1), (168, "PPMT", -1),
             (169, "COUNTA", -1), (183, "PRODUCT", -1), (184, "FACT", 1), (189, "DPRODUCT", 3), (190, "ISNONTEXT", 1),
             (193, "STDEVP", -1), (194, "VARP", -1), (195, "DSTDEVP", 3), (196, "DVARP", 3), (197, "TRUNC", -1),
-            (198, "ISLOGICAL", 1), (199, "DCOUNTA", 3), (205, "FINDB", -1), (206, "SEARCHB", -1), (207, "REPLACEB", 4),
+            (198, "ISLOGICAL", 1), (199, "DCOUNTA", 3), (204, "USDOLLAR", -1), (205, "FINDB", -1), (206, "SEARCHB", -1), (207, "REPLACEB", 4),
             (208, "LEFTB", -1), (209, "RIGHTB", -1), (210, "MIDB", 3), (211, "LENB", 1), (212, "ROUNDUP", 2),
-            (213, "ROUNDDOWN", 2), (216, "RANK", -1), (219, "ADDRESS", -1), (220, "DAYS360", -1), (221, "TODAY", 0),
+            (213, "ROUNDDOWN", 2), (214, "ASC", 1), (215, "DBCS", 1), (216, "RANK", -1), (219, "ADDRESS", -1), (220, "DAYS360", -1), (221, "TODAY", 0),
             (222, "VDB", -1), (227, "MEDIAN", -1), (228, "SUMPRODUCT", -1), (229, "SINH", 1), (230, "COSH", 1),
             (231, "TANH", 1), (232, "ASINH", 1), (233, "ACOSH", 1), (234, "ATANH", 1), (235, "DGET", 3), (244, "INFO", 1),
             (247, "DB", -1), (252, "FREQUENCY", 2), (261, "ERROR.TYPE", 1), (269, "AVEDEV", -1), (270, "BETADIST", -1),
@@ -826,6 +827,30 @@ public enum XLSReader {
             (346, "COUNTIF", 2), (347, "COUNTBLANK", 1), (350, "ISPMT", 4), (351, "DATEDIF", 3), (354, "ROMAN", -1),
             (358, "GETPIVOTDATA", -1), (359, "HYPERLINK", -1), (361, "AVERAGEA", -1), (362, "MAXA", -1),
             (363, "MINA", -1), (364, "STDEVPA", -1), (365, "VARPA", -1), (366, "STDEVA", -1), (367, "VARA", -1),
+            (368, "BAHTTEXT", 1), (384, "HEX2BIN", -1), (385, "HEX2DEC", 1), (386, "HEX2OCT", -1),
+            (387, "DEC2BIN", -1), (388, "DEC2HEX", -1), (389, "DEC2OCT", -1), (390, "OCT2BIN", -1),
+            (391, "OCT2HEX", -1), (392, "OCT2DEC", 1), (393, "BIN2DEC", 1), (394, "BIN2OCT", -1),
+            (395, "BIN2HEX", -1), (396, "IMSUB", 2), (397, "IMDIV", 2), (398, "IMPOWER", 2), (399, "IMABS", 1),
+            (400, "IMSQRT", 1), (401, "IMLN", 1), (402, "IMLOG2", 1), (403, "IMLOG10", 1), (404, "IMSIN", 1),
+            (405, "IMCOS", 1), (406, "IMEXP", 1), (407, "IMARGUMENT", 1), (408, "IMCONJUGATE", 1),
+            (409, "IMAGINARY", 1), (410, "IMREAL", 1), (411, "COMPLEX", -1), (412, "IMSUM", -1),
+            (413, "IMPRODUCT", -1), (414, "SERIESSUM", 4), (415, "FACTDOUBLE", 1), (416, "SQRTPI", 1),
+            (417, "QUOTIENT", 2), (418, "DELTA", -1), (419, "GESTEP", -1), (420, "ISEVEN", 1), (421, "ISODD", 1),
+            (422, "MROUND", 2), (423, "ERF", -1), (424, "ERFC", 1), (425, "BESSELJ", 2), (426, "BESSELK", 2),
+            (427, "BESSELY", 2), (428, "BESSELI", 2), (429, "XIRR", -1), (430, "XNPV", 3), (431, "PRICEMAT", -1),
+            (432, "YIELDMAT", -1), (433, "INTRATE", -1), (434, "RECEIVED", -1), (435, "DISC", -1),
+            (436, "PRICEDISC", -1), (437, "YIELDDISC", -1), (438, "TBILLEQ", 3), (439, "TBILLPRICE", 3),
+            (440, "TBILLYIELD", 3), (441, "PRICE", -1), (442, "YIELD", -1), (443, "DOLLARDE", 2),
+            (444, "DOLLARFR", 2), (445, "NOMINAL", 2), (446, "EFFECT", 2), (447, "CUMPRINC", 6),
+            (448, "CUMIPMT", 6), (449, "EDATE", 2), (450, "EOMONTH", 2), (451, "YEARFRAC", -1),
+            (452, "COUPDAYBS", -1), (453, "COUPDAYS", -1), (454, "COUPDAYSNC", -1), (455, "COUPNCD", -1),
+            (456, "COUPNUM", -1), (457, "COUPPCD", -1), (458, "DURATION", -1), (459, "MDURATION", -1),
+            (460, "ODDLPRICE", -1), (461, "ODDLYIELD", -1), (462, "ODDFPRICE", -1), (463, "ODDFYIELD", -1),
+            (464, "RANDBETWEEN", 2), (465, "WEEKNUM", -1), (466, "AMORDEGRC", -1), (467, "AMORLINC", -1),
+            (469, "ACCRINT", -1), (470, "ACCRINTM", -1), (471, "WORKDAY", -1), (472, "NETWORKDAYS", -1),
+            (473, "GCD", -1), (474, "MULTINOMIAL", -1), (475, "LCM", -1), (476, "FVSCHEDULE", 2),
+            (480, "IFERROR", 2), (481, "COUNTIFS", -1), (482, "SUMIFS", -1), (483, "AVERAGEIF", -1),
+            (484, "AVERAGEIFS", -1),
         ]
         var table: [Int: (name: String, count: Int)] = [:]
         for (index, name, count) in list { table[index] = (name, count) }

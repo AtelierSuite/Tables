@@ -193,6 +193,34 @@ struct LegacyWorkbookTests {
         #expect(sheet[at("B2")].formula == "Rate+0.5")
     }
 
+    @Test("Binary function identifiers keep engineering, financial and conditional formulas live")
+    func extendedFunctions() throws {
+        let b1 = [UInt8(0x44)] + u16(0) + u16(0xC001)
+        let zero = [UInt8(0x1E)] + u16(0)
+        let even = b1 + [0x41] + u16(420)
+        let recover = b1 + zero + [0x06] + b1 + [0x41] + u16(480)
+        let sum = b1 + b1 + [0x17] + short(">3") + [0x42, 3] + u16(482)
+        let date = zero + [0x1E, 1, 0, 0x41] + u16(450)
+        let tokens = [even, recover, sum, date, b1 + [0x42, 1] + u16(0x8004)]
+        var extra: [UInt8] = []
+        for (i, expression) in tokens.enumerated() {
+            extra += formula(7, i, result: f64(99), expression)
+        }
+        var book = try XLSReader.workbook(from: book(extra: extra))
+        #expect(book.sheets[0][at("A8")].formula == "ISEVEN(B1)")
+        #expect(book.sheets[0][at("B8")].formula == "IFERROR(B1/0,B1)")
+        #expect(book.sheets[0][at("C8")].formula == #"SUMIFS(B1,B1,">3")"#)
+        #expect(book.sheets[0][at("D8")].formula == "EOMONTH(0,1)")
+        #expect(book.sheets[0][at("E8")].formula == nil)
+        #expect(book.sheets[0][at("E8")].value == .number(99))
+        book.sheets[0][at("B1")].value = .number(7)
+        book.recalculate()
+        let sheet = try XLSXReader.workbook(from: XLSXWriter.data(from: book)).sheets[0]
+        #expect(sheet[at("A8")].value == .boolean(false))
+        #expect(sheet[at("B8")].value == .number(7))
+        #expect(sheet[at("C8")].value == .number(7))
+    }
+
     @Test("Legacy array constants survive formula conversion and recalculation")
     func arrayConstants() throws {
         let array: [UInt8] = [0x60, 0, 0, 0, 0, 0, 0, 0]
