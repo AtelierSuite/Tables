@@ -564,6 +564,29 @@ struct NumbersWriterTests {
         (data.flatMap(UIImage.init(data:))?.cgImage).map { CGSize(width: $0.width, height: $0.height) }
     }
 
+    @Test("The Numbers thumbnail follows the first sheet after moving or deleting a sheet")
+    func firstSheetPreview() throws {
+        let address = CellAddress(row: 0, column: 0)
+        var first = Worksheet(name: "First"), second = Worksheet(name: "Second")
+        first[address] = Cell(value: .text("Original"))
+        second[address] = Cell(value: .text("Replacement"))
+        let data = try NumbersWriter.exportWorkbook(Workbook(sheets: [first, second]))
+        var entries = try ZipArchive.orderedEntries(in: data).filter { !NumbersPreview.names.contains($0.path) }
+        entries.append(("preview.jpg", try jpeg(width: 720, height: 552)))
+        let (book, source) = try NumbersReader.document(entries: entries, layout: .singleFile)
+        var edit = book
+        edit.moveSheet(book.sheets[1].id, to: 0)
+        let moved = try ZipArchive.entries(in: save(edit, source))
+        let preview = try #require(moved["preview.jpg"])
+        _ = edit.removeSheet(book.sheets[0].id)
+        let removed = try ZipArchive.entries(in: save(edit, source))
+        #expect(preview == removed["preview.jpg"])
+        var other = book
+        _ = other.removeSheet(book.sheets[1].id)
+        let original = try ZipArchive.entries(in: save(other, source))
+        #expect(preview != original["preview.jpg"])
+    }
+
     @Test("Saving a change draws the previews again, each at its size, keeping any that can't be drawn")
     func previews() throws {
         var document = NumbersDocumentBuilder()
