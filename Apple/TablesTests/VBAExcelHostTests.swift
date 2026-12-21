@@ -185,6 +185,33 @@ struct VBAExcelHostTests {
         #expect(cell(result, 0, "A1").value == .text("via code name"))
     }
 
+    @Test("Range fills follow relative references and remove duplicates using range-relative columns")
+    func fillsAndDuplicates() throws {
+        let (book, _) = try run("""
+        Sub Main()
+            Range("B1") = "Name": Range("C1") = "Value"
+            Range("B2") = "Pear": Range("C2") = 2
+            Range("B3") = "pear": Range("C3") = 2
+            Range("B4") = "Pear": Range("C4") = 5
+            Range("B1:C4").RemoveDuplicates Columns:=Array(1, 2), Header:=xlYes
+            Range("D2").Formula = "=C2*2"
+            Range("D2:D3").FillDown
+            Range("E2") = 2: Range("E3") = 4
+            Range("E2:E3").AutoFill Destination:=Range("E2:E5"), Type:=xlFillDefault
+            Range("E5:G5").FillRight
+            Range("F2:F5").FillUp
+            Range("E6") = 9: Range("C6:E6").FillLeft
+        End Sub
+        """)
+        #expect(cell(book, 0, "C3").value == .number(5))
+        #expect(cell(book, 0, "B4").value == .empty)
+        #expect(cell(book, 0, "D3").formula == "C3*2")
+        #expect(cell(book, 0, "D3").value == .number(10))
+        #expect(cell(book, 0, "F2").value == .number(8))
+        #expect(cell(book, 0, "G5").value == .number(8))
+        #expect(cell(book, 0, "C6").value == .number(9))
+    }
+
     @Test("Copy, clear, find, sort and whole-row insertion")
     func operations() throws {
         let (sorted, output) = try run("""

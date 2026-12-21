@@ -409,6 +409,30 @@ public final class VBARangeObject: VBAObject {
                 throw VBAError.notSupported("SpecialCells other than xlCellTypeLastCell")
             }
             return .object(make(CellRange(Self.usedRange(of: try host.sheet(sheetID)).end)))
+        case "removeduplicates":
+            try removeDuplicates(arguments, in: interpreter)
+            return .empty
+        case "filldown", "fillup", "fillright", "fillleft":
+            let box = covered(in: try host.sheet(sheetID))
+            var source = box
+            switch name.lowercased() {
+            case "filldown": source.end.row = box.start.row
+            case "fillup": source.start.row = box.end.row
+            case "fillright": source.end.column = box.start.column
+            default: source.start.column = box.end.column
+            }
+            try fill(from: source, to: box, copy: true)
+            return .boolean(true)
+        case "autofill":
+            guard case .object(let object) = try arguments.required(0, "Destination"),
+                  let target = object as? VBARangeObject, target.sheetID == sheetID else {
+                throw VBAError(number: 1004, "Invalid AutoFill destination")
+            }
+            let kind = try arguments.integer(1, "Type", in: interpreter) ?? 0
+            guard kind == 0 || kind == 1 else { throw VBAError.notSupported("AutoFill type") }
+            let sheet = try host.sheet(sheetID)
+            try fill(from: covered(in: sheet), to: target.covered(in: sheet), copy: kind == 1)
+            return .empty
         case "sort":
             try sort(arguments, in: interpreter)
             return .empty
@@ -416,7 +440,7 @@ public final class VBARangeObject: VBAObject {
             host.refreshIfStale()
             return .empty
         case "formular1c1", "formular1c1local", "formulaarray", "autofilter", "advancedfilter",
-             "removeduplicates", "texttocolumns", "filldown", "fillright", "autofill", "comment", "addcomment",
+             "texttocolumns", "comment", "addcomment",
              "hyperlinks", "validation", "formatconditions", "name", "next", "previous":
             throw VBAError.notSupported("Range.\(name)")
         default:
@@ -732,6 +756,61 @@ public final class VBARangeObject: VBAObject {
             if matched, !cell.isBlank { return .object(make(CellRange(address))) }
         }
         return .nothing
+    }
+
+    private func removeDuplicates(_ arguments: VBAArguments, in interpreter: VBAInterpreter) throws {
+        let value = try interpreter.letValue(arguments.required(0, "Columns"))
+        let keys: [VBAValue]
+        if case .array(let array) = value { keys = array.elements } else { keys = [value] }
+        let header = try arguments.integer(1, "Header", in: interpreter) ?? 2
+        host.refreshIfStale()
+        let sheet = try host.sheet(sheetID)
+        let area = covered(in: sheet)
+        let columns = try keys.map { try $0.asInteger() }
+        guard !columns.isEmpty, columns.allSatisfy({ (1...area.columnRange.count).contains($0) }),
+              (0...2).contains(header) else { throw VBAError(number: 1004, "Invalid RemoveDuplicates arguments") }
+        let hasHeader = header == 1 || (header == 0 && sheet.looksLikeHeader(firstRowOf: area))
+        do {
+            try host.modifySheet(sheetID) { sheet in
+                _ = try sheet.removeDuplicates(in: area, comparing: columns.map { area.start.column + $0 - 1 }, hasHeader: hasHeader)
+            }
+        } catch { throw VBAError(number: 1004, "RemoveDuplicates method of Range class failed") }
+    }
+
+    private func fill(from source: CellRange, to target: CellRange, copy: Bool) throws {
+        if source == target { return }
+        let failure = VBAError(number: 1004, "Invalid fill range")
+        guard target.contains(source),
+              (source.columnRange == target.columnRange && (source.start.row == target.start.row || source.end.row == target.end.row))
+                || (source.rowRange == target.rowRange && (source.start.column == target.start.column || source.end.column == target.end.column))
+        else { throw failure }
+        let original = try host.sheet(sheetID)
+        guard !original.mergedRanges.contains(where: { $0.intersects(target) }), !original.hasArrayFormula(reaching: target)
+        else { throw failure }
+        try host.modifySheet(sheetID, extent: try checked(target)) { sheet in
+            if !copy {
+                sheet.rowCount = max(sheet.rowCount, target.end.row + 1)
+                sheet.columnCount = max(sheet.columnCount, target.end.column + 1)
+                _ = sheet.autoFill(from: source, to: target)
+                return
+            }
+            func origin(_ index: Int, _ span: ClosedRange<Int>) -> Int {
+                let delta = (index - span.lowerBound) % span.count
+                return span.lowerBound + (delta < 0 ? delta + span.count : delta)
+            }
+            target.forEachAddress { address in
+                guard !source.contains(address) else { return }
+                let from = CellAddress(row: origin(address.row, source.rowRange), column: origin(address.column, source.columnRange))
+                var cell = original[from]
+                if let formula = cell.formula {
+                    cell.formula = FormulaReferenceShifter.translated(formula, rowDelta: address.row - from.row,
+                                                                       columnDelta: address.column - from.column)
+                    cell.savedResultInputs = nil
+                }
+                sheet[address] = cell
+            }
+        }
+        host.noteFormulaWritten()
     }
 
     private func sort(_ arguments: VBAArguments, in interpreter: VBAInterpreter) throws {

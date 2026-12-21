@@ -384,6 +384,7 @@ public enum VBAExcelConstants {
         "xlcalculationmanual": -4135, "xlcalculationautomatic": -4105, "xlcalculationsemiautomatic": 2,
         "xlgeneral": 1, "xlleft": -4131, "xlcenter": -4108, "xlright": -4152, "xljustify": -4130,
         "xltop": -4160, "xlbottom": -4107, "xlnone": -4142, "xlautomatic": -4105,
+        "xlfilldefault": 0, "xlfillcopy": 1,
         "xlascending": 1, "xldescending": 2, "xlyes": 1, "xlno": 2, "xlguess": 0,
         "xlpasteall": -4104, "xlpastevalues": -4163, "xlpasteformats": -4122, "xlpasteformulas": -4123,
         "xlpastevaluesandnumberformats": 12, "xlpasteformulasandnumberformats": 11,

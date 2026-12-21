@@ -172,7 +172,7 @@ extension Worksheet {
     }
 
     /// Whether a legacy array formula's block, wherever it starts, covers any of `range`.
-    func hasArrayFormula(reaching range: CellRange) -> Bool {
+    public func hasArrayFormula(reaching range: CellRange) -> Bool {
         cells.contains { address, cell in
             guard let extent = cell.arrayExtent else { return false }
             return CellRange(
