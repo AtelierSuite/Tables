@@ -222,6 +222,7 @@ extension Bridge {
         let column = min(max(wanted ?? session.selectedAddress.column, box.start.column), box.end.column)
         let (values, hasBlanks) = sheet.filterValues(forColumn: column, at: session.selectedAddress)
         var info: [String: Any] = [
+            "valuesOnly": session.document.isNumbers,
             "range": range(box), "column": column, "letter": CellAddress.columnName(column),
             "values": Array(values.prefix(2000)), "more": max(values.count - 2000, 0), "hasBlanks": hasBlanks,
         ]
@@ -388,7 +389,9 @@ extension WebSession {
 
     // MARK: - Sorting and filtering
 
-    var allowsFiltering: Bool { !document.isNumbers && !formatting.isEmpty }
+    var allowsFiltering: Bool {
+        !formatting.isEmpty && (!document.isNumbers || document.numbersEditingSource?.tables[activeSheet.id]?.allowsQuickFilters == true)
+    }
 
     var dataRange: (range: CellRange, hasHeader: Bool) {
         workbook.dataRange(for: selection, onSheetAt: activeIndex)
@@ -434,7 +437,11 @@ extension WebSession {
         guard allowsFiltering else { return }
         let index = activeIndex
         let range = dataRange.range
-        filterEdit { $0.sheets[index].toggleFilter(in: range) }
+        if let table = document.numbersEditingSource?.tables[activeSheet.id] {
+            filterEdit { table.toggleQuickFilter(in: &$0.sheets[index]) }
+        } else {
+            filterEdit { $0.sheets[index].toggleFilter(in: range) }
+        }
     }
 
     func setFilter(_ criterion: AutoFilter.Criterion?, forColumn column: Int) {

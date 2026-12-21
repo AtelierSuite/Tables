@@ -295,7 +295,7 @@ export async function showFilter(app) {
       <div class="app__tool-stack">
         <div class="ds-form">
           ${html.row(t("Filter.Column"), html.popup("column", t("Filter.Column"), columns, info.column))}
-          ${html.row(t("Filter.Condition.Kind"), html.popup("kind", t("Filter.Condition"), [["", t("Filter.Values")], ...FILTER_CONDITIONS.map(([id, key]) => [id, t(`Filter.Condition.${key}`)])]))}
+          ${html.row(t("Filter.Condition.Kind"), html.popup("kind", t("Filter.Condition"), [["", t("Filter.Values")], ...(info.valuesOnly ? [] : FILTER_CONDITIONS).map(([id, key]) => [id, t(`Filter.Condition.${key}`)])]))}
           <span class="ds-form__label" data-value-row>${escapeHTML(t("Filter.Condition.Value"))}</span>
           <span class="ds-form__control" data-value-row>${html.input("value", t("Filter.Condition.Value"))}</span>
           <span class="ds-form__label" data-join>${escapeHTML(t("Filter.Condition.Join"))}</span>

@@ -281,11 +281,14 @@ public sealed partial class MainWindow
         if (blanks != null) blanks.Click += LeaveCondition;
         all.Click += LeaveCondition;
         ShowConditionValue();
-        rows.Add(kind);
-        rows.Add(conditionValue);
-        rows.Add(join);
-        rows.Add(secondKind);
-        rows.Add(secondValue);
+        if (!Flag(info, "valuesOnly"))
+        {
+            rows.Add(kind);
+            rows.Add(conditionValue);
+            rows.Add(join);
+            rows.Add(secondKind);
+            rows.Add(secondValue);
+        }
 
         var title = $"{Heading("Filter.Show")} ({Text(info, "letter")})";
         bool ValidatePair()

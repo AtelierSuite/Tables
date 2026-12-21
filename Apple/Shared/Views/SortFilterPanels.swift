@@ -308,8 +308,10 @@ struct FilterPanel: View {
                 let column = column(in: filter)
                 columnSection(column, in: filter)
                 valuesSection(column)
-                conditionSection(column)
-                colorSection(column, in: filter)
+                if !state.isNumbersDocument {
+                    conditionSection(column)
+                    colorSection(column, in: filter)
+                }
                 Section {
                     Button("Filter.ClearColumn") { state.setFilter(nil, forColumn: column, in: &workbook) }
                         .disabled(sheet.filterCriterion(forColumn: column, at: state.selectedAddress) == nil)
@@ -348,7 +350,8 @@ struct FilterPanel: View {
     }
 
     private func sort(_ column: Int, ascending: Bool, in filter: AutoFilter) {
-        state.sort(filter.range, by: [SortKey(column: column, isAscending: ascending)], hasHeader: true, in: &workbook)
+        let hasHeader = !state.isNumbersDocument || (sheet.tableEdges?.headerRows ?? 0) > 0
+        state.sort(filter.range, by: [SortKey(column: column, isAscending: ascending)], hasHeader: hasHeader, in: &workbook)
     }
 
     // MARK: Values

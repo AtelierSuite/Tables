@@ -114,7 +114,7 @@ final class WebSession {
         undoStack.append(before)
         if undoStack.count > Self.undoLimit { undoStack.removeFirst() }
         redoStack.removeAll()
-        markChanged(layout: layout)
+        markChanged(layout: layout || previous.sheets.map(\.hiddenRows) != workbook.sheets.map(\.hiddenRows))
     }
 
     func markChanged(layout: Bool) {

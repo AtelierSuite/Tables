@@ -5,7 +5,12 @@ import TablesEngine
 extension EditorState {
     /// Whether the document keeps a filter: a workbook does, delimited text
     /// and a Numbers document do not.
-    var allowsFiltering: Bool { !isNumbersDocument && !formatting.isEmpty }
+    var allowsFiltering: Bool {
+        guard !formatting.isEmpty else { return false }
+        guard isNumbersDocument else { return true }
+        guard let source = numbersSource, let id = activeSheetID ?? source.imported.sheets.first?.id else { return false }
+        return source.tables[id]?.allowsQuickFilters == true
+    }
 
     /// The range a sort or a new filter would take from the selection, and
     /// whether its first row is a header.
@@ -70,7 +75,11 @@ extension EditorState {
         guard allowsFiltering else { return }
         let index = activeIndex(in: workbook)
         let range = dataRange(in: workbook).range
-        workbook.sheets[index].toggleFilter(in: range)
+        if let table = numbersSource?.tables[workbook.sheets[index].id] {
+            table.toggleQuickFilter(in: &workbook.sheets[index])
+        } else {
+            workbook.sheets[index].toggleFilter(in: range)
+        }
         if let active = workbook.sheets[index].filter(at: selectedAddress)?.range {
             filterColumn = min(max(selectedAddress.column, active.start.column), active.end.column)
         } else {
