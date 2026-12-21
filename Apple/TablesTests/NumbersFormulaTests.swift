@@ -335,6 +335,34 @@ struct NumbersFormulaSavingTests {
         }
     }
 
+    @Test("A selector change rewrites the resolved inputs even when the formula stays the same")
+    func dynamicRecords() throws {
+        var data = try document()
+        for row in 1...2 {
+            var (book, source) = try NumbersReader.document(from: data)
+            for (name, text) in [("B1", "A\(row)"), ("B2", String(row - 1)),
+                                 ("C1", "=INDIRECT(B1)"), ("C2", "=OFFSET(A1,B2,0)")] {
+                let address = CellAddress(a1: name)!
+                book.sheets[1][address] = CellInputParser.cell(from: text, replacing: book.sheets[1][address])
+            }
+            book.recalculate()
+            data = try save(book, source)
+            let document = try NumbersReader.document(from: data)
+            let archive = document.source.archive
+            let id = try #require(archive.identifiers(ofType: NumbersReader.ObjectType.formulaOwnerDependencies)
+                .first { MergeOwners.UUID(archive[$0]?.message.message(1)) == rates })
+            let records = try #require(archive[id]?.message.message(4)).messages(1)
+            #expect(records.count == 2)
+            for record in records {
+                let edges = try #require(record.message(6))
+                let inputs = zip(edges.uints(1), edges.uints(2)).map { CellAddress(row: Int($0), column: Int($1)).a1 }
+                #expect(inputs.contains("A\(row)"))
+                #expect(inputs.contains(record.int(2) == 0 ? "B1" : "B2"))
+                if row == 2 && record.int(2) == 0 { #expect(!inputs.contains("A1")) }
+            }
+        }
+    }
+
     @Test("Numbers formulas Tables can read come in as formulas, and work out again")
     func readsFormulas() throws {
         var (workbook, source) = try NumbersReader.document(from: document())
@@ -434,8 +462,8 @@ struct NumbersFormulaSavingTests {
         let before = try #require(source.tables[workbook.sheets[0].id]?.storage[CellAddress(a1: "C1")!])
         workbook.sheets[0][CellAddress(a1: "A1")!] = Cell(value: .number(10))
         workbook.recalculate()
-        let (_, saved) = try NumbersReader.document(from: save(workbook, source))
-        let after = try #require(saved.tables.values.first { $0.rowCount == 2 }?.storage[CellAddress(a1: "C1")!])
+        let (reread, saved) = try NumbersReader.document(from: save(workbook, source))
+        let after = try #require(saved.tables[reread.sheets[0].id]?.storage[CellAddress(a1: "C1")!])
         let old = try #require(NumbersCellStorage(before)), new = try #require(NumbersCellStorage(after))
         #expect(new.formulaKey == old.formulaKey)
         #expect(new.field(NumbersCellStorage.Field.decimal) == NumbersCellStorage.decimal128(12))

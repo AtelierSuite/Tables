@@ -62,6 +62,13 @@ public final class CalculationEngine: FormulaContext {
         self.init(workbook: workbook, hints: Self.storedSpills(of: workbook))
     }
 
+    func resolvedReference(_ node: FormulaNode, sheetIndex: Int, at address: CellAddress) -> FormulaReference? {
+        let previous = activeSheetIndex
+        activeSheetIndex = sheetIndex
+        defer { activeSheetIndex = previous }
+        return FormulaEvaluator(context: self, currentAddress: address).reference(node)
+    }
+
     private static func storedSpills(of workbook: Workbook) -> SpillMap {
         var map: SpillMap = [:]
         for (index, sheet) in workbook.sheets.enumerated() where !sheet.spills.isEmpty {

@@ -121,7 +121,9 @@ public enum NumbersWriter {
 
         var patch = Patch(archive: source.archive)
         let sheetNames = NumbersSource.sheetNames(of: workbook, tables: source.tables)
-        for sheet in workbook.sheets {
+        let hasEdits = workbook.sheets != source.imported.sheets
+        let calculator = CalculationEngine(workbook: workbook)
+        for (index, sheet) in workbook.sheets.enumerated() {
             guard let table = source.tables[sheet.id], let imported = source.imported[sheet.id] else { continue }
             if sheet.name != imported.name, let identifier = table.sheetIdentifier, var numbersSheet = patch[identifier] {
                 numbersSheet.set(1, bytes: Array(sheet.name.utf8))
@@ -129,8 +131,11 @@ public enum NumbersWriter {
             }
             var renamedBack = sheet
             renamedBack.name = imported.name
+            if hasEdits {
+                try patch.updateFormulaRecords(
+                    index: index, from: imported, table: table, workbook: workbook, source: source, calculator: calculator)
+            }
             guard renamedBack != imported else { continue }
-            try patch.updateFormulaRecords(in: sheet, from: imported, table: table, workbook: workbook, source: source)
             try TableWriter(sheet: sheet, imported: imported, table: table, sheetNames: sheetNames).write(into: &patch)
         }
         try writeCanvases(of: workbook, source: source, into: &patch)
@@ -278,12 +283,16 @@ private struct Patch {
     }
 
     private func formulaEdges(
-        _ formula: String, in sheet: Worksheet, workbook: Workbook, owners: [Worksheet.ID: UInt64]
-    ) throws -> ProtobufMessage {
-        var edges = ProtobufMessage()
-        var local: [CellAddress] = []
-        var remote: [(UInt64, CellAddress)] = []
-        var seen = Set<CalculationMemo.Place>()
+        _ formula: String, at address: CellAddress, sheetIndex: Int, workbook: Workbook,
+        owners: [Worksheet.ID: UInt64], calculator: CalculationEngine
+    ) throws -> [UInt8] {
+        let sheet = workbook.sheets[sheetIndex]
+        var edges: [UInt8] = []
+        var seen: [UInt64: UInt64] = [:]
+        func append(_ field: UInt8, _ value: UInt64) {
+            edges.append(field << 3)
+            ProtobufMessage.appendVarint(value, to: &edges)
+        }
         guard let root = try? FormulaParser.parseSyntax(formula) else { throw NumbersEditPolicy.Violation.formula }
         var pending = [root]
         while let syntax = pending.popLast() {
@@ -296,6 +305,16 @@ private struct Patch {
             case .range(let target, let start, let end):
                 name = target
                 range = CellRange(start: start, end: end).normalized
+            case .call, .binary(":", _, _):
+                if case .call(let function, _) = syntax.node, !["OFFSET", "INDIRECT"].contains(function.uppercased()) {
+                    pending.append(contentsOf: syntax.children.reversed())
+                    continue
+                }
+                pending.append(contentsOf: syntax.children.reversed())
+                guard let resolved = calculator.resolvedReference(syntax.node, sheetIndex: sheetIndex, at: address)
+                else { continue }
+                name = resolved.sheet
+                range = resolved.range
             default:
                 pending.append(contentsOf: syntax.children.reversed())
                 continue
@@ -315,28 +334,48 @@ private struct Patch {
             range.end.row = min(range.end.row, target.rowCount - 1)
             range.end.column = min(range.end.column, target.columnCount - 1)
             guard range.start.row <= range.end.row, range.start.column <= range.end.column else { continue }
-            guard range.cellCount <= 1_048_576 - seen.count else { throw NumbersEditPolicy.Violation.formula }
             let owner = owners[target.id]
             guard target.id == sheet.id || owner != nil else { throw NumbersEditPolicy.Violation.formula }
-            range.forEachAddress { address in
-                guard seen.insert(.init(sheet: index, address: address)).inserted else { return }
-                if let owner, target.id != sheet.id { remote.append((owner, address)) }
-                else { local.append(address) }
+            // One bit per input in a 64-row block, including overlapping ranges.
+            for column in range.columnRange {
+                let prefix = UInt64(index) << 32 | UInt64(column) << 16
+                for row in range.rowRange {
+                    let key = prefix | UInt64(row >> 6)
+                    let mask = UInt64(1) << (row & 63)
+                    if seen[key, default: 0] & mask != 0 { continue }
+                    seen[key, default: 0] |= mask
+                    guard edges.count < 64 * 1024 * 1024 else { throw NumbersEditPolicy.Violation.formula }
+                    if let owner, target.id != sheet.id {
+                        append(3, UInt64(row))
+                        append(4, UInt64(column))
+                        append(5, owner)
+                    } else {
+                        append(1, UInt64(row))
+                        append(2, UInt64(column))
+                    }
+                }
             }
         }
-        edges.set(1, local.map { .varint(UInt64($0.row)) })
-        edges.set(2, local.map { .varint(UInt64($0.column)) })
-        edges.set(3, remote.map { .varint(UInt64($0.1.row)) })
-        edges.set(4, remote.map { .varint(UInt64($0.1.column)) })
-        edges.set(5, remote.map { .varint($0.0) })
         return edges
     }
 
     mutating func updateFormulaRecords(
-        in sheet: Worksheet, from imported: Worksheet, table: NumbersSource.Table, workbook: Workbook, source: NumbersSource
+        index: Int, from imported: Worksheet, table: NumbersSource.Table, workbook: Workbook,
+        source: NumbersSource, calculator: CalculationEngine
     ) throws {
         guard let uuid = table.uuid else { return }
-        let changed = Set(sheet.cells.keys).union(imported.cells.keys).filter { sheet[$0].formula != imported[$0].formula }
+        let sheet = workbook.sheets[index]
+        var changed = Set<CellAddress>()
+        for (address, cell) in sheet.cells {
+            guard let formula = cell.formula else { continue }
+            if formula != imported[address].formula || formula.uppercased().contains("OFFSET")
+                || formula.uppercased().contains("INDIRECT") {
+                changed.insert(address)
+            }
+        }
+        for (address, cell) in imported.cells where cell.formula != nil && sheet[address].formula == nil {
+            changed.insert(address)
+        }
         guard !changed.isEmpty else { return }
         let identifiers = archive.identifiers(ofType: NumbersReader.ObjectType.formulaOwnerDependencies)
         var ownerIDs: [MergeOwners.UUID: UInt64] = [:]
@@ -355,7 +394,8 @@ private struct Patch {
                 record.set(1, uint: UInt64(address.column))
                 record.set(2, uint: UInt64(address.row))
                 if let formula = sheet[address].formula {
-                    record.set(6, message: try formulaEdges(formula, in: sheet, workbook: workbook, owners: owners))
+                    record.set(6, bytes: try formulaEdges(
+                        formula, at: address, sheetIndex: index, workbook: workbook, owners: owners, calculator: calculator))
                 }
                 return record
             }
