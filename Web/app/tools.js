@@ -1293,6 +1293,10 @@ export async function showNumbersChart(app) {
   });
   const canvas = form.querySelector("canvas");
   const selected = () => charts[field("chart").selectedIndex];
+  const layout = document.createElement("div");
+  layout.className = "ds-form";
+  canvas.after(layout);
+  const dimensions = () => Array.from(layout.querySelectorAll("input"));
   function render() {
     const plot = selected().preview;
     canvas.hidden = !plot;
@@ -1309,18 +1313,30 @@ export async function showNumbersChart(app) {
     field("title").value = item.title;
     field("alt").value = item.alt;
     field("legend").checked = item.legend;
+    layout.innerHTML = (item.frame ? (item.canResize ? ["x", "y", "width", "height"] : ["x", "y"]) : []).map(key => {
+      const label = t("Chart.Frame." + key[0].toUpperCase() + key.slice(1));
+      return html.row(label, html.input(key, label, String(item.frame[key]), 'type="number" step="any" required'));
+    }).join("");
+    for (const input of dimensions()) input.disabled = !item.editable;
     for (const name of ["title", "legend", "alt"]) field(name).disabled = !item.editable;
     form.querySelector('[type="submit"]').disabled = !item.editable;
     render();
   }
   field("chart").addEventListener("change", load);
-  for (const key of ["title", "legend", "alt"]) field(key).addEventListener("input", () => {
-    field("chart").disabled = field("title").value !== selected().title || field("alt").value !== selected().alt || field("legend").checked !== selected().legend;
+  form.addEventListener("input", event => {
+    if (event.target === field("chart")) return;
+    const item = selected();
+    field("chart").disabled = field("title").value !== item.title || field("alt").value !== item.alt ||
+      field("legend").checked !== item.legend || dimensions().some(input => input.valueAsNumber !== item.frame[input.name]);
+    form.querySelector('[type="submit"]').disabled = !item.editable || dimensions().some(input =>
+      !Number.isFinite(input.valueAsNumber) || (["width", "height"].includes(input.name) && input.valueAsNumber <= 0));
     render();
   });
   load();
   form.addEventListener("submit", () => {
     const args = { chart: selected().id, title: field("title").value, legend: field("legend").checked, alt: field("alt").value };
+    if (!form.reportValidity()) return;
+    if (selected().frame) args.frame = Object.fromEntries(dimensions().map(input => [input.name, input.valueAsNumber]));
     app.engine.call("updateNumbersChart", args).then(close, fail(app));
   });
 }

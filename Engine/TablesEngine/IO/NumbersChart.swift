@@ -1,12 +1,37 @@
 import Foundation
 
 public struct NumbersChart: Identifiable, Hashable, Sendable {
+    public struct Frame: Hashable, Sendable {
+        public var x: Float
+        public var y: Float
+        public var width: Float
+        public var height: Float
+        public let canResize: Bool
+
+        public var isValid: Bool {
+            x.isFinite && y.isFinite && width.isFinite && height.isFinite && width > 0 && height > 0
+        }
+
+        init?(_ drawable: ProtobufMessage) {
+            guard let geometry = drawable.message(1), let position = geometry.message(1), let size = geometry.message(2),
+                  let x = position.float(1), let y = position.float(2),
+                  let width = size.float(1), let height = size.float(2) else { return nil }
+            self.x = x
+            self.y = y
+            self.width = width
+            self.height = height
+            canResize = !drawable.bool(7)
+            guard isValid else { return nil }
+        }
+    }
+
     public let id: UInt64
     let settingsID: UInt64
     public let isEditable: Bool
     public var title: String
     public var showsLegend: Bool
     public var altText: String
+    public var frame: Frame?
     private let plot: Chart?
 
     public var preview: Chart? {
@@ -41,7 +66,7 @@ public struct NumbersChart: Identifiable, Hashable, Sendable {
                 let item = NumbersChart(
                     id: id, settingsID: settingsID, isEditable: editable,
                     title: options.bool(21) ? options.string(23) ?? "" : "",
-                    showsLegend: options.bool(20), altText: drawable.string(8) ?? "", plot: plot)
+                    showsLegend: options.bool(20), altText: drawable.string(8) ?? "", frame: Frame(drawable), plot: plot)
                 book.sheets[index].numbersCharts.append(item)
             }
         }
@@ -55,6 +80,12 @@ public struct NumbersChart: Identifiable, Hashable, Sendable {
             allowed.title = item.title
             allowed.showsLegend = item.showsLegend
             allowed.altText = item.altText
+            if item.frame != old.frame {
+                guard let frame = item.frame, let original = old.frame, frame.isValid,
+                      frame.canResize == original.canResize,
+                      original.canResize || (frame.width == original.width && frame.height == original.height) else { return false }
+                allowed.frame = frame
+            }
             if allowed != item { return false }
         }
         return true

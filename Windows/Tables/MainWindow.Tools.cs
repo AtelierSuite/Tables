@@ -76,6 +76,12 @@ public sealed partial class MainWindow
         var legend = new CheckBox { Content = Loc.T("Chart.Legend") };
         var alt = new TextBox { Header = Loc.T("Object.AltText"), TextWrapping = TextWrapping.Wrap, AcceptsReturn = true };
         var summary = Note("");
+        var dimensions = new[] { "x", "y", "width", "height" }.ToDictionary(key => key, key => new NumberBox
+        {
+            Header = Loc.T("Chart.Frame." + char.ToUpperInvariant(key[0]) + key[1..]),
+            Minimum = key is "width" or "height" ? double.Epsilon : double.MinValue,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
+        });
         var canvas = new Microsoft.Graphics.Canvas.UI.Xaml.CanvasControl { Height = 210 };
         Sheet.LineChart? plot = null;
         canvas.Draw += (_, args) => plot?.Draw(args.DrawingSession, new Windows.Foundation.Rect(0, 0, canvas.ActualWidth, canvas.ActualHeight), 1);
@@ -87,6 +93,14 @@ public sealed partial class MainWindow
             legend.IsChecked = Flag(item, "legend");
             alt.Text = Text(item, "alt");
             title.IsEnabled = legend.IsEnabled = alt.IsEnabled = Flag(item, "editable");
+            foreach (var (key, box) in dimensions)
+            {
+                var show = item.TryGetProperty("frame", out var frame) && (key is "x" or "y" || Flag(item, "canResize"));
+                box.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                box.IsEnabled = show && title.IsEnabled;
+                if (show) box.Value = frame.GetProperty(key).GetDouble();
+            }
+            CheckDraft();
             var hasPreview = item.TryGetProperty("preview", out var preview);
             plot = hasPreview && Sheet.LineChart.Supports(preview) ? new Sheet.LineChart(preview) : null;
             canvas.Visibility = plot == null ? Visibility.Collapsed : Visibility.Visible;
@@ -101,21 +115,31 @@ public sealed partial class MainWindow
         {
             if (picker.SelectedIndex < 0) return;
             var item = charts[picker.SelectedIndex];
-            picker.IsEnabled = title.Text == Text(item, "title") && alt.Text == Text(item, "alt") && legend.IsChecked == Flag(item, "legend");
+            picker.IsEnabled = title.Text == Text(item, "title") && alt.Text == Text(item, "alt")
+                && legend.IsChecked == Flag(item, "legend") && (!item.TryGetProperty("frame", out var frame)
+                    || dimensions.All(pair => !pair.Value.IsEnabled || pair.Value.Value == frame.GetProperty(pair.Key).GetDouble()));
         }
+        foreach (var box in dimensions.Values) box.ValueChanged += (_, _) => CheckDraft();
         title.TextChanged += (_, _) => CheckDraft();
         alt.TextChanged += (_, _) => CheckDraft();
         legend.Checked += (_, _) => CheckDraft();
         legend.Unchecked += (_, _) => CheckDraft();
         picker.SelectedIndex = 0;
-        var result = await Ask(Heading("Chart.Menu.Edit"), new ScrollViewer { Content = Form(picker, canvas, summary, title, legend, alt), MaxHeight = 460 }, Loc.T("Common.OK"));
+        var panel = Form(picker, canvas, summary, title, legend, alt);
+        foreach (var box in dimensions.Values) panel.Children.Add(box);
+        var result = await Ask(Heading("Chart.Menu.Edit"), new ScrollViewer { Content = panel, MaxHeight = 460 }, Loc.T("Common.OK"));
         canvas.RemoveFromVisualTree();
         if (result != ContentDialogResult.Primary || picker.SelectedIndex < 0 || !title.IsEnabled) return;
-        await Try("updateNumbersChart", new JsonObject
+        var update = new JsonObject
         {
             ["chart"] = Text(charts[picker.SelectedIndex], "id"), ["title"] = title.Text,
             ["legend"] = legend.IsChecked == true, ["alt"] = alt.Text,
-        });
+        };
+        var placement = new JsonObject();
+        foreach (var (key, box) in dimensions)
+            if (box.IsEnabled && double.IsFinite(box.Value)) placement[key] = box.Value;
+        if (placement.Count > 0) update["frame"] = placement;
+        await Try("updateNumbersChart", update);
     }
 
     async Task EditLineChart(string id)

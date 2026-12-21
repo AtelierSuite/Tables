@@ -296,12 +296,29 @@ private struct Patch {
                 settings.set(10000, message: options)
                 try change(old.settingsID, to: settings)
             }
-            if chart.altText != old.altText {
+            if chart.altText != old.altText || chart.frame != old.frame {
                 guard var record = self[old.id], var drawable = record.message(1) else {
                     throw NumbersEditPolicy.Violation.structure
                 }
-                if chart.altText.isEmpty { drawable.set(8, []) }
-                else { drawable.set(8, bytes: Array(chart.altText.utf8)) }
+                if chart.altText != old.altText {
+                    if chart.altText.isEmpty { drawable.set(8, []) }
+                    else { drawable.set(8, bytes: Array(chart.altText.utf8)) }
+                }
+                if let frame = chart.frame, let before = old.frame, frame != before {
+                    guard var geometry = drawable.message(1), var position = geometry.message(1),
+                          var size = geometry.message(2) else { throw NumbersEditPolicy.Violation.structure }
+                    if frame.x != before.x || frame.y != before.y {
+                        position.set(1, float: frame.x)
+                        position.set(2, float: frame.y)
+                        geometry.set(1, message: position)
+                    }
+                    if frame.width != before.width || frame.height != before.height {
+                        size.set(1, float: frame.width)
+                        size.set(2, float: frame.height)
+                        geometry.set(2, message: size)
+                    }
+                    drawable.set(1, message: geometry)
+                }
                 record.set(1, message: drawable)
                 try change(old.id, to: record)
             }

@@ -582,6 +582,14 @@ private struct NumbersChartForm: View {
                     }
                     TextField("Chart.Title.Placeholder", text: $item.title)
                     Toggle("Chart.Legend", isOn: $item.showsLegend)
+                    if let frame = Binding($item.frame) {
+                        TextField("Chart.Frame.X", value: frame.x, format: .number)
+                        TextField("Chart.Frame.Y", value: frame.y, format: .number)
+                        if frame.wrappedValue.canResize {
+                            TextField("Chart.Frame.Width", value: frame.width, format: .number)
+                            TextField("Chart.Frame.Height", value: frame.height, format: .number)
+                        }
+                    }
                     TextField("Chart.AltText.Placeholder", text: $item.altText, axis: .vertical)
                         .lineLimit(2...5)
                 } header: {

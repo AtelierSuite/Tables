@@ -13,6 +13,11 @@ extension Bridge {
                     "id": String(chart.id), "title": chart.title, "legend": chart.showsLegend,
                     "alt": chart.altText, "editable": chart.isEditable
                 ]
+                if let frame = chart.frame {
+                    item["frame"] = ["x": Double(frame.x), "y": Double(frame.y),
+                                     "width": Double(frame.width), "height": Double(frame.height)]
+                    item["canResize"] = frame.canResize
+                }
                 if let preview = chart.preview { item["preview"] = charts(of: sheet, plots: [preview]).first }
                 return item
             }
@@ -27,6 +32,23 @@ extension Bridge {
             if let title = r["title"] as? String { chart.title = title }
             if let legend = r["legend"] as? Bool { chart.showsLegend = legend }
             if let alt = r["alt"] as? String { chart.altText = alt }
+            if let raw = r["frame"] {
+                guard let values = raw as? [String: Any], var frame = chart.frame else {
+                    throw NumbersEditPolicy.Violation.structure
+                }
+                for (key, value) in values {
+                    guard let n = number(value) else { throw NumbersEditPolicy.Violation.structure }
+                    switch key {
+                    case "x": frame.x = Float(n)
+                    case "y": frame.y = Float(n)
+                    case "width" where frame.canResize: frame.width = Float(n)
+                    case "height" where frame.canResize: frame.height = Float(n)
+                    default: throw NumbersEditPolicy.Violation.structure
+                    }
+                }
+                guard frame.isValid else { throw NumbersEditPolicy.Violation.structure }
+                chart.frame = frame
+            }
             session.change { session.workbook.sheets[sheet].numbersCharts[index] = chart }
         case "charts":
             let sheet = (r["id"] as? String).flatMap(UUID.init(uuidString:)).flatMap { session.workbook[$0] } ?? session.activeSheet

@@ -55,11 +55,21 @@ struct NumbersWriterTests {
         }
         var page = sheet.message
         var additions: [(UInt64, Int, ProtobufMessage)] = []
-        for id: UInt64 in [54_000_001, 54_000_003] {
+        for id: UInt64 in [54_000_001, 54_000_003, 54_000_005] {
             var record = ProtobufMessage(), drawable = ProtobufMessage(), chart = ProtobufMessage()
             var settings = ProtobufMessage(), options = ProtobufMessage()
             drawable.set(2, message: reference(sheetID))
             drawable.set(5, bool: id == 54_000_003)
+            drawable.set(7, bool: id == 54_000_005)
+            var geometry = ProtobufMessage(), position = ProtobufMessage(), size = ProtobufMessage()
+            position.set(1, float: 20)
+            position.set(2, float: 30)
+            size.set(1, float: 300)
+            size.set(2, float: 150)
+            geometry.set(1, message: position)
+            geometry.set(2, message: size)
+            geometry.set(4, float: 0.25)
+            drawable.set(1, message: geometry)
             record.set(1, message: drawable)
             chart.set(1, uint: 1)
             chart.set(10, message: reference(id + 1))
@@ -74,7 +84,22 @@ struct NumbersWriterTests {
         }
         entries[index].data = source.archive.data(for: sheet.path, changing: [sheetID: page], adding: additions)
         var (book, original) = try NumbersReader.document(entries: entries, layout: .singleFile)
-        try #require(book.sheets[0].numbersCharts.count == 2)
+        try #require(book.sheets[0].numbersCharts.count == 3)
+        try #require(book.sheets[0].numbersCharts[0].frame?.width == 300)
+        book.sheets[0].numbersCharts[0].frame?.x = 48.5
+        book.sheets[0].numbersCharts[0].frame?.y = 17.25
+        book.sheets[0].numbersCharts[0].frame?.width = 340
+        book.sheets[0].numbersCharts[0].frame?.height = 170
+        book.sheets[0].numbersCharts[2].frame?.x = 95
+        var invalid = book
+        invalid.sheets[0].numbersCharts[2].frame?.width = 600
+        #expect(NumbersEditPolicy.violation(in: invalid, source: original) == .structure)
+        invalid = book
+        invalid.sheets[0].numbersCharts[0].frame?.height = 0
+        #expect(NumbersEditPolicy.violation(in: invalid, source: original) == .structure)
+        invalid = book
+        invalid.sheets[0].numbersCharts[0].frame?.x = .infinity
+        #expect(NumbersEditPolicy.violation(in: invalid, source: original) == .structure)
         #expect(book.sheets[0].numbersCharts[0].title == "Sales")
         book.sheets[0].numbersCharts[0].title = "売上"
         book.sheets[0].numbersCharts[0].showsLegend = false
@@ -82,6 +107,7 @@ struct NumbersWriterTests {
         let (again, saved) = try NumbersReader.document(from: save(book, original))
         #expect(again.sheets[0].numbersCharts == book.sheets[0].numbersCharts)
         #expect(saved.archive[54_000_002]?.message.message(10000)?.uint(777) == 42)
+        #expect(saved.archive[54_000_001]?.message.message(1)?.message(1)?.float(4) == 0.25)
         book.sheets[0].numbersCharts[1].title = "Locked"
         #expect(NumbersEditPolicy.violation(in: book, source: original) == .structure)
     }
