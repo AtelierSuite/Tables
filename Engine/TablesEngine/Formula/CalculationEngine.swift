@@ -208,10 +208,10 @@ public final class CalculationEngine: FormulaContext {
 
     private func collect(
         _ node: FormulaNode, sheet: Int, address: CellAddress?, bound: Set<String>, depth: Int,
-        into found: inout CalculationMemo.Dependencies
+        forSavedResult: Bool = false, into found: inout CalculationMemo.Dependencies
     ) -> Bool {
         func visit(_ child: FormulaNode, _ bound: Set<String>) -> Bool {
-            collect(child, sheet: sheet, address: address, bound: bound, depth: depth, into: &found)
+            collect(child, sheet: sheet, address: address, bound: bound, depth: depth, forSavedResult: forSavedResult, into: &found)
         }
         func index(_ name: String?) -> Int? {
             name.map { sheetIndicesByName[$0.lowercased()] } ?? sheet
@@ -229,7 +229,7 @@ public final class CalculationEngine: FormulaContext {
             guard depth < 6 else { return false }
             return collect(
                 inner, sheet: definition.scope.flatMap { workbook.index(of: $0) } ?? scope, address: nil,
-                bound: [], depth: depth + 1, into: &found)
+                bound: [], depth: depth + 1, forSavedResult: forSavedResult, into: &found)
         }
         switch node {
         case .number, .text, .boolean, .errorLiteral, .missing:
@@ -240,8 +240,15 @@ public final class CalculationEngine: FormulaContext {
         case .range(let name, let start, let end):
             if let target = index(name) { add(CellRange(start: start, end: end), on: target) }
             return true
-        case .sheetSpan, .spill:
-            return false
+        case .sheetSpan(let first, let last, let start, let end):
+            guard forSavedResult, let a = index(first), let b = index(last) else { return false }
+            for target in min(a, b)...max(a, b) { add(CellRange(start: start, end: end), on: target) }
+            return true
+        case .spill(let child):
+            guard forSavedResult, let address, let ref = resolvedReference(node, sheetIndex: sheet, at: address),
+                  let target = index(ref.sheet) else { return false }
+            add(ref.range, on: target)
+            return visit(child, bound)
         case .structured(let table, let specifier):
             guard let address else { return false }
             let previous = activeSheetIndex
@@ -270,10 +277,17 @@ public final class CalculationEngine: FormulaContext {
         case .call(let name, let arguments):
             let upper = name.uppercased()
             let lowered = name.lowercased()
-            if Self.dynamicFunctions.contains(upper) { return false }
+            if Self.dynamicFunctions.contains(upper) {
+                guard forSavedResult else { return false }
+                if upper == "INDIRECT" || upper == "OFFSET", let address,
+                   let ref = resolvedReference(node, sheetIndex: sheet, at: address), let target = index(ref.sheet) {
+                    add(ref.range, on: target)
+                }
+            }
             if !FormulaFunctions.isKnown(name), !bound.contains(lowered) {
-                guard workbook.definedName(name, visibleFrom: workbook.sheets[sheet].id) != nil,
-                      named(name, on: sheet) else { return false }
+                if workbook.definedName(name, visibleFrom: workbook.sheets[sheet].id) != nil {
+                    guard named(name, on: sheet) else { return false }
+                } else if !forSavedResult { return false }
             }
             var inner = bound
             if upper == "LET" {
@@ -831,15 +845,6 @@ public final class CalculationEngine: FormulaContext {
         if let dirty, !dirty.contains(CalculationMemo.Place(sheet: sheetIndex, address: address)) {
             return .scalar(workbook.sheets[sheetIndex].cells[address]?.value ?? .empty)
         }
-        if let saved = savedResult(sheetIndex: sheetIndex, address: address, formula: formula) {
-            usedSavedResult = true
-            results[key] = saved
-            return saved
-        }
-        if let kept = keptApproximation(sheetIndex: sheetIndex, address: address, formula: formula) {
-            results[key] = kept
-            return kept
-        }
         guard !evaluating.contains(key) else {
             metCycle = true
             // Iterating, a formula met again inside its own cycle answers with
@@ -850,6 +855,15 @@ public final class CalculationEngine: FormulaContext {
         evaluating.insert(key)
         defer { evaluating.remove(key) }
 
+        if let saved = savedResult(sheetIndex: sheetIndex, address: address, formula: formula) {
+            usedSavedResult = true
+            results[key] = saved
+            return saved
+        }
+        if let kept = keptApproximation(sheetIndex: sheetIndex, address: address, formula: formula) {
+            results[key] = kept
+            return kept
+        }
         let previousSheet = activeSheetIndex
         activeSheetIndex = sheetIndex
         let result = evaluate(body: formula, sheetIndex: sheetIndex, at: address)
@@ -866,13 +880,27 @@ public final class CalculationEngine: FormulaContext {
     /// better than `#NAME?`, which is what evaluating it gives.
     private func savedResult(sheetIndex: Int, address: CellAddress, formula: String) -> FormulaValue? {
         let sheet = workbook.sheets[sheetIndex]
-        guard let cell = sheet.cells[address], !cell.value.isEmpty, cell.value != .error(.nameError) else { return nil }
-        // A formula Tables cannot read, such as a link into another workbook,
-        // keeps its result just as one calling an unknown function does.
-        switch parsed(formula) {
-        case .failure: break
-        case .success(let node): guard callsUnknownFunction(formula, node) else { return nil }
+        guard let cell = sheet.cells[address] else { return nil }
+        let hasValue = !cell.value.isEmpty && cell.value != .error(.nameError)
+        if case .success(let node) = parsed(formula) {
+            guard callsUnknownFunction(formula, node) else { return nil }
+            let key = Key.cell(sheet: sheetIndex, address: address)
+            guard hasValue, cell.savedResultInputs != Cell.invalidatedInputs else {
+                inputFingerprints[key] = .some(Cell.invalidatedInputs)
+                return nil
+            }
+            var hasher = Hasher()
+            hasher.combine(formula)
+            if hashInputs(node, sheetIndex: sheetIndex, address: address, into: &hasher) {
+                let signature = hasher.finalize()
+                if let recorded = cell.savedResultInputs, recorded != Cell.unverifiedInputs, recorded != signature {
+                    inputFingerprints[key] = .some(Cell.invalidatedInputs)
+                    return nil
+                }
+                inputFingerprints[key] = .some(signature)
+            }
         }
+        guard hasValue else { return nil }
         let block: CellRange?
         if let extent = cell.arrayExtent {
             block = CellRange(start: address, end: CellAddress(row: address.row + extent.rows - 1,
@@ -889,6 +917,26 @@ public final class CalculationEngine: FormulaContext {
         })
     }
 
+    private func hashInputs(_ node: FormulaNode, sheetIndex: Int, address: CellAddress, into hasher: inout Hasher) -> Bool {
+        var inputs = CalculationMemo.Dependencies()
+        guard collect(node, sheet: sheetIndex, address: address, bound: [], depth: 0,
+                      forSavedResult: true, into: &inputs) else { return false }
+        for input in inputs.cells {
+            hasher.combine(value(at: input.address, sheetIndex: input.sheet))
+        }
+        for (index, range) in inputs.ranges {
+            let sheet = workbook.sheets[index]
+            hasher.combine(range)
+            for position in sheet.storedAddresses(in: range).sorted() {
+                let input = value(at: position, sheetIndex: index)
+                guard !input.isEmpty else { continue }
+                hasher.combine(position)
+                hasher.combine(input)
+            }
+        }
+        return true
+    }
+
     /// Fingerprints to store on cells once this pass is written back: the
     /// inputs a kept result stands for, or nil where it was recalculated.
     private var inputFingerprints: [Key: Int?] = [:]
@@ -898,13 +946,14 @@ public final class CalculationEngine: FormulaContext {
     private func keptApproximation(sheetIndex: Int, address: CellAddress, formula: String) -> FormulaValue? {
         let key = Key.cell(sheet: sheetIndex, address: address)
         guard let cell = workbook.sheets[sheetIndex].cells[address], let recorded = cell.savedResultInputs,
-              case .success(let node) = parsed(formula) else { return nil }
-        // Fingerprint everything the approximated calls read.
+              recorded != Cell.invalidatedInputs, case .success(let node) = parsed(formula),
+              !callsUnknownFunction(formula, node) else { return nil }
         let previousSheet = activeSheetIndex
         activeSheetIndex = sheetIndex
         let evaluator = FormulaEvaluator(context: self, currentAddress: address)
         var hasher = Hasher()
         hasher.combine(formula)
+        _ = hashInputs(node, sheetIndex: sheetIndex, address: address, into: &hasher)
         for arguments in FormulaFunctions.approximatedCalls(in: node) {
             for argument in arguments { hasher.combine(evaluator.evaluate(argument)) }
         }

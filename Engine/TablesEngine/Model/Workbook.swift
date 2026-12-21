@@ -611,7 +611,12 @@ public struct Workbook: Hashable, Sendable {
             for (address, cell) in sheets[i].cells {
                 guard let formula = cell.formula else { continue }
                 let rewritten = rename(formula)
-                if rewritten != formula { sheets[i].cells[address]?.formula = rewritten }
+                if rewritten != formula {
+                    sheets[i].cells[address]?.formula = rewritten
+                    if cell.savedResultInputs != nil, cell.savedResultInputs != Cell.invalidatedInputs {
+                        sheets[i].cells[address]?.savedResultInputs = Cell.unverifiedInputs
+                    }
+                }
             }
             for j in sheets[i].conditionalRules.indices {
                 sheets[i].conditionalRules[j].formulas = sheets[i].conditionalRules[j].formulas.map(rename)

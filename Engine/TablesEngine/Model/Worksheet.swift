@@ -32,9 +32,7 @@ public struct Cell: Hashable, Sendable {
     /// For a legacy array formula, entered with Ctrl+Shift+Enter in Excel, the
     /// fixed block its result fills, counted from this cell.
     public var arrayExtent: ArrayExtent?
-    /// For a formula whose function Tables can only approximate, a fingerprint
-    /// of the inputs its saved result was worked out from. While they are
-    /// unchanged that result — Excel's own — is kept.
+    /// Inputs behind a saved result that Tables cannot reproduce exactly.
     public var savedResultInputs: Int?
     /// The picture or other rich value Excel attached to the value, by its
     /// 1-based place in the workbook's value metadata: OOXML's `vm`. It goes
@@ -80,6 +78,7 @@ public struct Cell: Hashable, Sendable {
 
     /// Marks a result read from a file, before its inputs have been seen.
     public static let unverifiedInputs = Int.min
+    static let invalidatedInputs = Int.max
 
     public var isBlank: Bool { value.isEmpty && formula == nil }
     public var isEmptyEntirely: Bool { isBlank && style.isDefault }

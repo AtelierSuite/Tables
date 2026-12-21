@@ -183,6 +183,56 @@ struct SavedResultTests {
         #expect(cell(workbook, "A3").value == .error(.nameError))
     }
 
+    @Test("An unsupported formula retains its saved result only until an input changes")
+    func staleSavedResult() throws {
+        var data = Worksheet(name: "Input")
+        let a = CellAddress(a1: "A1")!
+        let b = CellAddress(a1: "B1")!
+        let c = CellAddress(a1: "C1")!
+        data[a] = Cell(value: .number(5))
+        var output = Worksheet(name: "Output")
+        output[a] = Cell(value: .number(25), formula: "ADDIN(Input!A1:A9)")
+        output[b] = Cell(value: .number(26), formula: "A1+1")
+        output[c] = Cell(value: .number(8), formula: "IF(Input!A1>0,ADDIN(Input!A1),42)")
+        let initial = Workbook(sheets: [data, output])
+        var book = try XLSXReader.workbook(from: XLSXWriter.data(from: initial))
+        book.renameSheet(book.sheets[0].id, to: "Source")
+        book.sheets[0][b] = Cell(value: .number(99))
+        book.recalculate()
+        #expect(book.sheets[1][b].value == .number(26))
+        book.sheets[0][CellAddress(a1: "A6")!] = Cell(value: .number(7))
+        book.recalculate()
+        #expect(book.sheets[1][a].value == .error(.nameError))
+        #expect(book.sheets[1][b].value == .error(.nameError))
+        #expect(book.sheets[1][c].value == .number(8))
+        book.sheets[0][a].value = .number(-1)
+        book.recalculate()
+        #expect(book.sheets[1][c].value == .number(42))
+        book.sheets[0][a].value = .number(1)
+        book.recalculate()
+        #expect(book.sheets[1][c].value == .error(.nameError))
+        let saved = try XLSXReader.workbook(from: XLSXWriter.data(from: book))
+        #expect(saved.sheets[1][a].value == .error(.nameError))
+        #expect(saved.sheets[1][a].formula == "ADDIN(Source!A1:A9)")
+    }
+
+    @Test("Dynamic inputs and cycles in unknown calls are bounded")
+    func dynamicSavedResults() {
+        var sheet = Worksheet(name: "Data")
+        let a = CellAddress(a1: "A1")!
+        let b = CellAddress(a1: "B1")!
+        let c = CellAddress(a1: "C1")!
+        sheet[a] = Cell(value: .number(5))
+        sheet[b] = Cell(value: .number(10), formula: #"ADDIN(INDIRECT("A1"))"#)
+        sheet[c] = Cell(value: .number(11), formula: "ADDIN(C1)")
+        var book = Workbook(sheets: [sheet])
+        book.recalculate()
+        #expect(book.sheets[0][b].value == .number(10))
+        book.sheets[0][a].value = .number(6)
+        book.recalculate()
+        #expect(book.sheets[0][b].value == .error(.nameError))
+    }
+
     @Test("A saved spill stays where it was")
     func keepsSavedSpill() {
         var sheet = Worksheet(name: "Sheet1")
