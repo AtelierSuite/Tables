@@ -133,7 +133,7 @@ extension NumbersSource.Table {
     }
 
     func readQuickFilter(in sheet: inout Worksheet, model: ProtobufMessage, archive: IWAArchive) -> UInt64? {
-        guard !isPivot, !hasUnmergedChanges, let uuid, rowCount == sheet.rowCount, columnCount == sheet.columnCount,
+        guard !isPivot, !hasUnmergedChanges, !hasPendingParts, let uuid, rowCount == sheet.rowCount, columnCount == sheet.columnCount,
               columnCount > 0, headerRows >= 0, footerRows >= 0, headerRows < rowCount, footerRows < rowCount - headerRows,
               rowIdentifiers.count == rowCount, Set(rowIdentifiers).count == rowCount,
               let owner = model.message(70), owner.messages(2).count == 1,

@@ -134,7 +134,8 @@ public enum NumbersReader {
         workbook.sheets = []
         var tables: [Worksheet.ID: NumbersSource.Table] = [:]
         var readers: [Worksheet.ID: TableReader] = [:]
-        let rewrittenByAnySave = objectsRewrittenByAnySave(archive)
+        let metadataPending = !archive.patchedObjects.isDisjoint(with: archive.identifiers(ofType: ObjectType.packageMetadata))
+        let calculationPending = !calculationObjects(archive).isDisjoint(with: archive.patchedObjects)
         for sheetReference in document.message.messages(1) {
             guard let sheet = archive[sheetReference]?.message else { continue }
             let sheetName = sheet.string(1) ?? ""
@@ -207,8 +208,10 @@ public enum NumbersReader {
                     hasStrokeReference: model.message.has(49),
                     trackedMerges: Set(trackedMerges),
                     hasRichText: reader.hasRichText,
-                    hasUnmergedChanges: !objects(rewrittenWith: model.identifier, archive)
-                        .union(rewrittenByAnySave).isDisjoint(with: archive.patchedObjects),
+                    hasUnmergedChanges: metadataPending || archive.patchedObjects.contains(model.identifier)
+                        || model.message.message(46)?.uint(1).map(archive.patchedObjects.contains) == true,
+                    hasPendingParts: calculationPending || !objects(rewrittenWith: model.identifier, archive)
+                        .isDisjoint(with: archive.patchedObjects),
                     canvasOrigin: Self.canvasOrigin(of: model.info),
                     showsName: model.message.bool(TableField.nameShown),
                     defaultRowHeight: model.message.double(TableField.defaultRowHeight) ?? NumbersSource.defaultRowHeight
@@ -352,7 +355,7 @@ public enum NumbersReader {
         let store = model.message(4)
         objects.formUnion((store?.message(3)?.messages(1) ?? []).compactMap { $0.message(2)?.uint(1) })
         objects.formUnion((store?.message(1)?.messages(2) ?? []).compactMap { $0.uint(1) })
-        objects.formUnion([2, 4, 5, 6, 13].compactMap { store?.message($0)?.uint(1) })
+        objects.formUnion([2, 4, 5, 6, 11, 13, 17, 18, 22].compactMap { store?.message($0)?.uint(1) })
         objects.formUnion([46, 49].compactMap { model.message($0)?.uint(1) })
         if let borders = archive[model.message(49)]?.message {
             objects.formUnion((4...7).flatMap { borders.messages($0) }.compactMap { $0.uint(1) })
@@ -364,11 +367,8 @@ public enum NumbersReader {
         return objects
     }
 
-    /// The objects any save may rewrite: the package's metadata, and the
-    /// calculation engine with its list of formulas to work out again, which
-    /// hear of every changed value.
-    private static func objectsRewrittenByAnySave(_ archive: IWAArchive) -> Set<UInt64> {
-        var objects = Set(archive.identifiers(ofType: ObjectType.packageMetadata))
+    private static func calculationObjects(_ archive: IWAArchive) -> Set<UInt64> {
+        var objects = Set<UInt64>()
         for engine in archive.identifiers(ofType: ObjectType.calculationEngine) {
             objects.insert(engine)
             if let list = archive[engine]?.message.message(15)?.uint(1) { objects.insert(list) }
@@ -612,10 +612,9 @@ public final class NumbersSource: @unchecked Sendable {
         /// Whether any cell holds rich text, whose runs keep their own text
         /// formatting.
         public var hasRichText = false
-        /// Whether anything saving a change to the table rewrites is stored
-        /// as a base and collaboration's patches over it, which saving can't
-        /// put back together. Tables reads only the base, too.
+        /// Pending metadata, table model or row and column identities block all table edits.
         public var hasUnmergedChanges = false
+        var hasPendingParts = false
         /// Where the table sits on its sheet, whether Numbers shows its name
         /// above it, and how tall its rows are that record no height: what
         /// drawing the document's previews needs.

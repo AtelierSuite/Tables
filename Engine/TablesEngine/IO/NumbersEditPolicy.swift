@@ -139,6 +139,7 @@ public enum NumbersEditPolicy {
             if before != result.sheets[index].hiddenRows { needsRecalculation = true }
         }
         if needsRecalculation { result.recalculate() }
+        if let conflict = NumbersWriter.pendingConflict(in: result, source: source) { return (old, conflict) }
         return (result, violation)
     }
 
@@ -148,6 +149,10 @@ public enum NumbersEditPolicy {
         let source: NumbersSource
         do { source = try original.includingSheets(of: workbook) }
         catch { return error as? Violation ?? .structure }
+        return contentViolation(in: workbook, source: source) ?? NumbersWriter.pendingConflict(in: workbook, source: source)
+    }
+
+    static func contentViolation(in workbook: Workbook, source: NumbersSource) -> Violation? {
         if let violation = structuralViolation(workbook, from: source.imported, source: source) { return violation }
         let sheetNames = NumbersSource.sheetNames(of: workbook, tables: source.tables)
         for sheet in workbook.sheets {
@@ -238,6 +243,10 @@ public enum NumbersEditPolicy {
             if sheet.columnCount > previous.columnCount, sheet.columnCount > maximumColumnCount { return .structure }
             guard let table = source.tables[sheet.id], let imported = source.imported[sheet.id] else { continue }
             if let violation = unmergedViolation(sheet, from: previous, table: table, source: source) { return violation }
+            if table.hasPendingParts, sheet.rowCount != previous.rowCount || sheet.columnCount != previous.columnCount
+                || sheet.mergedRanges != previous.mergedRanges || sheet.worksheetFilter != previous.worksheetFilter {
+                return .unmergedChanges
+            }
 
             if sheet.comments != previous.comments {
                 guard source.allowsComments(in: sheet.id) else { return .structure }
@@ -323,7 +332,11 @@ public enum NumbersEditPolicy {
         guard new.canvases.map(\.id) == old.canvases.map(\.id) else { return .structure }
         for (canvas, previous) in zip(new.canvases, old.canvases) where canvas != previous {
             guard canvas.tables.map(\.sheetID) == previous.tables.map(\.sheetID) else { return .structure }
-            if canvas.name != previous.name, canvas.name.isEmpty { return .structure }
+            if canvas.name != previous.name {
+                guard !canvas.name.isEmpty else { return .structure }
+                if let first = canvas.tables.first, let id = source.tables[first.sheetID]?.sheetIdentifier,
+                   source.archive.patchedObjects.contains(id) { return .unmergedChanges }
+            }
             for (table, before) in zip(canvas.tables, previous.tables) where table != before {
                 guard let read = source.tables[table.sheetID] else { return .structure }
                 // A table placed nowhere in the file has no position to move.
@@ -331,7 +344,9 @@ public enum NumbersEditPolicy {
                     return .structure
                 }
                 if table.name != before.name, table.name?.isEmpty == true { return .structure }
-                var rewrites = [read.modelIdentifier, read.infoIdentifier, read.sheetIdentifier].compactMap { $0 }
+                var rewrites: [UInt64] = []
+                if table.name != before.name || table.showsName != before.showsName { rewrites.append(read.modelIdentifier) }
+                if table.x != before.x || table.y != before.y, let id = read.infoIdentifier { rewrites.append(id) }
                 if table.name != before.name { rewrites += source.pivotOwners(for: read) }
                 if rewrites.contains(where: source.archive.patchedObjects.contains) { return .unmergedChanges }
             }
@@ -359,7 +374,8 @@ public enum NumbersEditPolicy {
     /// table: only where everything that follows cells by where they are is
     /// something Tables moves along with them.
     public static func canMoveCells(in table: NumbersSource.Table, imported: Worksheet, source: NumbersSource) -> Bool {
-        !source.hasLinkedContent && !table.isPivot && table.rowHeaderBuckets <= 1
+        !source.hasLinkedContent && !table.isPivot && !table.hasUnmergedChanges && !table.hasPendingParts
+            && table.rowHeaderBuckets <= 1
             && imported.mergedRanges.isEmpty && imported.hiddenRows.isEmpty && imported.hiddenColumns.isEmpty
             // A formula Tables can't read can't be told where its cells went:
             // neither the cells it refers to nor its own.
@@ -384,7 +400,7 @@ public enum NumbersEditPolicy {
     public static func formatting(in table: NumbersSource.Table) -> FormattingKinds {
         if table.isPivot || table.hasUnmergedChanges { return [] }
         var kinds: FormattingKinds = table.canFormat ? [.numberFormats, .styles, .fonts, .indents] : .numberFormats
-        kinds.insert(.merging)
+        if !table.hasPendingParts { kinds.insert(.merging) }
         if table.canWriteBorders { kinds.insert(.borders) }
         return kinds
     }

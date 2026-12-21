@@ -53,7 +53,7 @@ public struct IWAArchive: @unchecked Sendable {
             for segment in segments {
                 guard let identifier = segment.identifier else { continue }
                 let infos = segment.header.messages(2)
-                if infos.count > 1 || segment.header.bool(3) { patchedObjects.insert(identifier) }
+                if infos.count > 1 || segment.header.bool(3) || infos.first?.int(1) == 0 { patchedObjects.insert(identifier) }
                 // The first message is the object itself. A type of zero marks
                 // a patch to an object read earlier, which a reader after the
                 // stored values can do without.
@@ -84,7 +84,7 @@ public struct IWAArchive: @unchecked Sendable {
     }
 
     public var largestIdentifier: UInt64 {
-        objects.keys.max() ?? 0
+        max(objects.keys.max() ?? 0, patchedObjects.max() ?? 0)
     }
 
     func messageInfo(for identifier: UInt64) -> ProtobufMessage? {

@@ -2,7 +2,7 @@ import Foundation
 
 extension NumbersSource {
     public var allowsArrangingCanvases: Bool {
-        !hasLinkedContent && !tables.values.contains { $0.hasUnmergedChanges || $0.isPivot || $0.infoIdentifier == nil }
+        !hasLinkedContent && !tables.values.contains { $0.hasUnmergedChanges || $0.hasPendingParts || $0.isPivot || $0.infoIdentifier == nil }
             && sheetSidebar != nil
     }
 

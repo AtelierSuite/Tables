@@ -1024,6 +1024,10 @@ struct NumbersWriterTests {
 
 @Suite("Numbers edit policy")
 struct NumbersEditPolicyTests {
+    private func save(_ workbook: Workbook, _ source: NumbersSource) throws -> Data {
+        try #require(NumbersWriter.fileWrapper(for: workbook, source: source, existing: nil).regularFileContents)
+    }
+
     private func document() throws -> (Workbook, NumbersSource) {
         var document = NumbersDocumentBuilder()
         document.addSheet("Budget", tables: [.init(name: "Table 1", rows: [
@@ -1121,7 +1125,61 @@ struct NumbersEditPolicyTests {
         #expect(reread.sheets[1][address].value == .number(5))
     }
 
-    @Test("Every change is refused while the calculation engine, which hears of each one, is unmerged")
+    @Test("Only edits touching a pending Numbers tile are refused")
+    func pendingTile() throws {
+        var document = NumbersDocumentBuilder()
+        var table = NumbersDocumentBuilder.Table(name: "Table", rows: [[.number(2, exponent: 0)]])
+        table.rowCount = 257
+        table.extraTiles = [1: [(row: 0, cells: [.number(4, exponent: 0)])]]
+        table.patchedTiles = [0]
+        document.addSheet("Shared", tables: [table])
+        let (book, source) = try NumbersReader.document(from: document.singleFile())
+        let first = CellAddress(row: 0, column: 0), last = CellAddress(row: 256, column: 0)
+        var next = book
+        next.sheets[0][last].value = .number(9)
+        #expect(NumbersEditPolicy.reconcile(next, from: book, source: source).violation == nil)
+        var conflict = next
+        conflict.sheets[0][first].value = .number(7)
+        let (kept, violation) = NumbersEditPolicy.reconcile(conflict, from: next, source: source)
+        #expect(kept == next)
+        #expect(violation == .unmergedChanges)
+        #expect(NumbersEditPolicy.violation(in: conflict, source: source) == .unmergedChanges)
+        #expect(throws: NumbersEditPolicy.Violation.unmergedChanges) { try save(conflict, source) }
+        let (reopened, saved) = try NumbersReader.document(from: save(next, source))
+        #expect(reopened.sheets[0][first].value == .number(2))
+        #expect(reopened.sheets[0][last].value == .number(9))
+        #expect(saved.archive.patchedObjects == source.archive.patchedObjects)
+        #expect(saved.archive.patchedObjects.count == 1)
+        for id in saved.archive.patchedObjects {
+            #expect(saved.archive[id]?.message.encoded() == source.archive[id]?.message.encoded())
+        }
+        var again = reopened
+        again.sheets[0][first].value = .number(3)
+        #expect(NumbersEditPolicy.violation(in: again, source: saved) == .unmergedChanges)
+    }
+
+    @Test("Pending strings protect existing and new text but leave independent numbers editable")
+    func pendingDataLists() throws {
+        var document = NumbersDocumentBuilder()
+        document.patchedTypes = [6005]
+        document.addSheet("Shared", tables: [.init(name: "T", rows: [[.text("Pending"), .number(2, exponent: 0)]])])
+        let (book, source) = try NumbersReader.document(from: document.singleFile())
+        let a = CellAddress(row: 0, column: 0), b = CellAddress(row: 0, column: 1)
+        var next = book
+        next.sheets[0][b].value = .number(12)
+        #expect(NumbersEditPolicy.reconcile(next, from: book, source: source).violation == nil)
+        let (reopened, saved) = try NumbersReader.document(from: save(next, source))
+        #expect(reopened.sheets[0][b].value == .number(12))
+        #expect(saved.archive.patchedObjects == source.archive.patchedObjects)
+        var replace = next
+        replace.sheets[0][a].value = .number(3)
+        #expect(NumbersEditPolicy.violation(in: replace, source: source) == .unmergedChanges)
+        var add = next
+        add.sheets[0][b].value = .text("New")
+        #expect(NumbersEditPolicy.violation(in: add, source: source) == .unmergedChanges)
+    }
+
+    @Test("Pending calculation records protect values but allow independent layout changes")
     func unmergedEngine() throws {
         var document = NumbersDocumentBuilder()
         document.addSheet("Budget", tables: [.init(name: "Table 1", rows: [[.text("Item"), .formula(3)]])])
@@ -1133,6 +1191,14 @@ struct NumbersEditPolicyTests {
         #expect(throws: NumbersEditPolicy.Violation.unmergedChanges) {
             try NumbersWriter.fileWrapper(for: edited, source: source, existing: nil)
         }
+        var layout = workbook
+        layout.sheets[0].columnWidths[0] = 145
+        layout.sheets[0].name = "Planning"
+        #expect(NumbersEditPolicy.reconcile(layout, from: workbook, source: source).violation == nil)
+        let (reopened, saved) = try NumbersReader.document(from: save(layout, source))
+        #expect(reopened.sheets[0].name == "Planning")
+        #expect(reopened.sheets[0].columnWidths[0] == 145)
+        #expect(saved.archive.patchedObjects == source.archive.patchedObjects)
     }
 }
 

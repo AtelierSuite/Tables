@@ -69,7 +69,7 @@ struct NumbersSheetRemoval {
         let survivors = source.tables.filter { !sheets.contains($0.key) }
         guard !source.hasLinkedContent, !survivors.isEmpty, !survivors.values.contains(where: \.isPivot),
               ids.count == sheets.count, uuids.count == sheets.count,
-              targets.allSatisfy({ !$0.sharesSheet && !$0.isPivot && !$0.hasUnmergedChanges }),
+              targets.allSatisfy({ !$0.sharesSheet && !$0.isPivot && !$0.hasUnmergedChanges && !$0.hasPendingParts }),
               let sidebarID = source.sheetSidebar, var sidebar = archive[sidebarID]?.message,
               var document = archive[documentID]?.message,
               let replacement = source.imported.sheets.compactMap({ survivors[$0.id] }).first,

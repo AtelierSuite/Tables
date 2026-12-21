@@ -380,6 +380,7 @@ struct NumbersDocumentBuilder {
         /// Stores the table's model as collaboration leaves an object it
         /// hasn't merged: a base and a patch over it.
         var isPatched = false
+        var patchedTiles: Set<Int> = []
         /// Gives the table the UUID formulas in other tables refer to it by.
         var uuid: MergeOwners.UUID?
         var headerRows = 0
@@ -592,6 +593,7 @@ struct NumbersDocumentBuilder {
                 ProtobufWriter().varint(1, columnCount).varint(2, rows.count).varint(3, 0).varint(4, rows.count)
             ) { $0.message(5, $1) }
             let identifier = add(type: 6002, table.isPreBNC ? tile : tile.bool(7, true))
+            if table.patchedTiles.contains(number) { patched.insert(identifier) }
             tileStorage = tileStorage.message(1, ProtobufWriter().varint(1, number).message(2, Self.reference(identifier)))
         }
 
@@ -898,12 +900,13 @@ struct NumbersDocumentBuilder {
     ) -> Data {
         var stream = ProtobufWriter()
         for object in objects {
-            // A patched object is followed by its patch, marked to be merged.
+            // Exercise both type-zero tile patches and explicit merge flags.
             for isPatch in patched.contains(object.identifier) ? [false, true] : [false] {
+                let detached = isPatch && object.type == 6002
                 var info = ProtobufWriter()
                     .varint(1, object.identifier)
-                    .message(2, ProtobufWriter().varint(1, object.type).varint(3, object.message.bytes.count))
-                if isPatch { info = info.bool(3, true) }
+                    .message(2, ProtobufWriter().varint(1, detached ? 0 : object.type).varint(3, object.message.bytes.count))
+                if isPatch && !detached { info = info.bool(3, true) }
                 stream.appendVarint(UInt64(info.bytes.count))
                 stream = ProtobufWriter(bytes: stream.bytes + info.bytes + object.message.bytes)
             }

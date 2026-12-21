@@ -131,8 +131,24 @@ public enum NumbersWriter {
         if expanded !== source {
             return try patchedEntries(for: workbook, source: expanded) ?? expanded.entries
         }
-        if let violation = NumbersEditPolicy.violation(in: workbook, source: source) { throw violation }
+        if let violation = NumbersEditPolicy.contentViolation(in: workbook, source: source) { throw violation }
+        do {
+            let patch = try makePatch(for: workbook, source: source)
+            return patch.isEmpty ? nil : patch.entries(from: source.entries)
+        } catch Failure.unmergedChanges {
+            throw NumbersEditPolicy.Violation.unmergedChanges
+        }
+    }
 
+    static func pendingConflict(in workbook: Workbook, source: NumbersSource) -> NumbersEditPolicy.Violation? {
+        guard !source.archive.patchedObjects.isEmpty else { return nil }
+        do { _ = try makePatch(for: workbook, source: source) }
+        catch Failure.unmergedChanges { return .unmergedChanges }
+        catch { return error as? NumbersEditPolicy.Violation ?? .structure }
+        return nil
+    }
+
+    private static func makePatch(for workbook: Workbook, source: NumbersSource) throws -> Patch {
         var patch = Patch(archive: source.archive)
         for sheet in source.imported.sheets {
             for thread in sheet.comments.values { patch.commentIDs.formUnion(thread.entries.map(\.id)) }
@@ -163,11 +179,13 @@ public enum NumbersWriter {
             try patch.reorderSheets(in: workbook, source: source)
         }
         try writeCanvases(of: workbook, source: source, into: &patch)
-        guard !patch.isEmpty else { return nil }
+        guard !patch.isEmpty else { return patch }
+        guard source.archive.patchedObjects.isDisjoint(with: patch.removedComments),
+              source.archive.patchedObjects.isDisjoint(with: patch.references.keys) else { throw Failure.unmergedChanges }
         try patch.countFormulas()
         if patch.changedValues { try patch.markFormulasForRecalculation() }
         try patch.updateMetadata()
-        return patch.entries(from: source.entries)
+        return patch
     }
 }
 
@@ -554,8 +572,9 @@ private struct Patch {
     /// The calculation engine keeps a list of owners — tables, mostly — whose
     /// cells are out of date; every table goes on it.
     mutating func markFormulasForRecalculation() throws {
-        guard let engine = calculationEngine,
-              let engineMessage = self[engine],
+        guard let engine = calculationEngine else { return }
+        guard !archive.patchedObjects.contains(engine) else { throw NumbersWriter.Failure.unmergedChanges }
+        guard let engineMessage = self[engine],
               (engineMessage.message(2)?.uint(5) ?? 0) > 0,
               let listIdentifier = engineMessage.message(15)?.uint(1),
               var list = self[listIdentifier] else { return }
@@ -740,6 +759,15 @@ private struct TableWriter {
             let cell = sheet[address], added = addedCells[address]
             let original = added?.original ?? imported[address]
             guard Self.differs(cell, from: original) else { continue }
+            if table.hasPendingParts, let bytes = table.storage[address], let stored = NumbersCellStorage(bytes) {
+                let lists = [(4, NumbersCellStorage.Field.string), (6, NumbersCellStorage.Field.formula),
+                             (17, NumbersCellStorage.Field.richText)]
+                for (field, key) in lists where stored.key(of: key) != nil {
+                    if let id = store.message(field)?.uint(1), patch.archive.patchedObjects.contains(id) {
+                        throw NumbersWriter.Failure.unmergedChanges
+                    }
+                }
+            }
             let updated = try storage(
                 for: cell, at: address, was: original, stored: added.map(\.stored) ?? table.storage[address],
                 strings: &strings, formulas: &formulas, numberFormats: &numberFormats, formatting: &formatting, patch: &patch
