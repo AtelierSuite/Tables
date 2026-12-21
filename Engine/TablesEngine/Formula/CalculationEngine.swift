@@ -16,6 +16,7 @@ public final class CalculationEngine: FormulaContext {
     private typealias SpillMap = [Int: [CellAddress: CellRange]]
 
     private let workbook: Workbook
+    private lazy var externalValues = ExternalWorkbook.cachedValues(workbook.preservedPackage)
     private var sheetIndicesByName: [String: Int] = [:]
     /// Each formula's whole result, array and all.
     private var results: [Key: FormulaValue] = [:]
@@ -667,11 +668,17 @@ public final class CalculationEngine: FormulaContext {
     }
 
     public func value(at address: CellAddress, sheetName: String?) -> CellValue {
+        if let name = sheetName, name.hasPrefix("["), let value = externalValues[name.lowercased()]?[address] {
+            return value
+        }
         guard let index = resolveSheetIndex(sheetName) else { return .error(.referenceError) }
         return value(at: address, sheetIndex: index)
     }
 
     public func bounds(forSheetNamed name: String?) -> (rows: Int, columns: Int)? {
+        if let name, name.hasPrefix("["), externalValues[name.lowercased()] != nil {
+            return (Worksheet.maximumRowCount, Worksheet.maximumColumnCount)
+        }
         guard let index = resolveSheetIndex(name) else { return nil }
         let sheet = workbook.sheets[index]
         var rows = sheet.rowCount
@@ -988,7 +995,15 @@ public final class CalculationEngine: FormulaContext {
         if let cached = parseCache[body] { return cached }
         let outcome: Result<FormulaNode, FormulaParseFailure>
         do {
-            outcome = .success(try FormulaParser.parse(body))
+            let external = ExternalFormula(body)
+            for ref in external?.references ?? [] {
+                guard let name = ref.sheetName, let values = externalValues[name.lowercased()],
+                      ref.cells.cellCount <= values.count else { throw FormulaParseFailure(message: "Missing linked cells") }
+                var complete = true
+                ref.cells.forEachAddress { if values[$0] == nil { complete = false } }
+                if !complete { throw FormulaParseFailure(message: "Missing linked cells") }
+            }
+            outcome = .success(try FormulaParser.parse(external?.body ?? body))
         } catch let error as FormulaParseError {
             outcome = .failure(FormulaParseFailure(message: error.message))
         } catch let error as FormulaLexError {

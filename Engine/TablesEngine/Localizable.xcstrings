@@ -2171,6 +2171,76 @@
         }
       }
     },
+    "LinkRefresh.Unmatched" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a workbook whose file name matches exactly one link."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リンク先のファイル名と一致するブックを選択してください。同名のリンクが複数ある場合は更新できません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "하나의 링크와만 파일 이름이 일치하는 통합 문서를 선택하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择文件名仅与一个链接匹配的工作簿。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請選擇檔名僅與一個連結相符的活頁簿。"
+          }
+        }
+      }
+    },
+    "LinkRefresh.Unsupported" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The linked cells could not be refreshed. Check the source sheet names and ranges."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リンクされたセルを更新できません。元のシート名と範囲を確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결된 셀을 새로 고칠 수 없습니다. 원본 시트 이름과 범위를 확인하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法刷新链接的单元格。请检查源工作表名称和范围。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法重新整理連結的儲存格。請檢查來源工作表名稱和範圍。"
+          }
+        }
+      }
+    },
     "NumberFormat.Preset.Accounting" : {
       "extractionState" : "manual",
       "localizations" : {

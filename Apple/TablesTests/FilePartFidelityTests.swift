@@ -45,6 +45,73 @@ struct FilePartFidelityTests {
         String(decoding: try #require(entries[path], "\(path) is missing"), as: UTF8.self)
     }
 
+    @Test("A chosen link source refreshes referenced cells and keeps formulas live after saving")
+    func refreshExternalLink() throws {
+        let path = "xl/externalLinks/externalLink1.xml"
+        let relationships = "xl/externalLinks/_rels/externalLink1.xml.rels"
+        let link = """
+        <externalLink xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="\(Self.relationships)">\
+        <externalBook r:id="source"><sheetNames><sheetName val="Prices"/><sheetName val="O'Brien Data"/></sheetNames>\
+        <sheetDataSet><sheetData sheetId="0"><row r="1"><cell r="A1"><v>4</v></cell>\
+        <cell r="C1"><v>51</v></cell></row></sheetData></sheetDataSet></externalBook></externalLink>
+        """
+        let rels = """
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\
+        <Relationship Id="source" Type="\(Self.relationships)/externalLinkPath" Target="file:///other/Unit%20Prices.xlsx" TargetMode="External"/>\
+        </Relationships>
+        """
+        let a = CellAddress(row: 0, column: 0), b = CellAddress(row: 0, column: 1)
+        let c = CellAddress(row: 0, column: 2), d = CellAddress(row: 0, column: 3)
+        let e = CellAddress(row: 0, column: 4), f = CellAddress(row: 1, column: 0)
+        let data = try package(sheet: { sheet in
+            sheet[b] = Cell(value: .number(4), formula: "[1]Prices!A1")
+            sheet[c] = Cell(value: .number(30), formula: "SUM('[1]Prices'!$A$1:$B$1)*A1")
+            sheet[d] = Cell(value: .number(34), formula: "B1+C1")
+            sheet[e] = Cell(value: .text("old"), formula: "'[1]O''Brien Data'!A1")
+            sheet[f] = Cell(value: .text("[1]Prices!B1"), formula: "\"[1]Prices!B1\"")
+        }, parts: [path: link, relationships: rels],
+        overrides: [path: "application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml"],
+        workbookRelationships: "<Relationship Id=\"link\" Type=\"\(Self.relationships)/externalLink\" Target=\"externalLinks/externalLink1.xml\"/>",
+        workbookElements: "<externalReferences><externalReference r:id=\"link\"/></externalReferences>")
+        var workbook = try XLSXReader.workbook(from: data)
+        workbook.recalculate()
+        #expect(workbook.sheets[0][c].value == .number(30))
+        let before = workbook
+        var prices = Worksheet(name: "Prices")
+        prices[a] = Cell(value: .number(7))
+        prices[b] = Cell(value: .number(9))
+        prices[c] = Cell(value: .text("unreferenced"))
+        var notes = Worksheet(name: "O'Brien Data")
+        notes[a] = Cell(value: .text("A & B"))
+        let source = try XLSXWriter.data(from: Workbook(sheets: [prices, notes]))
+        #expect(throws: Workbook.LinkError.unmatched) {
+            try workbook.refreshLink(fileName: "Other.xlsx", data: source)
+        }
+        #expect(throws: Workbook.LinkError.unsupported) {
+            try workbook.refreshLink(fileName: "Unit Prices.xlsx", data: XLSXWriter.data(from: Workbook(sheets: [prices])))
+        }
+        #expect(workbook == before)
+        try workbook.refreshLink(fileName: "Unit Prices.xlsx", data: source)
+        #expect(workbook.sheets[0][b].value == .number(7))
+        #expect(workbook.sheets[0][c].value == .number(16))
+        #expect(workbook.sheets[0][d].value == .number(23))
+        #expect(workbook.sheets[0][e].value == .text("A & B"))
+        #expect(workbook.sheets[0][f].value == .text("[1]Prices!B1"))
+        let saved = try XLSXWriter.data(from: workbook)
+        let entries = try ZipArchive.entries(in: saved)
+        let xml = try text(entries, path)
+        #expect(xml.contains("<v>51</v>"))
+        #expect(!xml.contains("unreferenced"))
+        #expect(try text(entries, relationships) == rels)
+        var reopened = try XLSXReader.workbook(from: saved)
+        reopened.sheets[0][a] = Cell(value: .number(3))
+        reopened.recalculate()
+        #expect(reopened.sheets[0][c].formula == before.sheets[0][c].formula)
+        #expect(reopened.sheets[0][c].value == .number(48))
+        #expect(reopened.sheets[0][d].value == .number(55))
+        #expect(reopened.sheets[0][e].value == .text("A & B"))
+    }
+
     @Test("Links to other workbooks are kept, and named in the same order")
     func externalLinks() throws {
         let link = """
