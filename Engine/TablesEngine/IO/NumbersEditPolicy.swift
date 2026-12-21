@@ -292,7 +292,7 @@ public enum NumbersEditPolicy {
                 else { return .structure }
             }
             if sheet.frozenRows != previous.frozenRows || sheet.frozenColumns != previous.frozenColumns {
-                guard !table.isPivot, sheet.frozenRows == 0 || sheet.frozenRows == table.headerRows,
+                guard sheet.frozenRows == 0 || sheet.frozenRows == table.headerRows,
                       sheet.frozenColumns == 0 || sheet.frozenColumns == table.headerColumns else { return .structure }
             }
             if sheet.mergedRanges != previous.mergedRanges {

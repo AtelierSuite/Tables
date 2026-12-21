@@ -1125,6 +1125,38 @@ struct NumbersEditPolicyTests {
         #expect(reread.sheets[1][address].value == .number(5))
     }
 
+    @Test("Numbers pivot headers freeze as a unit while pivot results stay protected")
+    func pivotHeaders() throws {
+        var document = NumbersDocumentBuilder()
+        var table = NumbersDocumentBuilder.Table(name: "Pivot", rows: [
+            [.text("Year"), .text("2026")], [.text("Region"), .text("Total")], [.text("West"), .number(3, exponent: 0)]
+        ])
+        table.isPivot = true
+        table.headerRows = 2
+        table.headerColumns = 1
+        document.addSheet("Sales", tables: [table])
+        let (book, source) = try NumbersReader.document(from: document.singleFile())
+        var next = book
+        next.sheets[0].frozenRows = 1
+        #expect(NumbersEditPolicy.violation(in: next, source: source) == .structure)
+        next.sheets[0].frozenRows = 2
+        next.sheets[0].frozenColumns = 1
+        #expect(NumbersEditPolicy.reconcile(next, from: book, source: source).violation == nil)
+        let (frozen, saved) = try NumbersReader.document(from: save(next, source))
+        #expect(saved.tables[frozen.sheets[0].id]?.isPivot == true)
+        #expect(frozen.sheets[0].frozenRows == 2)
+        #expect(frozen.sheets[0].frozenColumns == 1)
+        var change = frozen
+        change.sheets[0][CellAddress(row: 2, column: 1)].value = .number(5)
+        #expect(NumbersEditPolicy.violation(in: change, source: saved) == .protectedCell)
+        var thaw = frozen
+        thaw.sheets[0].frozenRows = 0
+        thaw.sheets[0].frozenColumns = 0
+        let reopened = try NumbersReader.document(from: save(thaw, saved)).0
+        #expect(reopened.sheets[0].frozenRows == 0)
+        #expect(reopened.sheets[0].frozenColumns == 0)
+    }
+
     @Test("Only edits touching a pending Numbers tile are refused")
     func pendingTile() throws {
         var document = NumbersDocumentBuilder()

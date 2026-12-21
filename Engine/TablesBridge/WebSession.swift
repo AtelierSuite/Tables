@@ -69,7 +69,7 @@ final class WebSession {
     var allowsFreezingPanes: Bool {
         guard let source = document.numbersEditingSource else { return !document.isPlainText }
         guard let table = source.tables[activeSheet.id] else { return false }
-        return !table.isPivot && !table.hasUnmergedChanges && (table.headerRows > 0 || table.headerColumns > 0)
+        return !table.hasUnmergedChanges && (table.headerRows > 0 || table.headerColumns > 0)
     }
     var allowsInsertingAndDeleting: Bool { document.allowsMovingCells(in: activeSheet.id) }
     /// Moving and naming the tables on a canvas, which Numbers documents keep

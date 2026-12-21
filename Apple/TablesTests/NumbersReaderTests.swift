@@ -383,6 +383,7 @@ struct NumbersDocumentBuilder {
         var patchedTiles: Set<Int> = []
         /// Gives the table the UUID formulas in other tables refer to it by.
         var uuid: MergeOwners.UUID?
+        var isPivot = false
         var headerRows = 0
         var headerColumns = 0
         var footerRows = 0
@@ -688,6 +689,7 @@ struct NumbersDocumentBuilder {
                 .message(2, ProtobufWriter().float(1, 300).float(2, 200)))
         } ?? ProtobufWriter()
         var info = ProtobufWriter().message(1, drawable).message(2, Self.reference(modelIdentifier))
+        if table.isPivot { info = info.bool(16, true) }
         if let fitted = table.fittedRowHeights {
             let rows = fitted.reduce(ProtobufWriter()) { $0.message(1, ProtobufWriter().varint(1, 0).float(2, $1)) }
             info = info.message(14, ProtobufWriter().message(1, rows))
