@@ -46,6 +46,7 @@ struct WorkbookImportTests {
         live += [9, 37, 1, 0, 0, 0, 0, 0, 0, 0]
         live += withUnsafeBytes(of: Double(-9).bitPattern.littleEndian, Array.init)
         live += [0, 0, 11, 0, 0, 0, 0x44, 0, 0, 0, 0, 0, 0xC0, 0x1E, 2, 0, 5, 0, 0, 0, 0, 0x92, 1, 0]
+        live += [0xB0, 1, 16, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0]
         var converted = try WorkbookImport.open(package(live)).workbook
         let b1 = CellAddress(a1: "B1")!
         #expect(converted.sheets[0][b1].formula == "A1*2")
@@ -54,6 +55,7 @@ struct WorkbookImportTests {
         let reread = try XLSXReader.workbook(from: XLSXWriter.data(from: converted))
         #expect(reread.sheets[0][b1].value == .number(14))
         #expect(reread.sheets[0][b1].formula == "A1*2")
+        #expect(reread.sheets[0].mergedRanges.map(\.a1) == ["A2:C2"])
         let truncated = try package(Array(sheet.dropLast()))
         #expect(throws: WorkbookImport.Failure.self) { try WorkbookImport.open(truncated) }
     }

@@ -69,13 +69,14 @@ enum XLSBReader {
         var strings: [String] = [], formats = XLSXReader.builtInNumberFormats
         var styles: [Int] = [], inStyles = false
         var sheets: [(name: String, state: Int, path: String)] = []
-        var macDates = false
+        var macDates = false, skippedCharts = false
         try records(book) { kind, record in
             if kind == 153 { macDates = try record.number(0) & 1 != 0 }
             guard kind == 156 else { return }
             let id = try record.string(8)
-            guard let link = links.first(where: { $0.id == id }), link.type.hasSuffix("/worksheet"),
-                  let path = Parts.packagePath(of: link, relativeTo: "xl") else { throw invalid }
+            guard let link = links.first(where: { $0.id == id }) else { throw invalid }
+            if link.type.hasSuffix("/chartsheet") { skippedCharts = true; return }
+            guard link.type.hasSuffix("/worksheet"), let path = Parts.packagePath(of: link, relativeTo: "xl") else { throw invalid }
             let name = try record.string(12 + 2 * record.number(8))
             sheets.append((name, try record.number(0), path))
         }
@@ -104,6 +105,17 @@ enum XLSBReader {
             sheet.isVeryHidden = info.state == 2
             var row = -1, inData = false, completed = false
             try records(data) { kind, record in
+                if kind == 176 {
+                    let top = try record.number(0), bottom = try record.number(4)
+                    let left = try record.number(8), right = try record.number(12)
+                    guard top <= bottom, bottom < Worksheet.maximumRowCount,
+                          left <= right, right < Worksheet.maximumColumnCount else { throw invalid }
+                    sheet.rowCount = max(sheet.rowCount, bottom + 1)
+                    sheet.columnCount = max(sheet.columnCount, right + 1)
+                    sheet.mergedRanges.append(CellRange(start: CellAddress(row: top, column: left),
+                                                        end: CellAddress(row: bottom, column: right)))
+                    return
+                }
                 if kind == 145 { inData = true; return }
                 if kind == 146 { completed = inData; inData = false; return }
                 guard inData else { return }
@@ -150,6 +162,7 @@ enum XLSBReader {
         workbook.unsupportedFeatures.record(.formatting, isPreserved: false)
         if keptAsValues { workbook.unsupportedFeatures.record(.formulasAsValues, isPreserved: false) }
         if entries["xl/vbaProject.bin"] != nil { workbook.unsupportedFeatures.record(.macros, isPreserved: false) }
+        if skippedCharts { workbook.unsupportedFeatures.record(.chartsAndImages, isPreserved: false) }
         if hasFormulas { workbook.recalculate() }
         return workbook
     }
