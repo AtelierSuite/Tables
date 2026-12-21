@@ -282,6 +282,28 @@ struct NumbersWriterTests {
         #expect(reread.sheets[0][CellAddress(a1: "A2")!].value == .text("Rent"))
     }
 
+    @Test("Reordering a Numbers sheet keeps its tables together and edits the correct table")
+    func reorderSheets() throws {
+        var document = NumbersDocumentBuilder()
+        document.addSheet("Budget", tables: [
+            .init(name: "Income", rows: [[.number(1, exponent: 0)]]),
+            .init(name: "Spending", rows: [[.number(2, exponent: 0)]]),
+        ])
+        document.addSheet("Summary", tables: [.init(name: "Total", rows: [[.number(3, exponent: 0)]])])
+        let (book, source) = try NumbersReader.document(from: document.singleFile())
+        let cell = CellAddress(row: 0, column: 0)
+        var copy = book
+        copy.moveSheet(book.sheets[2].id, to: 0)
+        copy.sheets[0][cell].value = .number(4)
+        let edited = NumbersEditPolicy.reconcile(copy, from: book, source: source)
+        #expect(edited.violation == nil)
+        let saved = try NumbersReader.workbook(from: save(edited.workbook, source))
+        #expect(saved.sheets.map(\.name) == copy.sheets.map(\.name))
+        #expect(saved.sheets.map { $0[cell].value } == [.number(4), .number(1), .number(2)])
+        copy.sheets.swapAt(0, 1)
+        #expect(NumbersEditPolicy.violation(in: copy, source: source) == .structure)
+    }
+
     @Test("A table sharing its sheet with others can't be renamed, being named after both")
     func refusesRenamingSharedSheet() throws {
         var document = NumbersDocumentBuilder()

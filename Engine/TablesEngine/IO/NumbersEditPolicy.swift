@@ -59,9 +59,9 @@ public enum NumbersEditPolicy {
         let sheetNames = NumbersSource.sheetNames(of: new, tables: source.tables)
         // Rows and columns moving rewrite the formulas reading them, and
         // the cells left where moved ones were aren't theirs to go back to.
-        let moved = zip(new.sheets, old.sheets).contains { $0.origins != $1.origins }
+        let moved = new.sheets.contains { $0.origins != old[$0.id]?.origins }
         for (index, sheet) in new.sheets.enumerated() {
-            let previous = old.sheets[index]
+            guard let previous = old[sheet.id] else { return (old, .structure) }
             guard sheet != previous, let table = source.tables[sheet.id],
                   let imported = source.imported[sheet.id] else { continue }
             for address in Set(sheet.cells.keys).union(previous.cells.keys) {
@@ -152,10 +152,26 @@ public enum NumbersEditPolicy {
     /// Why the change from `old` to `new` touches more than cells, sizes, and
     /// rows and columns that can be moved, if it does.
     private static func structuralViolation(_ new: Workbook, from old: Workbook, source: NumbersSource) -> Violation? {
-        guard new.sheets.map(\.id) == old.sheets.map(\.id),
-              new.definedNames == old.definedNames else { return .structure }
+        let ids = new.sheets.map(\.id)
+        guard new.definedNames == old.definedNames else { return .structure }
+        if ids != old.sheets.map(\.id) {
+            guard ids.count == old.sheets.count, Set(ids) == Set(old.sheets.map(\.id)) else { return .structure }
+            guard !source.archive.patchedObjects.contains(NumbersReader.documentIdentifier) else { return .unmergedChanges }
+            var groups: [UInt64: [Worksheet.ID]] = [:]
+            for sheet in old.sheets {
+                guard let id = source.tables[sheet.id]?.sheetIdentifier else { return .structure }
+                groups[id, default: []].append(sheet.id)
+            }
+            var remaining = ids[...]
+            while let first = remaining.first {
+                guard let id = source.tables[first]?.sheetIdentifier, let group = groups[id],
+                      remaining.starts(with: group) else { return .structure }
+                remaining = remaining.dropFirst(group.count)
+            }
+        }
         if let violation = canvasViolation(new, from: old, source: source) { return violation }
-        for (sheet, previous) in zip(new.sheets, old.sheets) where sheet != previous {
+        for sheet in new.sheets {
+            guard let previous = old[sheet.id], sheet != previous else { continue }
             // A sheet takes its name from Numbers' sheet when it has the
             // sheet to itself; one of several tables is named after both.
             if sheet.name != previous.name, source.tables[sheet.id].map({ $0.sharesSheet || $0.sheetIdentifier == nil }) ?? true {

@@ -138,6 +138,9 @@ public enum NumbersWriter {
             guard renamedBack != imported else { continue }
             try TableWriter(sheet: sheet, imported: imported, table: table, sheetNames: sheetNames).write(into: &patch)
         }
+        if workbook.sheets.map(\.id) != source.imported.sheets.map(\.id) {
+            try patch.reorderSheets(in: workbook, source: source)
+        }
         try writeCanvases(of: workbook, source: source, into: &patch)
         guard !patch.isEmpty else { return nil }
         try patch.countFormulas()
@@ -274,6 +277,23 @@ private struct Patch {
         references[owner, default: []].append(identifier)
         newTiles.append((identifier, owner))
         return identifier
+    }
+
+    mutating func reorderSheets(in workbook: Workbook, source: NumbersSource) throws {
+        let id = NumbersReader.documentIdentifier
+        guard var document = self[id] else { throw NumbersEditPolicy.Violation.structure }
+        var seen = Set<UInt64>()
+        let order = workbook.sheets.compactMap { source.tables[$0.id]?.sheetIdentifier }.filter { seen.insert($0).inserted }
+        var references = document.messages(1)
+        let slots = references.indices.filter { references[$0].uint(1).map(seen.contains) == true }
+        guard slots.count == order.count else { throw NumbersEditPolicy.Violation.structure }
+        let byID = Dictionary(slots.map { (references[$0].uint(1), references[$0]) }, uniquingKeysWith: { first, _ in first })
+        for (slot, sheet) in zip(slots, order) {
+            guard let reference = byID[sheet] else { throw NumbersEditPolicy.Violation.structure }
+            references[slot] = reference
+        }
+        document.set(1, messages: references)
+        try change(id, to: document)
     }
 
     // MARK: - Recalculation
