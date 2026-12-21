@@ -129,6 +129,7 @@ public sealed partial class MainWindow : Window
 
     readonly MenuFlyoutSubItem numberFormatsItem = new(), hiddenSheetsItem = new();
     readonly ToggleMenuFlyoutItem gridLinesItem = new(), headingsItem = new(), zerosItem = new(), formulasItem = new(), filterItem = new();
+    readonly MenuFlyoutItem numbersSheetItem = new();
     readonly MenuFlyoutItem protectSheetItem = new(), protectWorkbookItem = new(), pivotsItem = new(), passwordItem = new();
     readonly List<MenuFlyoutItem> linkItems = new(), commentItems = new(), filterItems = new();
 
@@ -152,7 +153,8 @@ public sealed partial class MainWindow : Window
         var file = Bar("Mac.Menu.File",
             Command("Mac.Menu.New", "new", "Ctrl+N"), Command("Windows.Menu.NewWindow", "newWindow", "Ctrl+Shift+N"), Command("Mac.Menu.Open", "open", "Ctrl+O"), recentItem, Line(),
             Command("Web.Menu.Save", "save", "Ctrl+S"), Command("Web.Menu.SaveAs", "saveAs", "Ctrl+Shift+S"),
-            Sub("Mac.Menu.ExportTo", Command("Mac.Menu.Export.Workbook", "export:xlsx"), Command("Mac.Menu.Export.CSV", "export:csv"), Command("Mac.Menu.Export.TSV", "export:tsv")),
+            Sub("Mac.Menu.ExportTo", Command("Mac.Menu.Export.Workbook", "export:xlsx"),
+                Configure(numbersSheetItem, "Mac.Menu.Export.NumbersSheet", "export:numbers"), Command("Mac.Menu.Export.CSV", "export:csv"), Command("Mac.Menu.Export.TSV", "export:tsv")),
             Line(), Command("Mac.Menu.PageSetup", "pageSetup"), Command("Mac.Menu.Print", "print", "Ctrl+P"),
             Line(), Configure(passwordItem, "Mac.Menu.SetPassword", "setPassword"), Command("Mac.Menu.Properties", "properties"),
             Line(), Command("Mac.Menu.Close", "close", "Alt+F4"));
@@ -280,6 +282,7 @@ public sealed partial class MainWindow : Window
         validationItem.IsEnabled = rulesItem.IsEnabled = Allows("allowsValidation");
         protectSheetItem.IsEnabled = protectWorkbookItem.IsEnabled = comments;
         passwordItem.IsEnabled = Allows("allowsPassword");
+        numbersSheetItem.IsEnabled = !Allows("hasPassword");
     }
 
     static readonly (string Preset, string Key)[] BorderPresets =
@@ -1057,7 +1060,7 @@ public sealed partial class MainWindow : Window
         var file = await picker.PickSaveFileAsync();
         grid.FocusGrid();
         if (file == null) return;
-        var result = await engine.Call("save", new JsonObject { ["format"] = format, ["keep"] = true });
+        var result = await engine.Call(format == "numbers" ? "exportNumbersSheet" : "save", new JsonObject { ["format"] = format, ["keep"] = true });
         if (!result.Ok || result.Payload == null)
         {
             await ShowMessage(result.Error ?? "");

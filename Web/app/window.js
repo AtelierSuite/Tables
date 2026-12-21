@@ -557,6 +557,8 @@ export class WorkbookWindow {
         label: t("Mac.Menu.ExportTo"),
         disabled: !this.document,
         submenu: [
+          { label: t("Mac.Menu.Export.NumbersSheet"), disabled: !!this.engine.info?.hasPassword,
+            action: () => this.exportAs("numbers", "exportNumbersSheet") },
           ...formats.map((format) => ({ label: exportLabels[format], action: () => this.exportAs(format) })),
           { separator: true },
           { label: t("Web.Menu.Export.PDF"), action: () => this.exportPDF() },
@@ -1720,11 +1722,11 @@ export class WorkbookWindow {
   }
 
   /** Saves a copy in another format, leaving the open document as it is. */
-  async exportAs(format) {
+  async exportAs(format, command = "save") {
     if (!this.document) return;
     await this.grid.commitIfEditing();
     try {
-      const { result, payload } = await this.engine.call("save", { format, keep: true });
+      const { result, payload } = await this.engine.call(command, { format, keep: true });
       await files.saveFileAs(payload, result.fileName, format);
     } catch (error) {
       this.showMessage(error.message, "error");

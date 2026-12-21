@@ -1191,11 +1191,18 @@ private extension TableWriter {
     /// new ones are given one.
     private func rewriteIdentifiers(_ identifier: UInt64, moves: Moves, patch: inout Patch) throws {
         guard var map = patch[identifier] else { return }
+        NumbersWriter.resizeIdentifiers(&map, rows: moves.fileRows, columns: moves.fileColumns)
+        try patch.change(identifier, to: map)
+    }
+}
+
+extension NumbersWriter {
+    static func resizeIdentifiers(_ map: inout ProtobufMessage, rows: [Int?], columns: [Int?]) {
         func rewrite(sorted: Int, indexForUID: Int, uidForIndex: Int, fileIndices: [Int?]) {
             let uids = map.messages(sorted)
             let forIndex = map.uints(uidForIndex).map(Int.init)
             let packed = map.fields.contains { $0.number == uidForIndex && { if case .bytes = $0 { return true }; return false }($0.value) }
-            var assigned: [(upper: UInt64, lower: UInt64)] = fileIndices.map { file in
+            let assigned: [(upper: UInt64, lower: UInt64)] = fileIndices.map { file in
                 if let file, file < forIndex.count, forIndex[file] < uids.count {
                     let uid = uids[forIndex[file]]
                     return (uid.uint(2) ?? 0, uid.uint(1) ?? 0)
@@ -1215,9 +1222,8 @@ private extension TableWriter {
             Self.setUInts(&map, indexForUID, order.map(UInt64.init), packed: packed)
             Self.setUInts(&map, uidForIndex, uidOfIndex.map(UInt64.init), packed: packed)
         }
-        rewrite(sorted: 1, indexForUID: 2, uidForIndex: 3, fileIndices: moves.fileColumns)
-        rewrite(sorted: 4, indexForUID: 5, uidForIndex: 6, fileIndices: moves.fileRows)
-        try patch.change(identifier, to: map)
+        rewrite(sorted: 1, indexForUID: 2, uidForIndex: 3, fileIndices: columns)
+        rewrite(sorted: 4, indexForUID: 5, uidForIndex: 6, fileIndices: rows)
     }
 
     private static func setUInts(_ message: inout ProtobufMessage, _ number: Int, _ values: [UInt64], packed: Bool) {
@@ -1229,7 +1235,9 @@ private extension TableWriter {
             message.set(number, values.map { .varint($0) })
         }
     }
+}
 
+private extension TableWriter {
     private static func stroke(_ side: BorderSide) -> ProtobufMessage {
         let dotted = side.lineStyle == .dotted
         let lengths = dotted ? [0.0001, 2.0] : side.lineStyle.dashPattern

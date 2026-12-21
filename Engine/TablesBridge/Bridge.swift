@@ -90,6 +90,11 @@ final class Bridge {
             session.document.password = password
             session.markChanged(layout: false)
             return nil
+        case "exportNumbersSheet":
+            guard session.document.password == nil else { throw NumbersEditPolicy.Violation.structure }
+            output = try NumbersWriter.exportSheet(in: session.document.workbook, at: session.activeIndex)
+            let base = (session.document.fileName as NSString).deletingPathExtension
+            return ["fileName": "\(base.isEmpty ? "Untitled" : base).numbers", "format": "numbers"]
         case "save":
             let requested = (r["format"] as? String).flatMap(WebDocument.SaveFormat.init(rawValue:))
             let format = requested ?? session.document.defaultSaveFormat

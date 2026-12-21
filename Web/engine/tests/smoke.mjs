@@ -290,6 +290,21 @@ test("charts the selection, reads the chart's data back and keeps it through a s
   assert.equal(engine.call({ cmd: "addChart", kind: "pie" }).response.ok, false);
 });
 
+test("exports editable Numbers cells without replacing the open workbook", () => {
+  call("new", { name: "Cost.xlsx" });
+  call("commit", { row: 0, column: 0, text: "21" });
+  call("commit", { row: 1, column: 0, text: "=A1*2" });
+  const { result, payload } = call("exportNumbersSheet");
+  assert.equal(result.fileName, "Cost.numbers");
+  assert.equal(call("info").result.fileName, "Cost.xlsx");
+  call("open", { name: result.fileName }, payload);
+  assert.ok(texts().some((op) => op.t === "42"));
+  call("commit", { row: 0, column: 0, text: "17" });
+  const saved = call("save").payload;
+  call("open", { name: result.fileName }, saved);
+  assert.ok(texts().some((op) => op.t === "34"));
+});
+
 for (const path of process.argv.slice(2)) {
   const name = path.split("/").pop();
   test(`opens ${name}`, () => {

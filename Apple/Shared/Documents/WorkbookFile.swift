@@ -198,8 +198,7 @@ struct WorkbookFile {
     /// as it writes the sheet at `exportSheetIndex`.
     func fileWrapper(contentType: UTType, existing: FileWrapper?, exportSheetIndex: Int) throws -> FileWrapper {
         if Self.isNumbers(contentType) {
-            // Only into the document it came from: Tables can patch a Numbers
-            // document but can't make one.
+            // Save preserves the original document. Sheet export creates a separate file.
             guard let numbersSource else { throw CocoaError(.fileWriteUnsupportedScheme) }
             return try NumbersWriter.fileWrapper(for: workbook, source: numbersSource, existing: existing)
         }

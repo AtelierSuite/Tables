@@ -395,6 +395,13 @@ struct WorkbookView: View {
         Button("TitleMenu.Print", systemImage: "printer") { printSheet() }
             .disabled(activeSheet.isChartSheet)
             .accessibilityIdentifier("print")
+        if !document.isLocked && document.password == nil && !activeSheet.isChartSheet {
+            ShareLink(item: WorkbookExport.NumbersSheet(export: export),
+                      preview: SharePreview(export.name, image: Image(systemName: "tablecells"))) {
+                Label("Mac.Menu.Export.NumbersSheet", systemImage: "tablecells")
+            }
+            .accessibilityIdentifier("exportNumbersSheet")
+        }
         Menu("TitleMenu.ExportPDF", systemImage: "doc.richtext") {
             Button("TitleMenu.ExportPDF.Workbook") { exportPDF(.workbook) }
             Button("TitleMenu.ExportPDF.Sheet") { exportPDF(.sheet) }

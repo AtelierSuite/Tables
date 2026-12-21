@@ -172,6 +172,7 @@ final class WorkbookDocument: NSDocument {
     // MARK: - Exporting
 
     @objc func exportAsWorkbook(_ sender: Any?) { export(as: .openXMLWorkbook) }
+    @objc func exportNumbersSheet(_ sender: Any?) { export(as: .numbersDocument) }
     @objc func exportAsCSV(_ sender: Any?) { export(as: .commaSeparatedText) }
     @objc func exportAsTSV(_ sender: Any?) { export(as: .tabSeparatedText) }
 
@@ -185,9 +186,15 @@ final class WorkbookDocument: NSDocument {
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url, let self else { return }
             do {
-                let wrapper = try self.file.fileWrapper(
-                    contentType: type, existing: nil, exportSheetIndex: self.state.activeIndex(in: self.workbook)
-                )
+                let index = self.state.activeIndex(in: self.workbook)
+                let wrapper: FileWrapper
+                if type == .numbersDocument {
+                    guard !self.file.isLocked, self.file.password == nil else { throw CocoaError(.fileWriteNoPermission) }
+                    let data = try NumbersWriter.exportSheet(in: self.workbook, at: index)
+                    wrapper = FileWrapper(regularFileWithContents: data)
+                } else {
+                    wrapper = try self.file.fileWrapper(contentType: type, existing: nil, exportSheetIndex: index)
+                }
                 try wrapper.write(to: url, options: .atomic, originalContentsURL: nil)
             } catch {
                 self.presentError(error, modalFor: window, delegate: nil, didPresent: nil, contextInfo: nil)
@@ -213,6 +220,9 @@ final class WorkbookDocument: NSDocument {
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(exportNumbersSheet(_:)) {
+            return !file.isLocked && file.password == nil && !activeSheet.isChartSheet
+        }
         // Delimited text and Numbers documents have nowhere to keep them.
         if item.action == #selector(showDocumentProperties(_:)) || item.action == #selector(runPageLayout(_:))
             || item.action == #selector(setPassword(_:)) {

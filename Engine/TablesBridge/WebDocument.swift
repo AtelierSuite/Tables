@@ -113,8 +113,7 @@ struct WebDocument {
     func data(as format: SaveFormat, sheetIndex: Int) throws -> Data {
         switch format {
         case .numbers:
-            // Only into the document it came from: Tables can patch a Numbers
-            // document but can't make one.
+            // Save preserves the original document. Sheet export creates a separate file.
             guard let numbersSource else { throw Failure(errorDescription: String(localized: "Web.Error.NumbersOnly")) }
             let wrapper = try NumbersWriter.fileWrapper(for: workbook, source: numbersSource, existing: nil)
             guard let contents = wrapper.regularFileContents else {

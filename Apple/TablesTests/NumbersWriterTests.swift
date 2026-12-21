@@ -7,6 +7,43 @@ import Testing
 
 @Suite("Numbers saving")
 struct NumbersWriterTests {
+    @Test func exportsIndependentEditableSheet() throws {
+        let input = try #require(CellAddress(a1: "A2"))
+        let total = try #require(CellAddress(a1: "B300"))
+        var sheet = Worksheet(name: "Budget")
+        sheet.rowCount = 300
+        sheet.frozenRows = 1
+        sheet.hiddenRows = [5]
+        sheet[input] = Cell(value: .number(21))
+        sheet[total] = Cell(formula: "SUM(A2:A3)*2")
+        let original = Workbook(sheets: [Worksheet(name: "Other"), sheet])
+        let data = try NumbersWriter.exportSheet(in: original, at: 1)
+        let second = try NumbersWriter.exportSheet(in: original, at: 1)
+        let key = "Metadata/DocumentIdentifier"
+        let firstID = try #require(ZipArchive.entries(in: data)[key])
+        #expect(try ZipArchive.entries(in: second)[key] != firstID)
+        let document = try NumbersReader.document(from: data)
+        var copy = document.workbook
+        #expect(copy.sheets.map(\.name) == ["Budget"])
+        #expect(copy.sheets[0].hiddenRows == [5])
+        #expect(copy.sheets[0].frozenRows == 1)
+        #expect(copy.sheets[0][total].value == .number(42))
+        copy.sheets[0][input] = Cell(value: .number(17))
+        let wrapper = try NumbersWriter.fileWrapper(
+            for: CalculationEngine.recalculated(copy), source: document.source, existing: nil)
+        let reopened = try NumbersReader.workbook(from: #require(wrapper.regularFileContents))
+        #expect(reopened.sheets[0][total].formula == "SUM(A2:A3)*2")
+        #expect(reopened.sheets[0][total].value == .number(34))
+    }
+
+    @Test func rejectsOversizedNumbersExport() {
+        var sheet = Worksheet(name: "Wide")
+        sheet.columnCount = NumbersEditPolicy.maximumColumnCount + 1
+        #expect(throws: NumbersEditPolicy.Violation.structure) {
+            try NumbersWriter.exportSheet(in: Workbook(sheets: [sheet]), at: 0)
+        }
+    }
+
     private func budget(_ rows: [[NumbersDocumentBuilder.Cell]] = [
         [.text("Item"), .text("Amount")],
         [.styledText("Rent", style: 77), .number(1_200, exponent: 0)],
