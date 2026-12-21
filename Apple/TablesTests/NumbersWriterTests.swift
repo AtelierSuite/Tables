@@ -377,6 +377,44 @@ struct NumbersWriterTests {
         #expect(reopened.sheets[1][b].value == .text("Source!A1"))
     }
 
+    @Test("New Numbers sheets declare the styles they use from other files in the package")
+    func addedSheetLinks() throws {
+        var entries = try ZipArchive.orderedEntries(in: NumbersWriter.exportWorkbook(Workbook(sheets: [Worksheet(name: "Base")])))
+        let original = try NumbersReader.document(entries: entries, layout: .singleFile).source.archive
+        var metadata = try #require(original[2]?.message)
+        let path = try #require(original[2]?.path)
+        metadata.set(3, messages: metadata.messages(3).map { component in
+            guard component.string(2)?.hasPrefix("CalculationEngine") == true else { return component }
+            var trimmed = component
+            trimmed.set(6, messages: component.messages(6).filter { $0.uint(2) == nil })
+            return trimmed
+        })
+        let index = try #require(entries.firstIndex { $0.path == path })
+        entries[index].data = original.data(for: path, changing: [2: metadata])
+        let (book, source) = try NumbersReader.document(entries: entries, layout: .singleFile)
+        var copy = book
+        _ = copy.addSheet(named: "More")
+        let checked = NumbersEditPolicy.reconcile(copy, from: book, source: source)
+        #expect(checked.violation == nil)
+        let archive = try NumbersReader.document(from: save(checked.workbook, source)).source.archive
+        let components = try #require(archive[2]?.message.messages(3))
+        var owners: [String: ProtobufMessage] = [:]
+        for component in components {
+            if let locator = component.string(3) ?? component.string(2) { owners["Index/\(locator).iwa"] = component }
+        }
+        let roots = Set(components.compactMap { $0.uint(1) })
+        var checkedLinks = 0
+        for (id, object) in archive.objects where original[id] == nil {
+            let declared = Set(try #require(owners[object.path]).messages(6).compactMap { $0.uint(2) })
+            for target in archive.messageInfo(for: id)?.uints(5) ?? [] {
+                guard let other = archive[target], other.path != object.path, !roots.contains(target) else { continue }
+                checkedLinks += 1
+                #expect(declared.contains(target), "\(id) uses \(target) in \(other.path)")
+            }
+        }
+        #expect(checkedLinks > 0)
+    }
+
     @Test("New Numbers sheets keep existing attachments and register live references in both directions")
     func addNumbersSheets() throws {
         let a = CellAddress(row: 0, column: 0), b = CellAddress(row: 1, column: 0)

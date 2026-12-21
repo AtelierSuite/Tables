@@ -84,7 +84,15 @@ struct NumbersSheetTemplate {
             guard let key = styleName(object) else { continue }
             styles[object.type, default: [:]][key] = min(id, styles[object.type]?[key] ?? id)
         }
-        for id in external {
+        let presets = archive.identifiers(ofType: 6008).sorted()
+        guard let stylesheet = template.identifiers(ofType: 401).first, let last = presets.last else {
+            throw NumbersEditPolicy.Violation.structure
+        }
+        globals.styles[stylesheet] = try unique(401)
+        for (index, id) in template.identifiers(ofType: 6008).sorted().enumerated() {
+            globals.styles[id] = index < presets.count ? presets[index] : last
+        }
+        for id in external where globals.styles[id] == nil {
             guard let style = template[id], let key = styleName(style) ?? style.message.message(1)?.message(3)?.uint(1)
                 .flatMap({ template[$0] }).flatMap(styleName), let target = styles[style.type]?[key]
             else { throw NumbersEditPolicy.Violation.structure }
@@ -180,6 +188,23 @@ struct NumbersSheetTemplate {
             engine.set(2, message: tracker)
             changes[globals.engine] = engine
         }
+        var located: [String: Int] = [:]
+        for (index, component) in updated.enumerated() {
+            if let locator = component.string(3) ?? component.string(2) { located["Index/\(locator).iwa"] = index }
+        }
+        for (path, added) in additions.sorted(by: { $0.key < $1.key }) {
+            guard let index = located[path] else { continue }
+            var declared = Set(updated[index].messages(6).compactMap { $0.uint(2) ?? $0.uint(1) })
+            for target in added.flatMap({ infos[$0.identifier]?.uints(5) ?? [] }) {
+                guard let object = archive[target], object.path != path,
+                      let owner = located[object.path].flatMap({ updated[$0].uint(1) }),
+                      declared.insert(target).inserted else { continue }
+                var link = Message()
+                link.set(1, uint: owner)
+                if owner != target { link.set(2, uint: target) }
+                updated[index].append(6, message: link)
+            }
+        }
         metadata.set(1, uint: nextID - 1)
         metadata.set(3, messages: updated)
         changes[Self.metadata] = metadata
@@ -258,6 +283,37 @@ private extension ProtobufMessage {
         guard !children.isEmpty else { return }
         for index in children.indices { children[index].modify(path.dropFirst(), change) }
         set(field, messages: children)
+    }
+}
+
+private extension ProtobufMessage {
+    var referenceTarget: UInt64? {
+        guard fields.count == 1, fields[0].number == 1, case .varint(let id) = fields[0].value else { return nil }
+        return id
+    }
+
+    mutating func remapReferences(_ map: [UInt64: UInt64], depth: Int = 0) -> Bool {
+        guard depth < 24 else { return false }
+        var changed = false
+        for number in Set(fields.map(\.number)) {
+            var edited = false
+            let values = fields.filter { $0.number == number }.map { field -> Value in
+                guard case .bytes(let slice) = field.value, !slice.isEmpty, var child = try? ProtobufMessage(slice) else { return field.value }
+                if let id = child.referenceTarget {
+                    guard let target = map[id] else { return field.value }
+                    child.set(1, uint: target)
+                } else if !child.remapReferences(map, depth: depth + 1) {
+                    return field.value
+                }
+                edited = true
+                return .bytes(child.encoded()[...])
+            }
+            if edited {
+                set(number, values)
+                changed = true
+            }
+        }
+        return changed
     }
 }
 
@@ -341,7 +397,10 @@ private struct SheetCopy {
             for field in [2, 4, 5, 6, 11, 12, 16, 17, 18, 19, 20, 21, 22] { value.modify([field], reference) }
         }
         if !styles.isEmpty {
-            func style(_ value: inout Message) { remap(&value, field: 1, using: styles) }
+            _ = message.remapReferences(styles)
+            let targets = Set(styles.values)
+            let remaining = styles.filter { !targets.contains($0.key) }
+            func style(_ value: inout Message) { remap(&value, field: 1, using: remaining) }
             switch id {
             case 904475: message.modify([22], style)
             case 904538:
