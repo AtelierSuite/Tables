@@ -1958,6 +1958,60 @@ struct NumbersFormattingTests {
         return source.archive[entry.message(4)]?.message
     }
 
+    @Test("Cells reset, moved away from, merged over or pasted over blank go back to the table's own style", arguments: [
+        "reset", "resetHeader", "move", "merge", "copyBlank",
+    ])
+    @MainActor func returnsToTableStyle(_ change: String) throws {
+        let (workbook, source) = try document()
+        let address = CellAddress(a1: change == "resetHeader" ? "B1" : "B3")!
+        var styled = workbook
+        styled.sheets[0].addRows(2)
+        styled.sheets[0][address].style.isItalic = true
+        styled.sheets[0][address].style.fontSize = 20
+        let id = styled.sheets[0].id, blank = CellAddress(a1: "B5")!
+        var edited = styled
+        switch change {
+        case "move":
+            let moved = edited.moveCells(CellRange(start: address, end: address), on: id, to: blank)
+            #expect(moved)
+        case "merge":
+            let range = CellRange(a1Range: "A3:B3")!
+            let merged = edited.sheets[0].mergeKeepingFirstCell(range)
+            #expect(merged)
+            edited.sheets[0].unmerge(range)
+        case "copyBlank":
+            let copied = edited.moveCells(CellRange(start: blank, end: blank), on: id, to: address, copying: true)
+            #expect(copied)
+        default:
+            let state = EditorState()
+            state.select(address)
+            state.clearFormatting(in: &edited)
+        }
+        let (result, violation) = NumbersEditPolicy.reconcile(edited, from: workbook, source: source)
+        #expect(violation == nil)
+        var typed = result
+        typed.sheets[0][address] = CellInputParser.cell(from: "9", replacing: result.sheets[0][address])
+
+        let expected = workbook.sheets[0].clearedStyle(at: address)
+        #expect(expected.fontSize == 10)
+        let (reread, _) = try NumbersReader.document(from: save(typed, source))
+        let cell = reread.sheets[0][address]
+        #expect(cell.value == .number(9))
+        #expect(NumbersStyles.TextFormat(cell.style) == NumbersStyles.TextFormat(expected))
+        #expect(NumbersStyles.CellFormat(cell.style) == NumbersStyles.CellFormat(expected))
+    }
+
+    @Test("A cell given the look of Tables' default on purpose keeps it")
+    func choosesDefaultStyle() throws {
+        let (workbook, source) = try document()
+        let edited = edit(workbook, "B3") { $0 = .default }
+        let (result, _) = NumbersEditPolicy.reconcile(edited, from: workbook, source: source)
+        let (reread, _) = try NumbersReader.document(from: save(result, source))
+        let style = reread.sheets[0][CellAddress(a1: "B3")!].style
+        #expect(style.fontSize == CellStyle.default.fontSize)
+        #expect(style.fontName == CellStyle.default.fontName)
+    }
+
     @Test("Bold, italic, colours, size and alignment are saved as variations of the cell's styles")
     func formats() throws {
         let (workbook, source) = try document()

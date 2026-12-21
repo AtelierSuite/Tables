@@ -378,7 +378,7 @@ final class WebSession {
         change {
             for address in selectedStoredAddresses() {
                 var cell = workbook.sheets[index][address]
-                cell.style = .default
+                cell.style = workbook.sheets[index].clearedStyle(at: address)
                 workbook.sheets[index][address] = cell
             }
         }

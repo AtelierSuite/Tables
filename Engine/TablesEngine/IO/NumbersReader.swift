@@ -169,10 +169,6 @@ public enum NumbersReader {
                 let name = models.count == 1 || tableName.isEmpty ? sheetName : "\(sheetName) – \(tableName)"
                 worksheet.name = workbook.uniqueSheetName(basedOn: name)
                 worksheet.origins = SheetOrigins()
-                worksheet.tableEdges = TableEdges(
-                    headerRows: model.message.int(9) ?? 0, footerRows: model.message.int(11) ?? 0,
-                    headerColumns: model.message.int(10) ?? 0
-                )
                 if model.message.bool(12) {
                     worksheet.frozenRows = min(model.message.int(9) ?? 0, max(0, worksheet.rowCount - 1))
                 }
@@ -726,6 +722,7 @@ public final class NumbersSource: @unchecked Sendable {
                 expanded[id] = table
                 baseline.sheets[index] = sheet
                 baseline.sheets[index].id = id
+                baseline.sheets[index].tablePartStyles = []
             }
         }
         let source = NumbersSource(layout: layout, entries: entries, package: package, archive: result.archive,
@@ -781,6 +778,10 @@ private struct TableReader {
         worksheet.rowCount = min(max(rowCount, 1), Worksheet.maximumRowCount)
         worksheet.columnCount = min(max(columnCount, 1), Worksheet.maximumColumnCount)
 
+        let regions = NumbersStyles.Regions(model: table)
+        worksheet.tableEdges = TableEdges(
+            headerRows: regions.headerRows, footerRows: regions.footerRows, headerColumns: regions.headerColumns)
+
         guard let store = table.message(4) else { return }
         let strings = Self.dataList(store.message(4), in: archive) { $0.string(3) ?? "" }
         let richText = Self.dataList(store.message(17), in: archive) { Self.text(ofRichTextPayload: $0.message(9), in: archive) }
@@ -797,7 +798,8 @@ private struct TableReader {
         }.merging(Self.dataList(store.message(TableStoreField.legacyFormats), in: archive) { entry in
             entry.message(6).flatMap { NumbersFormats.code(for: $0, language: language) }
         }) { current, _ in current }
-        var formatting = Formatting(regions: NumbersStyles.Regions(model: table), rowCount: rowCount, archive: archive)
+        var formatting = Formatting(regions: regions, rowCount: rowCount, archive: archive)
+        worksheet.tablePartStyles = formatting.partStyles
 
         // Rows are stored in tiles of a fixed number of rows each.
         let tiles = store.message(3)
@@ -850,7 +852,7 @@ private struct TableReader {
                         }
                     }
                     if formulas[address] != nil { results[address] = cell ?? Cell() }
-                    guard row < worksheet.rowCount, column < worksheet.columnCount, let cell, !cell.isEmptyEntirely else { continue }
+                    guard row < worksheet.rowCount, column < worksheet.columnCount, let cell else { continue }
                     worksheet[address] = cell
                 }
             }
@@ -902,6 +904,11 @@ private struct TableReader {
             resolver = NumbersStyles.Resolver { archive[$0]?.message }
         }
 
+        var partStyles: [CellStyle] {
+            guard regions.hasBodyStyles else { return [] }
+            return zip(regions.text, regions.cell).map { resolver.style(text: $0, cell: $1) }
+        }
+
         /// A cell's formatting: its own styles' where it has them, else its
         /// part of the table's, over `base`, which keeps the number format.
         mutating func style(row: Int, column: Int, text: UInt64?, cell: UInt64?, base: CellStyle) -> CellStyle {
@@ -936,7 +943,7 @@ private struct TableReader {
         for address in addresses where storage[address] == nil {
             var cell = worksheet[address]
             cell.style = formatting.style(row: address.row, column: address.column, text: nil, cell: nil, base: cell.style)
-            if !cell.isEmptyEntirely { worksheet[address] = cell }
+            worksheet[address] = cell
         }
     }
 

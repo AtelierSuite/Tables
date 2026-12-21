@@ -315,6 +315,9 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
     /// header columns, which Numbers leaves out of a whole column or row:
     /// `SUM(B:B)` there adds up the body alone. Nil for every other sheet.
     public var tableEdges: TableEdges?
+    /// The styles a Numbers table gives its header rows, header columns,
+    /// footer rows and body, in that order; empty for every other sheet.
+    public var tablePartStyles: [CellStyle] = []
     /// Where each array formula spilled at the last recalculation, by the
     /// address of the formula. Recalculation starts from this so that cells
     /// reading a spilled range see it on the first pass.
@@ -400,7 +403,8 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
         set {
             // A blank cell styled as its row or column would be is no
             // different from having no record at all.
-            if newValue.isBlank && newValue.style == inheritedStyle(at: address) {
+            if newValue.isBlank && newValue.style == inheritedStyle(at: address)
+                && (tablePartStyles.isEmpty || newValue.style.isDefault) {
                 cells.removeValue(forKey: address)
             } else {
                 cells[address] = newValue
@@ -409,10 +413,24 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
     }
 
     /// The style a cell without a record of its own has: its row's, else
-    /// its column's, else the default.
+    /// its column's, else its part of a Numbers table's, else the default.
     public func inheritedStyle(at address: CellAddress) -> CellStyle {
-        guard !rowStyles.isEmpty || !columnStyles.isEmpty else { return .default }
-        return rowStyles[address.row] ?? columnStyles[address.column] ?? .default
+        guard !rowStyles.isEmpty || !columnStyles.isEmpty || !tablePartStyles.isEmpty else { return .default }
+        return rowStyles[address.row] ?? columnStyles[address.column] ?? tablePartStyle(at: address) ?? .default
+    }
+
+    /// The style a cell goes back to when its formatting is cleared.
+    public func clearedStyle(at address: CellAddress) -> CellStyle {
+        tablePartStyle(at: address) ?? .default
+    }
+
+    private func tablePartStyle(at address: CellAddress) -> CellStyle? {
+        guard tablePartStyles.count == 4 else { return nil }
+        let edges = tableEdges ?? TableEdges()
+        if address.row < edges.headerRows { return tablePartStyles[0] }
+        if address.column < edges.headerColumns { return tablePartStyles[1] }
+        if address.row >= rowCount - edges.footerRows { return tablePartStyles[2] }
+        return tablePartStyles[3]
     }
 
     /// Whether a cell's style may come from its row or column, so that an
@@ -554,7 +572,7 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
         // Only stored cells have anything to discard, and a merge can cover
         // rather more of the sheet than the sheet actually holds.
         for address in storedAddresses(in: box) where address != box.start {
-            self[address] = Cell()
+            self[address] = Cell(style: clearedStyle(at: address))
         }
         let sides = self[box.start].style.borderSides
         guard !sides.isEmpty else { return true }

@@ -138,7 +138,7 @@ extension EditorState {
         let index = activeIndex(in: workbook)
         for address in selectedStoredAddresses(in: workbook.sheets[index]) {
             var cell = workbook.sheets[index][address]
-            cell.style = .default
+            cell.style = workbook.sheets[index].clearedStyle(at: address)
             workbook.sheets[index][address] = cell
         }
     }

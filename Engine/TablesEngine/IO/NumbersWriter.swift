@@ -1198,7 +1198,8 @@ private extension TableWriter {
         for address in Set(cells.keys).union(sheet.cells.keys)
         where address.row < moves.rowCount && address.column < moves.columnCount {
             let cell = sheet[address]
-            let original = moves.fileAddress(address).map { imported[$0] } ?? formattedLike[address] ?? Cell()
+            let original = moves.fileAddress(address).map { imported[$0] } ?? formattedLike[address]
+                ?? Cell(style: sheet.clearedStyle(at: address))
             guard cell.formula != nil || Self.differs(cell, from: original) else { continue }
             let updated = try storage(
                 for: cell, at: address, was: original, stored: cells[address],

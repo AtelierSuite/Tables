@@ -649,7 +649,7 @@ public final class VBARangeObject: VBAObject {
                     cell.value = .empty
                     cell.formula = nil
                 }
-                if formats { cell.style = .default }
+                if formats { cell.style = sheet.clearedStyle(at: address) }
                 sheet[address] = cell
             }
         }

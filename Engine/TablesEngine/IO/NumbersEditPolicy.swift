@@ -114,7 +114,7 @@ public enum NumbersEditPolicy {
                     let origin = fileAddress(of: address, in: sheet)
                     let formattedLike = formattingAddress(of: address, in: sheet)
                     var style = NumbersStyles.keepingWhatCanBeSaved(
-                        cell.style, imported: formattedLike.map { imported[$0].style } ?? Cell().style,
+                        cell.style, imported: formattedLike.map { imported[$0].style } ?? sheet.clearedStyle(at: address),
                         canFormat: table.canFormat, isRichText: origin.map { isRichText($0, in: table) } ?? false
                     )
                     if table.canWriteBorders && !table.isPivot { style.borderSides = cell.style.borderSides }
