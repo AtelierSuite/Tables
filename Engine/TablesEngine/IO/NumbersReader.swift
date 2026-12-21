@@ -617,6 +617,49 @@ public final class NumbersSource: @unchecked Sendable {
     public let archive: IWAArchive
     /// By the worksheet each table became.
     public let tables: [Worksheet.ID: Table]
+    private let expansionLock = NSLock()
+    private var expansion: NumbersSource?
+
+    public func includingSheets(of workbook: Workbook) throws -> NumbersSource {
+        let added = workbook.sheets.filter { tables[$0.id] == nil }
+        guard !added.isEmpty else { return self }
+        guard !tables.isEmpty, Set(workbook.sheets.map(\.id)).count == workbook.sheets.count,
+              tables.keys.allSatisfy({ workbook[$0] != nil }) else { throw NumbersEditPolicy.Violation.structure }
+        expansionLock.lock()
+        defer { expansionLock.unlock() }
+        if let expansion, expansion.tables.count == tables.count + added.count,
+           added.allSatisfy({ expansion.tables[$0.id] != nil }) { return expansion }
+        guard let data = NumbersTemplate.data else { throw IWAArchive.Failure.corrupt }
+        let template = IWAArchive(entries: Dictionary(try ZipArchive.orderedEntries(in: data), uniquingKeysWith: { _, last in last }))
+        var builder = NumbersSheetTemplate(archive: template, destination: archive)
+        var baseline = imported
+        for sheet in added {
+            var blank = Worksheet(name: baseline.uniqueSheetName(basedOn: sheet.name))
+            blank.id = sheet.id
+            baseline.sheets.append(blank)
+        }
+        try builder.populate(Array(baseline.sheets.suffix(added.count)))
+        let entries = builder.entries(from: entries)
+        let result = try NumbersReader.document(entries: entries, layout: layout, package: package).source
+        guard result.tables.count == baseline.sheets.count else { throw NumbersEditPolicy.Violation.structure }
+        var expanded = tables
+        for (index, sheet) in result.imported.sheets.enumerated() {
+            guard let table = result.tables[sheet.id] else { throw IWAArchive.Failure.corrupt }
+            let id = baseline.sheets[index].id
+            if let existing = tables[id] {
+                guard table.modelIdentifier == existing.modelIdentifier else { throw IWAArchive.Failure.corrupt }
+            } else {
+                expanded[id] = table
+                baseline.sheets[index] = sheet
+                baseline.sheets[index].id = id
+            }
+        }
+        let source = NumbersSource(layout: layout, entries: entries, package: package, archive: result.archive,
+                                   tables: expanded, imported: baseline, hasLinkedContent: hasLinkedContent, features: features)
+        expansion = source
+        return source
+    }
+
     /// The workbook as read, for telling what has changed since.
     public let imported: Workbook
     /// Whether charts, categories or filters follow cells by where they are,

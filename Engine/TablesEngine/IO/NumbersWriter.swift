@@ -28,6 +28,7 @@ public enum NumbersWriter {
     /// `existing` is the package on disk, when the document is one: its files
     /// other than the index are carried over from it.
     public static func fileWrapper(for workbook: Workbook, source: NumbersSource, existing: FileWrapper?) throws -> FileWrapper {
+        let source = try source.includingSheets(of: workbook)
         guard var entries = try patchedEntries(for: workbook, source: source) else {
             return try unchanged(source, existing: existing)
         }
@@ -117,6 +118,10 @@ public enum NumbersWriter {
     /// change touched rewritten and any new ones after them. Nil when
     /// nothing has changed.
     public static func patchedEntries(for workbook: Workbook, source: NumbersSource) throws -> [(path: String, data: Data)]? {
+        let expanded = try source.includingSheets(of: workbook)
+        if expanded !== source {
+            return try patchedEntries(for: workbook, source: expanded) ?? expanded.entries
+        }
         if let violation = NumbersEditPolicy.violation(in: workbook, source: source) { throw violation }
 
         var patch = Patch(archive: source.archive)

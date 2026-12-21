@@ -119,6 +119,67 @@ struct NumbersWriterTests {
         #expect(deleted.source.archive.identifiers(ofType: 3056).isEmpty)
     }
 
+    @Test("New Numbers sheets keep existing attachments and register live references in both directions")
+    func addNumbersSheets() throws {
+        let a = CellAddress(row: 0, column: 0), b = CellAddress(row: 1, column: 0)
+        var base = Worksheet(name: "Base")
+        base[a] = Cell(value: .number(4))
+        base.comments[a] = .thread(author: "Pat", text: "Keep")
+        var entries = try ZipArchive.orderedEntries(in: NumbersWriter.exportWorkbook(Workbook(sheets: [base])))
+        let attachment = Data([4, 3, 2, 1])
+        entries.append(("Data/kept.bin", attachment))
+        let (book, source) = try NumbersReader.document(entries: entries, layout: .singleFile)
+        var copy = book
+        let added = copy.addSheet(named: "More")
+        let checked = NumbersEditPolicy.reconcile(copy, from: book, source: source)
+        #expect(checked.violation == nil)
+        copy = checked.workbook
+        #expect(copy[added]?.origins != nil)
+        let blank = try NumbersReader.workbook(from: save(copy, source))
+        #expect(blank.sheets.map(\.name) == ["Base", "More"])
+        copy.sheets[1][a] = Cell(formula: "Base!A1*3")
+        copy.sheets[0][b] = Cell(formula: "More!A1+1")
+        copy.sheets[1].comments[a] = .thread(author: "Jo", text: "Tripled")
+        copy.recalculate()
+        let before = copy
+        _ = copy.addSheet(named: "Total", at: 0)
+        let inserted = NumbersEditPolicy.reconcile(copy, from: before, source: source)
+        #expect(inserted.violation == nil)
+        copy = inserted.workbook
+        copy.sheets[0][a] = Cell(formula: "Base!A2+More!A1")
+        copy.recalculate()
+        let saved = try NumbersReader.document(from: save(copy, source))
+        #expect(saved.source.entries.first(where: { $0.path == "Data/kept.bin" })?.data == attachment)
+        #expect(saved.workbook.sheets.map(\.name) == ["Total", "Base", "More"])
+        #expect(saved.workbook.sheets[0][a].value == .number(25))
+        #expect(saved.workbook.sheets[1].comments[a]?.text == "Keep")
+        #expect(saved.workbook.sheets[2].comments[a]?.text == "Tripled")
+        var edit = saved.workbook
+        edit.sheets[1][a].value = .number(6)
+        edit.recalculate()
+        let again = try NumbersReader.workbook(from: save(edit, saved.source))
+        #expect(again.sheets[0][a].value == .number(37))
+        #expect(again.sheets[1][b].value == .number(19))
+        #expect(again.sheets[2][a].value == .number(18))
+    }
+
+    @Test("Discarding a new Numbers sheet restores the original document")
+    func discardAddedSheet() throws {
+        let data = try NumbersWriter.exportWorkbook(Workbook(sheets: [Worksheet(name: "Base")]))
+        let (book, source) = try NumbersReader.document(from: data)
+        var copy = book
+        let id = copy.addSheet()
+        let added = NumbersEditPolicy.reconcile(copy, from: book, source: source).workbook
+        var removed = added
+        _ = removed.removeSheet(id)
+        let checked = NumbersEditPolicy.reconcile(removed, from: added, source: source)
+        #expect(checked.violation == nil)
+        #expect(try save(checked.workbook, source) == data)
+        var replaced = added
+        _ = replaced.removeSheet(book.sheets[0].id)
+        #expect(NumbersEditPolicy.reconcile(replaced, from: added, source: source).violation == .structure)
+    }
+
     @Test("Workbook export assigns independent owners to every Numbers table")
     func exportWorkbook() throws {
         let first = CellAddress(row: 0, column: 0)

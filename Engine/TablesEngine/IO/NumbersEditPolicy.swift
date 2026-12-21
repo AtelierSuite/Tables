@@ -49,19 +49,32 @@ public enum NumbersEditPolicy {
     /// values and the formatting that can be saved and leaves the rest
     /// behind.
     public static func reconcile(
-        _ new: Workbook, from old: Workbook, source: NumbersSource
+        _ new: Workbook, from old: Workbook, source original: NumbersSource
     ) -> (workbook: Workbook, violation: Violation?) {
         guard old != new else { return (new, nil) }
-        if let violation = structuralViolation(new, from: old, source: source) { return (old, violation) }
+        let source: NumbersSource
+        do { source = try original.includingSheets(of: new) }
+        catch { return (old, error as? Violation ?? .structure) }
+        var baseline = old
+        baseline.sheets.removeAll { original.tables[$0.id] == nil && new[$0.id] == nil }
+        for sheet in new.sheets where old[sheet.id] == nil {
+            guard original.tables[sheet.id] == nil, let blank = source.imported[sheet.id] else { return (old, .structure) }
+            baseline.sheets.append(blank)
+        }
+        if let violation = structuralViolation(new, from: baseline, source: source) { return (old, violation) }
 
         var result = new
         var violation: Violation?
         let sheetNames = NumbersSource.sheetNames(of: new, tables: source.tables)
         // Rows and columns moving rewrite the formulas reading them, and
         // the cells left where moved ones were aren't theirs to go back to.
-        let moved = new.sheets.contains { $0.origins != old[$0.id]?.origins }
+        let moved = new.sheets.contains { old[$0.id] != nil && $0.origins != old[$0.id]?.origins }
         for (index, sheet) in new.sheets.enumerated() {
-            guard let previous = old[sheet.id] else { return (old, .structure) }
+            guard let previous = baseline[sheet.id] else { return (old, .structure) }
+            if original.tables[sheet.id] == nil && old[sheet.id] == nil {
+                result.sheets[index].origins = previous.origins
+                result.sheets[index].tableEdges = previous.tableEdges
+            }
             guard sheet != previous, let table = source.tables[sheet.id],
                   let imported = source.imported[sheet.id] else { continue }
             for address in Set(sheet.cells.keys).union(previous.cells.keys) {
@@ -98,7 +111,10 @@ public enum NumbersEditPolicy {
 
     /// Why `workbook` can't be saved over the document it was read from, if
     /// it can't.
-    public static func violation(in workbook: Workbook, source: NumbersSource) -> Violation? {
+    public static func violation(in workbook: Workbook, source original: NumbersSource) -> Violation? {
+        let source: NumbersSource
+        do { source = try original.includingSheets(of: workbook) }
+        catch { return error as? Violation ?? .structure }
         if let violation = structuralViolation(workbook, from: source.imported, source: source) { return violation }
         let sheetNames = NumbersSource.sheetNames(of: workbook, tables: source.tables)
         for sheet in workbook.sheets {
