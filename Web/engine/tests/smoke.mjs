@@ -40,6 +40,14 @@ test("starts with the strings loaded", () => {
   assert.deepEqual(result.sheets.map((sheet) => sheet.name), ["Sheet 1"]);
 });
 
+test("rejects a malformed Numbers folder before replacing the active workbook", () => {
+  for (const part of [{ path: "../Index.zip", size: 1 }, { path: "Index.zip", size: 2 }]) {
+    const { response } = engine.call({ cmd: "open", name: "Bad.numbers", parts: [part] }, new Uint8Array([1]));
+    assert.equal(response.ok, false);
+    assert.equal(call("info").result.fileName, "Smoke");
+  }
+});
+
 test("calculates formulas as cells are entered", () => {
   call("commit", { row: 0, column: 0, text: "10" });
   call("commit", { row: 1, column: 0, text: "32" });

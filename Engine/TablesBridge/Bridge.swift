@@ -34,6 +34,25 @@ final class Bridge {
         return (json, output)
     }
 
+    private func package(_ parts: [[String: Any]], data: Data) throws -> Data {
+        let invalid = NumbersReader.Failure.notANumbersDocument
+        guard parts.count < 65535 else { throw invalid }
+        var paths = Set<String>()
+        var offset = 0
+        let entries = try parts.map { part -> (path: String, data: Data) in
+            guard let path = part["path"] as? String, path.utf8.count <= 65535,
+                  !path.contains("\\"), !path.contains(":"), !path.contains("\0"),
+                  path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy({
+                      !$0.isEmpty && $0 != "." && $0 != ".."
+                  }), paths.insert(path).inserted,
+                  let size = part["size"] as? Int, size >= 0, size <= data.count - offset else { throw invalid }
+            defer { offset += size }
+            return (path, data.subdata(in: offset..<(offset + size)))
+        }
+        guard offset == data.count, paths.contains("Index.zip") || paths.contains("Index/Document.iwa") else { throw invalid }
+        return try ZipArchive.archive(entries: entries, compressing: false)
+    }
+
     // MARK: - Commands
 
     private func perform(_ command: String, _ r: [String: Any], payload: Data?, output: inout Data?) throws -> Any? {
@@ -55,7 +74,9 @@ final class Bridge {
             let name = r["name"] as? String ?? "Untitled"
             do {
                 session = WebSession(
-                    document: try WebDocument(data: payload, fileName: name, password: r["password"] as? String))
+                    document: try WebDocument(
+                        data: (r["parts"] as? [[String: Any]]).map { try package($0, data: payload) } ?? payload,
+                        fileName: name, password: r["password"] as? String))
             } catch WorkbookImport.Failure.passwordNeeded {
                 return ["locked": true, "wrong": false]
             } catch WorkbookImport.Failure.wrongPassword {

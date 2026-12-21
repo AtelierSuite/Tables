@@ -32,7 +32,7 @@ export const SAVE_TYPES = {
   pdf: { descriptionKey: "Web.FileType.PDF", mime: "application/pdf", extension: ".pdf" },
 };
 
-export const canSaveInPlace = typeof window.showSaveFilePicker === "function";
+export const canSaveInPlace = typeof globalThis.showSaveFilePicker === "function";
 
 /**
  * Asks the user for a file to open.
@@ -133,8 +133,38 @@ export function onLaunchFiles(callback) {
   });
 }
 
+async function readPackage(directory) {
+  const parts = [], files = [];
+  async function* children(folder) {
+    if (folder.values) {
+      yield* folder.values();
+      return;
+    }
+    const reader = folder.createReader();
+    for (;;) {
+      const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+      if (!batch.length) return;
+      yield* batch;
+    }
+  }
+  async function collect(folder, prefix) {
+    for await (const entry of children(folder)) {
+      const path = prefix + entry.name;
+      if (entry.kind === "directory" || entry.isDirectory) await collect(entry, path + "/");
+      else {
+        const file = entry.getFile ? await entry.getFile()
+          : await new Promise((resolve, reject) => entry.file(resolve, reject));
+        parts.push({ path, size: file.size });
+        files.push(file);
+      }
+    }
+  }
+  await collect(directory, "");
+  return { name: directory.name, parts, bytes: new Uint8Array(await new Blob(files).arrayBuffer()) };
+}
+
 /** Files dropped onto the window. */
-export function onDroppedFiles(element, callback, onHover) {
+export function onDroppedFiles(element, callback, onHover, onError) {
   element.addEventListener("dragover", (event) => {
     if (![...(event.dataTransfer?.types ?? [])].includes("Files")) return;
     event.preventDefault();
@@ -149,12 +179,21 @@ export function onDroppedFiles(element, callback, onHover) {
     const item = [...(event.dataTransfer?.items ?? [])].find((entry) => entry.kind === "file");
     if (!item) return;
     event.preventDefault();
-    const handle = await item.getAsFileSystemHandle?.();
+    const fallback = item.getAsFile();
+    const legacy = item.webkitGetAsEntry?.();
+    const handle = await item.getAsFileSystemHandle?.() ?? legacy;
+    if (handle?.kind === "directory" || handle?.isDirectory) {
+      if (/\.numbers$/i.test(handle.name)) {
+        try { callback(await readPackage(handle)); }
+        catch (error) { onError?.(handle.name, error); }
+      }
+      return;
+    }
     if (handle?.kind === "file") {
       callback(await readHandle(handle));
       return;
     }
-    const file = item.getAsFile();
+    const file = fallback;
     if (file) callback({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
   });
 }

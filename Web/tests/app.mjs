@@ -3,6 +3,7 @@
 //   node Web/tests/app.mjs
 
 import { strict as assert } from "node:assert";
+import { onDroppedFiles } from "../app/files.js";
 import { drawChart } from "../app/charts.js";
 import { callAround } from "../app/formula-assist.js";
 import { paneAt, shownIn } from "../app/metrics.js";
@@ -105,6 +106,23 @@ test("counts a call's arguments past the commas and brackets of a table referenc
   assert.deepEqual(at("=SUM(Sales[[#Data],[Net, '] total]],1,"), { name: "SUM", argument: 2 });
   assert.deepEqual(at('=IF(A1="a,b",'), { name: "IF", argument: 1 });
   assert.equal(at("Sales"), null);
+});
+
+const events = {};
+let dropped;
+onDroppedFiles({ addEventListener(type, handler) { events[type] = handler; } }, (file) => { dropped = file; });
+const folder = (name, children) => ({ name, kind: "directory", values: () => children.values() });
+const part = (name, text) => ({ name, kind: "file", getFile: async () => new Blob([text]) });
+const item = {
+  kind: "file", getAsFile: () => null,
+  getAsFileSystemHandle: async () => folder("Budget.numbers", [part("Index.zip", "abc"), folder("Data", [part("image", "de")])]),
+};
+await events.drop({ preventDefault() {}, dataTransfer: { items: [item] } });
+test("drops a Numbers folder as a copy with nested attachments", () => {
+  assert.equal(dropped.name, "Budget.numbers");
+  assert.equal(dropped.handle, undefined);
+  assert.deepEqual(dropped.parts, [{ path: "Index.zip", size: 3 }, { path: "Data/image", size: 2 }]);
+  assert.equal(new TextDecoder().decode(dropped.bytes), "abcde");
 });
 
 if (failures) {

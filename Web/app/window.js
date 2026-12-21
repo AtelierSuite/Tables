@@ -119,7 +119,7 @@ export class WorkbookWindow {
     files.onLaunchFiles((file) => file && this.openFile(file));
     files.onDroppedFiles(document.body, (file) => file && this.openFile(file), (hovering) => {
       this.root.classList.toggle("is-dropping", hovering);
-    });
+    }, (name, error) => this.showMessage(t("Web.Error.Open", name, error.message), "error"));
     window.addEventListener("beforeunload", (event) => {
       if (this.hasUnkeptChanges && !this.hasCrashed) {
         event.preventDefault();
@@ -1598,7 +1598,7 @@ export class WorkbookWindow {
       const isCompound = [0xd0, 0xcf, 0x11, 0xe0].every((byte, index) => file.bytes[index] === byte);
       let password;
       for (;;) {
-        opened = await this.engine.call("open", { name: file.name, password }, isCompound ? file.bytes.slice() : file.bytes);
+        opened = await this.engine.call("open", { name: file.name, password, parts: file.parts }, isCompound ? file.bytes.slice() : file.bytes);
         if (!opened?.locked) break;
         password = await tools.askPassword(this, file.name, opened.wrong);
         if (password === null) return false;

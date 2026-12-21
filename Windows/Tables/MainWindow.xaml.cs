@@ -44,6 +44,26 @@ public sealed partial class MainWindow : Window
         engine = new EngineClient(DispatcherQueue);
         grid = new SheetView(engine);
         GridHost.Child = grid;
+        Root.AllowDrop = true;
+        Root.DragOver += (_, args) =>
+        {
+            if (args.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+                args.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
+        };
+        Root.Drop += async (_, args) =>
+        {
+            if (!args.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems)) return;
+            var deferral = args.GetDeferral();
+            try
+            {
+                var items = await args.DataView.GetStorageItemsAsync();
+                if (items.Count == 1 && items[0] is Windows.Storage.StorageFolder folder
+                    && folder.Path.EndsWith(".numbers", StringComparison.OrdinalIgnoreCase))
+                    await Replacing(() => Open(folder.Path));
+            }
+            catch (Exception error) { await ShowMessage(error.Message); }
+            finally { deferral.Complete(); }
+        };
         inspector = new Inspector(engine, grid.FocusGrid);
         InspectorHost.Child = inspector;
         grid.SetDark(Root.ActualTheme == ElementTheme.Dark, Accent);
@@ -984,9 +1004,24 @@ public sealed partial class MainWindow : Window
     async Task Open(string path)
     {
         byte[] bytes;
+        JsonArray? parts = null;
         try
         {
-            bytes = await File.ReadAllBytesAsync(path);
+            if (Directory.Exists(path) && path.EndsWith(".numbers", StringComparison.OrdinalIgnoreCase))
+            {
+                parts = new JsonArray();
+                using var buffer = new MemoryStream();
+                var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = false,
+                    AttributesToSkip = FileAttributes.ReparsePoint };
+                foreach (var file in Directory.EnumerateFiles(path, "*", options))
+                {
+                    var content = await File.ReadAllBytesAsync(file);
+                    parts.Add(new JsonObject { ["path"] = Path.GetRelativePath(path, file).Replace('\\', '/'), ["size"] = content.Length });
+                    buffer.Write(content);
+                }
+                bytes = buffer.ToArray();
+            }
+            else bytes = await File.ReadAllBytesAsync(path);
         }
         catch (Exception error)
         {
@@ -997,7 +1032,7 @@ public sealed partial class MainWindow : Window
         EngineResult result;
         while (true)
         {
-            result = await engine.Call("open", new JsonObject { ["name"] = Path.GetFileName(path), ["password"] = password }, bytes);
+            result = await engine.Call("open", new JsonObject { ["name"] = Path.GetFileName(path), ["password"] = password, ["parts"] = parts }, bytes);
             if (!result.Ok)
             {
                 await ShowMessage(result.Error ?? "");
@@ -1008,8 +1043,8 @@ public sealed partial class MainWindow : Window
             password = await AskPassword(Path.GetFileName(path), result.Result.GetProperty("wrong").GetBoolean());
             if (password == null) return;
         }
-        documentPath = path;
-        NoteRecent(path);
+        documentPath = parts == null ? path : null;
+        if (parts == null) NoteRecent(path);
         await RefreshLayout();
     }
 
