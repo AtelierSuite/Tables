@@ -102,17 +102,24 @@ public enum NumbersStyles {
     /// The formatting Tables reads from and writes to Numbers' cell styles.
     public struct CellFormat: Hashable, Sendable {
         public var fillColorHex: String?
+        public var gradient: FillGradient?
         public var wrapsText: Bool
         public var verticalAlignment: VerticalTextAlignment
 
         public init(_ style: CellStyle) {
             fillColorHex = style.fillColorHex.map(TextFormat.normalized)
+            if let fill = style.fillGradient, case .linear(let angle) = fill.kind, angle.isFinite,
+               fill.stops.count >= 2, fill.stops.allSatisfy({ (0...1).contains($0.position) }) {
+                gradient = fill
+                fillColorHex = nil
+            }
             wrapsText = style.wrapsText
             verticalAlignment = style.verticalAlignment
         }
 
         public func apply(to style: inout CellStyle) {
             style.fillColorHex = fillColorHex
+            style.fillGradient = gradient
             style.wrapsText = wrapsText
             style.verticalAlignment = verticalAlignment
         }
@@ -226,12 +233,9 @@ public enum NumbersStyles {
             func cellValue<T>(_ read: (ProtobufMessage) -> T?) -> T? {
                 value(cell, properties: Number.cellProperties, read)
             }
-            // A fill that is there but isn't a colour — a gradient, an image,
-            // or none — stops the search as much as a colour does.
-            let fill: String?? = cellValue { properties in
-                properties.message(Number.fill).map { $0.message(1).flatMap(NumbersStyles.color) }
-            }
-            style.fillColorHex = fill ?? nil
+            let fill = cellValue { $0.message(Number.fill) }
+            style.fillColorHex = fill?.message(1).flatMap(NumbersStyles.color)
+            style.fillGradient = fill?.message(2).flatMap(NumbersStyles.gradient)
             style.wrapsText = cellValue(flag(Number.wraps)) ?? true
             style.verticalAlignment = Self.verticalAlignment(cellValue { $0.uint(Number.verticalAlignment) })
         }
@@ -257,7 +261,10 @@ public enum NumbersStyles {
     /// A `TSP.Color` as `AARRGGBB`, or nil for one that isn't red, green and
     /// blue or white.
     public static func color(_ message: ProtobufMessage) -> String? {
-        func byte(_ value: Float?) -> Int { min(max(Int(((value ?? 0) * 255).rounded()), 0), 255) }
+        func byte(_ value: Float?) -> Int {
+            guard let value, value.isFinite else { return 0 }
+            return Int((min(max(value, 0), 1) * 255).rounded())
+        }
         let alpha = byte(message.has(6) ? message.float(6) : 1)
         switch message.uint(1) {
         case 1:
@@ -268,6 +275,55 @@ public enum NumbersStyles {
         default:
             return nil
         }
+    }
+
+    private static func gradient(_ message: ProtobufMessage) -> FillGradient? {
+        guard message.int(1) == 0, !message.has(6),
+              let radians = message.message(5)?.float(2), radians.isFinite else { return nil }
+        let opacity = message.float(3) ?? 1
+        guard (0...1).contains(opacity) else { return nil }
+        let raw = (-Double(radians) * 180 / .pi).truncatingRemainder(dividingBy: 360)
+        let degrees = abs(raw - raw.rounded()) < 0.0001 ? raw.rounded() : raw
+        let kind = FillGradient.Kind.linear(degree: degrees < 0 ? degrees + 360 : degrees)
+        var stops: [GradientStop] = []
+        var midpoint: Float = 0.5
+        for entry in message.messages(2) {
+            guard let fraction = entry.float(2), (0...1).contains(fraction),
+                  var components = entry.message(1) else { return nil }
+            components.set(6, float: opacity * (components.float(6) ?? 1))
+            guard let hex = color(components) else { return nil }
+            let stop = GradientStop(position: Double(fraction), colorHex: hex)
+            if let previous = stops.last, previous.position < stop.position,
+               midpoint > 0, midpoint < 1, midpoint != 0.5 {
+                let span = stop.position - previous.position
+                let blend = FillGradient(kind: kind, stops: [previous, stop])
+                stops.append(GradientStop(position: previous.position + span * Double(midpoint),
+                                          colorHex: blend.colorHex(at: previous.position + span / 2)))
+            }
+            stops.append(stop)
+            midpoint = entry.float(3) ?? 0.5
+        }
+        return stops.count >= 2 ? FillGradient(kind: kind, stops: stops) : nil
+    }
+
+    private static func gradientMessage(_ gradient: FillGradient) -> ProtobufMessage {
+        var message = ProtobufMessage(), angle = ProtobufMessage()
+        if case .linear(let degrees) = gradient.kind {
+            let remainder = (-degrees).truncatingRemainder(dividingBy: 360)
+            angle.set(2, float: Float((remainder < 0 ? remainder + 360 : remainder) * .pi / 180))
+        }
+        message.set(1, uint: 0)
+        message.set(2, messages: gradient.stops.map { stop in
+            var item = ProtobufMessage()
+            item.set(1, message: colorMessage(stop.colorHex ?? FillGradient.automaticColorHex))
+            item.set(2, float: Float(stop.position))
+            item.set(3, float: 0.5)
+            return item
+        })
+        message.set(3, float: 1)
+        message.set(4, bool: true)
+        message.set(5, message: angle)
+        return message
     }
 
     public static func colorMessage(_ hex: String) -> ProtobufMessage {
@@ -347,13 +403,14 @@ public enum NumbersStyles {
 
     /// The same for a cell style's properties.
     public static func applyCell(from old: CellFormat, to new: CellFormat, root: CellFormat, properties: inout ProtobufMessage) {
-        if old.fillColorHex != new.fillColorHex {
-            if new.fillColorHex == root.fillColorHex {
+        if old.fillColorHex != new.fillColorHex || old.gradient != new.gradient {
+            if new.fillColorHex == root.fillColorHex && new.gradient == root.gradient {
                 properties.set(Number.fill, [])
             } else {
                 // An empty fill clears the one the style would otherwise get.
                 var fill = ProtobufMessage()
-                if let hex = new.fillColorHex { fill.set(1, message: colorMessage(hex)) }
+                if let gradient = new.gradient { fill.set(2, message: gradientMessage(gradient)) }
+                else if let hex = new.fillColorHex { fill.set(1, message: colorMessage(hex)) }
                 properties.set(Number.fill, message: fill)
             }
         }

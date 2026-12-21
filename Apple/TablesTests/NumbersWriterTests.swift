@@ -1775,6 +1775,28 @@ struct NumbersFormattingTests {
         #expect(dataLists.messages(6).contains { $0.uint(1) == 1 && $0.uint(2) == made })
     }
 
+    @Test("Linear fills keep their angle, stops and alpha across Numbers export and text edits")
+    func gradientFill() throws {
+        let gradient = FillGradient(kind: .linear(degree: 90), stops: [
+            GradientStop(position: 0, colorHex: "FF204060"),
+            GradientStop(position: 0.25, colorHex: "80C02040"),
+            GradientStop(position: 1, colorHex: "FFFFFFFF"),
+        ])
+        let address = CellAddress(row: 1, column: 1)
+        var sheet = Worksheet(name: "Fills")
+        sheet[address].style.fillGradient = gradient
+        let data = try NumbersWriter.exportWorkbook(Workbook(sheets: [sheet]))
+        let (book, source) = try NumbersReader.document(from: data)
+        #expect(book.sheets[0][address].style.fillGradient == gradient)
+        let font = edit(book, "B2") { $0.fontName = "Arial" }
+        let (edited, saved) = try NumbersReader.document(from: save(font, source))
+        #expect(edited.sheets[0][address].style.fillGradient == gradient)
+        let solid = edit(edited, "B2") { $0.setSolidFill("FF112233") }
+        let (again, _) = try NumbersReader.document(from: save(solid, saved))
+        #expect(again.sheets[0][address].style.fillGradient == nil)
+        #expect(again.sheets[0][address].style.fillColorHex == "FF112233")
+    }
+
     @Test("A border around an unread formula never rewrites its storage")
     func borderOnProtectedFormula() throws {
         var document = NumbersDocumentBuilder()
