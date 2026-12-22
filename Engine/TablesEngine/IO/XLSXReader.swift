@@ -23,7 +23,9 @@ public enum XLSXReader {
         let (styles, namedStyles) = parseStyles(entries["xl/styles.xml"], theme: theme)
         let styleSheetElements = preservedStyleSheetElements(entries["xl/styles.xml"])
         let hasDifferentialFormats = styleSheetElements.contains { $0.name == "dxfs" }
-        let differentialStyles = parseDifferentialStyles(entries["xl/styles.xml"], theme: theme)
+        let styleRoot = entries["xl/styles.xml"].flatMap { try? XMLLite.parse($0) }
+        let differentialStyles = parseDifferentialStyles(styleRoot, theme: theme)
+        let customStyles = tableStyles(styleRoot, formats: differentialStyles, theme: theme)
         let indexedPalette = ThemeColorPalette.indexedColors(
             styleSheet: entries["xl/styles.xml"].flatMap { try? XMLLite.parse($0) }
         )
@@ -260,11 +262,10 @@ public enum XLSXReader {
         workbook.preservedPackage = preserved
         workbook.unsupportedFeatures = report
         workbook.documentProperties = DocumentPropertiesParts.read(from: preserved)
-        workbook.tables = readTables(workbook: workbook, preserved: preserved, sheetPaths: sheetPaths)
+        readTables(workbook: &workbook, preserved: preserved, sheetPaths: sheetPaths, styles: differentialStyles)
         for table in workbook.tables {
-            // A style the workbook defines itself has no reading, and draws nothing.
             guard let info = table.style, let name = info.name,
-                  let definition = TableStyleDefinition.builtIn(named: name, theme: theme),
+                  let definition = customStyles[name.lowercased()] ?? TableStyleDefinition.builtIn(named: name, theme: theme),
                   let index = workbook.sheets.firstIndex(where: { $0.id == table.sheetID }) else { continue }
             workbook.sheets[index].tableFormats.append(TableFormat(
                 range: table.range, headerRowCount: table.headerRowCount, totalsRowCount: table.totalsRowCount,
@@ -297,21 +298,27 @@ public enum XLSXReader {
         report.record(.cellPictures, isPreserved: false)
     }
 
-    /// The parts of `xl/metadata.xml` behind cells' `vm`. Metadata for cube
-    /// functions, which names strings and MDX the writer has no place for, is not kept.
     private static func valueMetadata(_ data: Data?) -> ValueMetadata? {
         guard let data, let root = try? XMLLite.parse(data),
               let blocks = root.firstChild(named: "valueMetadata"),
-              root.firstChild(named: "metadataStrings") == nil, root.firstChild(named: "mdxMetadata") == nil,
               let blocksXML = XMLLite.serialize(blocks) else { return nil }
         let typeElements = root.firstChild(named: "metadataTypes")?.children(named: "metadataType") ?? []
         let types = typeElements.compactMap { XMLLite.serialize($0) }
         let futures = root.children(named: "futureMetadata").filter { $0.attribute("name") != "XLDAPR" }
         let futureXML = futures.compactMap { XMLLite.serialize($0) }
         guard types.count == typeElements.count, futureXML.count == futures.count else { return nil }
-        return ValueMetadata(
+        var values = ValueMetadata(
             types: types, typeNames: typeElements.map { $0.attribute("name") ?? "" }, futureMetadata: futureXML,
             blocks: blocksXML, blockCount: blocks.children(named: "bk").count)
+        if let strings = root.firstChild(named: "metadataStrings") {
+            guard let xml = XMLLite.serialize(strings) else { return nil }
+            values.metadataStrings = xml
+        }
+        if let mdx = root.firstChild(named: "mdxMetadata") {
+            guard let xml = XMLLite.serialize(mdx) else { return nil }
+            values.mdxMetadata = xml
+        }
+        return values
     }
 
     /// The workbook's `<extLst>` entries that are not written from the model,
@@ -348,32 +355,37 @@ public enum XLSXReader {
         } ?? []
     }
 
-    /// Keeps the workbook's links to other files only when every one survived:
-    /// formulas name them by position, so losing one renumbers the rest.
+    // Formulas number links by position, so stop at the first missing slot.
     private static func keepExternalLinks(
         workbookXML: XMLElement, entries: [String: Data], into preserved: inout PreservedPackage,
         report: inout UnsupportedFeatureReport
     ) {
         let relationships = PackagePreservation.relationships(in: entries["xl/_rels/workbook.xml.rels"])
-        let ids = workbookXML.firstChild(named: "externalReferences")?.children(named: "externalReference")
-            .compactMap { $0.attribute("id") } ?? []
-        let paths = ids.map { id in
-            relationships.first { $0.id == id }
-                .flatMap { PackagePreservation.packagePath(of: $0, relativeTo: "xl") }
+        let references = workbookXML.firstChild(named: "externalReferences")?.children(named: "externalReference") ?? []
+        let prefix = "xl/externalLinks/"
+        guard !references.isEmpty || entries.keys.contains(where: { $0.hasPrefix(prefix) }) else { return }
+        var kept: Set<String> = []
+        for reference in references {
+            guard let id = reference.attribute("id"),
+                  let link = relationships.first(where: { $0.id == id && $0.type.hasSuffix("/externalLink") }),
+                  let path = PackagePreservation.packagePath(of: link, relativeTo: "xl"),
+                  path.hasPrefix(prefix), preserved.parts[path] != nil else { break }
+            preserved.externalLinkPaths.append(path)
+            kept.insert(path)
+            kept.insert(PackagePreservation.relationshipsPath(for: path))
         }
-        let linkParts = Set(entries.keys.filter { $0.hasPrefix("xl/externalLinks/") && !PackagePreservation.isRelationshipsPart($0) })
-        guard !paths.isEmpty || !linkParts.isEmpty else { return }
-        let resolved = paths.compactMap { $0 }
-        if resolved.count == paths.count, !resolved.isEmpty, resolved.allSatisfy({ preserved.parts[$0] != nil }) {
-            preserved.externalLinkPaths = resolved
+        if !references.isEmpty && preserved.externalLinkPaths.count == references.count {
             report.record(.externalLinks, isPreserved: true)
             return
         }
-        for path in preserved.parts.keys where path.hasPrefix("xl/externalLinks/") {
+        for path in preserved.parts.keys where path.hasPrefix(prefix) && !kept.contains(path) {
             preserved.parts[path] = nil
             preserved.contentTypeOverrides["/" + path] = nil
         }
-        preserved.workbookRelationships.removeAll { $0.target.hasPrefix("externalLinks/") }
+        preserved.workbookRelationships.removeAll {
+            let path = PackagePreservation.absolutePath($0.target, relativeTo: "xl")
+            return path.hasPrefix(prefix) && !kept.contains(path)
+        }
         report.record(.externalLinks, isPreserved: false)
     }
 
@@ -921,12 +933,76 @@ public enum XLSXReader {
         }
     }
 
+    private static func tableStyles(
+        _ root: XMLElement?, formats: [ConditionalStyle], theme: ThemeColorScheme
+    ) -> [String: TableStyleDefinition] {
+        guard let root, let styles = root.firstChild(named: "tableStyles"),
+              let dxfs = root.firstChild(named: "dxfs")?.children(named: "dxf") else { return [:] }
+        let palette = ThemeColorPalette.indexedColors(styleSheet: root)
+        var result: [String: TableStyleDefinition] = [:]
+        for style in styles.children(named: "tableStyle") {
+            guard let name = style.attribute("name"), style.attribute("table").map(isTrue) != false else { continue }
+            var definition = TableStyleDefinition()
+            for part in style.children(named: "tableStyleElement") {
+                guard let id = part.attribute("dxfId").flatMap(Int.init), formats.indices.contains(id) else { continue }
+                let border = dxfs[id].firstChild(named: "border")
+                func side(_ tag: String) -> BorderSide? {
+                    guard let element = border?.firstChild(named: tag),
+                          let token = element.attribute("style"), token != "none" else { return nil }
+                    return BorderSide(lineStyle: BorderLineStyle(rawValue: token) ?? .thin,
+                        colorHex: ThemeColorPalette.resolvedARGB(
+                            from: element.firstChild(named: "color"), theme: theme, indexed: palette))
+                }
+                var look = TableElementStyle()
+                look.fillColorHex = formats[id].fillColorHex
+                look.textColorHex = formats[id].textColorHex
+                look.bold = formats[id].isBold
+                look.isItalic = formats[id].isItalic
+                look.isUnderlined = formats[id].isUnderlined
+                look.isStruckThrough = formats[id].isStruckThrough
+                look.leading = side("left")
+                look.trailing = side("right")
+                look.top = side("top")
+                look.bottom = side("bottom")
+                look.innerHorizontal = side("horizontal")
+                look.innerVertical = side("vertical")
+                let size = max(1, min(Worksheet.maximumRowCount, part.attribute("size").flatMap(Int.init) ?? 1))
+                switch part.attribute("type") {
+                case "wholeTable": definition.wholeTable = look
+                case "headerRow": definition.headerRow = look
+                case "totalRow": definition.totalRow = look
+                case "firstHeaderCell": definition.firstHeaderCell = look
+                case "lastHeaderCell": definition.lastHeaderCell = look
+                case "firstTotalCell": definition.firstTotalCell = look
+                case "lastTotalCell": definition.lastTotalCell = look
+                case "firstColumn": definition.firstColumn = look
+                case "lastColumn": definition.lastColumn = look
+                case "firstRowStripe":
+                    definition.firstRowStripe = look
+                    definition.firstRowSize = size
+                case "secondRowStripe":
+                    definition.secondRowStripe = look
+                    definition.secondRowSize = size
+                case "firstColumnStripe":
+                    definition.firstColumnStripe = look
+                    definition.firstColumnSize = size
+                case "secondColumnStripe":
+                    definition.secondColumnStripe = look
+                    definition.secondColumnSize = size
+                default: continue
+                }
+            }
+            result[name.lowercased()] = definition
+        }
+        return result
+    }
+
     /// The `<dxfs>` table, in the order rules index into it.
     ///
     /// A differential fill keeps its colour in `bgColor`, the reverse of a
     /// cell fill's `fgColor`: with no pattern named, it is solid in that colour.
-    private static func parseDifferentialStyles(_ data: Data?, theme: ThemeColorScheme) -> [ConditionalStyle] {
-        guard let data, let root = try? XMLLite.parse(data) else { return [] }
+    private static func parseDifferentialStyles(_ root: XMLElement?, theme: ThemeColorScheme) -> [ConditionalStyle] {
+        guard let root else { return [] }
         let palette = ThemeColorPalette.indexedColors(styleSheet: root)
         func color(_ element: XMLElement?) -> String? {
             ThemeColorPalette.resolvedARGB(from: element, theme: theme, indexed: palette)
@@ -1244,7 +1320,7 @@ public enum XLSXReader {
             "xl/vbaProject", "xl/ctrlProps/", "xl/activeX/",
             "xl/pivotCache/", "xl/pivotTables/", "xl/slicers/", "xl/slicerCaches/", "xl/timelines/", "xl/timelineCaches/",
             "xl/richData/", "xl/model/",
-            "xl/externalLinks/", "xl/connections.xml", "xl/queryTables/", "customXml/", "xl/webextensions/",
+            "xl/externalLinks/", "xl/connections.xml", "xl/queryTables/", "customXml/", "xl/webextensions/", "customUI/",
         ]
 
         /// PivotTables and their caches. A cache is bound to the workbook by
@@ -1394,7 +1470,7 @@ public enum XLSXReader {
             note(.documentProperties) { $0.hasPrefix("docProps/") && !DocumentPropertiesParts.isModelled($0) }
             note(.macros) { $0.hasPrefix("xl/vbaProject") }
             note(.dataConnections) { $0.hasPrefix("xl/connections.xml") || $0.hasPrefix("xl/queryTables/") }
-            note(.addIns) { $0.hasPrefix("xl/webextensions/") }
+            note(.addIns) { $0.hasPrefix("xl/webextensions/") || $0.hasPrefix("customUI/") }
             note(.dataModel) { $0.hasPrefix("xl/model/") }
             note(.cellPictures) { $0.hasPrefix("xl/richData/") }
         }
@@ -1573,8 +1649,8 @@ public enum XLSXReader {
 
     /// The tables each sheet's relationships name, from the parts kept for a save.
     private static func readTables(
-        workbook: Workbook, preserved: PreservedPackage, sheetPaths: [String]
-    ) -> [TableDefinition] {
+        workbook: inout Workbook, preserved: PreservedPackage, sheetPaths: [String], styles: [ConditionalStyle]
+    ) {
         let tableType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/table"
         var tables: [TableDefinition] = []
         for (index, sheet) in workbook.sheets.enumerated() {
@@ -1601,14 +1677,18 @@ public enum XLSXReader {
                         totalsLabel: column.attribute("totalsRowLabel"),
                         calculatedFormula: column.firstChild(named: "calculatedColumnFormula")?.text)
                 }
-                tables.append(TableDefinition(
+                let table = TableDefinition(
                     name: name, sheetID: sheet.id, range: range,
                     headerRowCount: root.attribute("headerRowCount").flatMap(Int.init) ?? 1,
                     totalsRowCount: root.attribute("totalsRowCount").flatMap(Int.init) ?? 0,
-                    columns: columns, style: style, columnDetails: details))
+                    columns: columns, style: style, columnDetails: details)
+                tables.append(table)
+                if let area = table.filterRange, sheet.worksheetFilter?.range.intersects(area) != true {
+                    workbook.sheets[index].readTableFilter(root, range: area, path: path, styles: styles)
+                }
             }
         }
-        return tables
+        workbook.tables = tables
     }
 
     /// Brings formulas written before dynamic arrays into today's meaning, and

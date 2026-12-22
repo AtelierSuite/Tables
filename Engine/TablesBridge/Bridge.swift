@@ -34,6 +34,25 @@ final class Bridge {
         return (json, output)
     }
 
+    private func package(_ parts: [[String: Any]], data: Data) throws -> Data {
+        let invalid = NumbersReader.Failure.notANumbersDocument
+        guard parts.count < 65535 else { throw invalid }
+        var paths = Set<String>()
+        var offset = 0
+        let entries = try parts.map { part -> (path: String, data: Data) in
+            guard let path = part["path"] as? String, path.utf8.count <= 65535,
+                  !path.contains("\\"), !path.contains(":"), !path.contains("\0"),
+                  path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy({
+                      !$0.isEmpty && $0 != "." && $0 != ".."
+                  }), paths.insert(path).inserted,
+                  let size = part["size"] as? Int, size >= 0, size <= data.count - offset else { throw invalid }
+            defer { offset += size }
+            return (path, data.subdata(in: offset..<(offset + size)))
+        }
+        guard offset == data.count, paths.contains("Index.zip") || paths.contains("Index/Document.iwa") else { throw invalid }
+        return try ZipArchive.archive(entries: entries, compressing: false)
+    }
+
     // MARK: - Commands
 
     private func perform(_ command: String, _ r: [String: Any], payload: Data?, output: inout Data?) throws -> Any? {
@@ -55,7 +74,9 @@ final class Bridge {
             let name = r["name"] as? String ?? "Untitled"
             do {
                 session = WebSession(
-                    document: try WebDocument(data: payload, fileName: name, password: r["password"] as? String))
+                    document: try WebDocument(
+                        data: (r["parts"] as? [[String: Any]]).map { try package($0, data: payload) } ?? payload,
+                        fileName: name, password: r["password"] as? String))
             } catch WorkbookImport.Failure.passwordNeeded {
                 return ["locked": true, "wrong": false]
             } catch WorkbookImport.Failure.wrongPassword {
@@ -69,6 +90,26 @@ final class Bridge {
             session.document.password = password
             session.markChanged(layout: false)
             return nil
+        case "refreshQueries":
+            var updated = session.workbook
+            try updated.refreshQueries()
+            session.change(layout: true) { session.workbook = updated }
+            return nil
+        case "refreshLink":
+            guard let payload, let name = r["name"] as? String else { throw Workbook.LinkError.unmatched }
+            var updated = session.workbook
+            try updated.refreshLink(fileName: name, data: payload)
+            session.change { session.workbook = updated }
+            return nil
+        case "exportNumbersSheet", "exportNumbersWorkbook":
+            guard session.document.password == nil else { throw NumbersEditPolicy.Violation.structure }
+            if command == "exportNumbersWorkbook" {
+                output = try NumbersWriter.exportWorkbook(session.document.workbook)
+            } else {
+                output = try NumbersWriter.exportSheet(in: session.document.workbook, at: session.activeIndex)
+            }
+            let base = (session.document.fileName as NSString).deletingPathExtension
+            return ["fileName": "\(base.isEmpty ? "Untitled" : base).numbers", "format": "numbers"]
         case "save":
             let requested = (r["format"] as? String).flatMap(WebDocument.SaveFormat.init(rawValue:))
             let format = requested ?? session.document.defaultSaveFormat
@@ -193,12 +234,18 @@ final class Bridge {
             let active = session.selectedAddress
             let rows = max(0, active.row - 8)...min(max(0, sheet.rowCount - 1), active.row + 8)
             let columns = max(0, active.column - 4)...min(max(0, sheet.columnCount - 1), active.column + 4)
+            let visible = columns.filter { !sheet.hiddenColumns.contains($0) }
+            func formula(_ address: CellAddress) -> String {
+                sheet.hidesFormula(at: address) ? "" : sheet[address].formula.map { "=" + $0 } ?? ""
+            }
             return [
                 "row": rows.lowerBound, "column": columns.lowerBound,
-                "names": columns.map { CellAddress.columnName($0) },
-                "formula": sheet[active].formula.map { "=" + $0 } ?? "",
+                "columns": visible, "names": visible.map { CellAddress.columnName($0) },
+                "formula": formula(active),
                 "rows": rows.filter { !sheet.hiddenRows.contains($0) }.map { row -> [String: Any] in
-                    ["row": row, "texts": columns.map { CellFormatter.displayText(for: sheet.displayedCell(at: CellAddress(row: row, column: $0))) }]
+                    let addresses = visible.map { CellAddress(row: row, column: $0) }
+                    return ["row": row, "formulas": addresses.map(formula),
+                            "texts": addresses.map { CellFormatter.displayText(for: sheet.displayedCell(at: $0)) }]
                 },
             ]
         case "merge": session.mergeSelection()
@@ -449,7 +496,7 @@ final class Bridge {
                 "linked": session.workbook.hyperlink(at: active, onSheet: sheet.id) != nil,
                 "comment": sheet.comments[active].map { $0.kind == .note ? "note" : "thread" } ?? NSNull(),
                 "sheetProtected": sheet.isProtected, "workbookLocked": session.workbook.isStructureLocked,
-                "filter": sheet.autoFilter != nil, "filtering": sheet.autoFilter?.isFiltering == true,
+                "filter": sheet.filter(at: active) != nil, "filtering": sheet.filter(at: active)?.isFiltering == true,
                 "gridLines": sheet.showsGridLines, "headings": sheet.showsHeadings,
                 "zeros": sheet.showsZeros, "formulas": sheet.showsFormulas,
                 "dropDown": session.dropDownRule != nil, "validation": session.selectedDataValidation != nil,
@@ -490,11 +537,17 @@ final class Bridge {
                 "fonts": formatting.contains(.fonts),
             ],
             "allowsFreeze": session.allowsFreezingPanes,
+            "allowsViewOptions": !document.isPlainText && !document.isNumbers,
             "allowsInsertDelete": session.allowsInsertingAndDeleting,
-            "allowsComments": session.allowsComments,
+            "allowsComments": session.allowsComments, "allowsNotes": !document.isPlainText && !document.isNumbers,
             "allowsCharts": session.allowsCharts,
+            "hasNumbersCharts": !session.activeSheet.numbersCharts.isEmpty,
             "allowsFiltering": session.allowsFiltering, "allowsValidation": session.allowsDataValidation,
+            "allowsConditionalRules": session.allowsConditionalRules,
+            "hasLinks": document.workbook.hasWorkbookLinks,
+            "hasQueries": document.workbook.hasQueryTables,
             "hasPivots": !document.workbook.pivotTables.isEmpty,
+            "allowsNumbersWorkbookExport": document.password == nil && NumbersWriter.canExportWorkbook(document.workbook),
             "allowsPassword": document.allowsPassword, "hasPassword": document.password != nil,
             "imported": document.isImported,
             "allowsLayingOutTables": session.allowsLayingOutTables,
@@ -548,7 +601,8 @@ final class Bridge {
             "zoomScale": sheet.zoomScale,
             "chart": sheet.isChartSheet,
             "merges": sheet.mergedRanges.map(range),
-            "filter": filterLayout(of: sheet),
+            "filter": sheet.filter(at: session.selectedAddress).map { filterLayout($0) as Any } ?? NSNull(),
+            "filters": sheet.filters.map(filterLayout),
             "outline": ["rows": outlineLayout(of: sheet, axis: .row), "columns": outlineLayout(of: sheet, axis: .column)],
         ]
     }

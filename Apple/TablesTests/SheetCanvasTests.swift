@@ -207,7 +207,57 @@ struct SheetCanvasTests {
         #expect(read[layout.tables[1].sheetID]?[CellAddress(row: 0, column: 0)].value == .text("Second"))
     }
 
-    @Test("Which tables a Numbers sheet holds stays as Numbers has it")
+    @Test("Numbers grouping preserves table owners, sidebar order, values and comments")
+    func regroupNumbersTables() throws {
+        var book = workbook("Orders", "Tax", "Stock")
+        let address = CellAddress(row: 0, column: 0)
+        book.sheets[0][address].value = .number(42)
+        book.sheets[1].comments[address] = .thread(author: "Pat", text: "Rate")
+        book.placeSheet(book.sheets[1].id, onCanvasWith: book.sheets[0].id)
+        book.placeSheet(book.sheets[2].id, onCanvasWith: book.sheets[0].id)
+        let (original, source) = try NumbersReader.document(from: NumbersWriter.exportWorkbook(book))
+        let canvas = try #require(original.canvases.first)
+        #expect(canvas.tables.compactMap(\.name) == ["Orders", "Tax", "Stock"])
+        var removed = original
+        _ = removed.removeSheet(original.sheets[1].id)
+        let reduced = try saved(removed, source)
+        #expect(reduced.canvases.first?.tables.compactMap(\.name) == ["Orders", "Stock"])
+        #expect(reduced.sheets.allSatisfy { $0.comments.isEmpty })
+        var split = original
+        split.removeFromCanvas(original.sheets[1].id)
+        #expect(split.sheets.map(\.id) == [original.sheets[0].id, original.sheets[2].id, original.sheets[1].id])
+        let result = NumbersEditPolicy.reconcile(split, from: original, source: source)
+        #expect(result.violation == nil)
+        let data = try #require(NumbersWriter.fileWrapper(for: result.workbook, source: source, existing: nil).regularFileContents)
+        let (read, next) = try NumbersReader.document(from: data)
+        #expect(read.canvases.first?.tables.compactMap(\.name) == ["Orders", "Stock"])
+        #expect(read.sheets[0][address].value == .number(42))
+        #expect(read.sheets[2].comments[address]?.entries.first?.text == "Rate")
+        #expect(next.tables[read.sheets[2].id]?.uuid == source.tables[original.sheets[1].id]?.uuid)
+        let archive = next.archive
+        let sidebar = try #require(next.sheetSidebar)
+        let pages = try #require(archive[sidebar]?.message.messages(2))
+        #expect(pages.count == 2)
+        for page in pages {
+            let node = try #require(archive[page]?.message)
+            let owner = try #require(node.message(3)?.uint(1))
+            let infos = try #require(archive[owner]?.message.messages(2).compactMap { $0.uint(1) })
+            #expect(infos == node.messages(2).compactMap { archive[$0]?.message.message(3)?.uint(1) })
+            let refs = try #require(archive.messageInfo(for: owner)?.uints(5))
+            #expect(refs.filter { archive[$0]?.type == NumbersReader.ObjectType.tableInfo } == infos)
+            for id in infos {
+                #expect(archive[id]?.message.message(1)?.message(2)?.uint(1) == owner)
+            }
+        }
+        var detached = read
+        detached.removeFromCanvas(read.sheets[0].id)
+        let final = try saved(detached, next)
+        #expect(final.canvases.isEmpty)
+        #expect(final.sheets.count == 3)
+        #expect(final.sheets[0][address].value == .number(42))
+    }
+
+    @Test("Numbers archives without sidebar metadata refuse regrouping")
     func numbersRegroupingRefused() throws {
         let (book, source) = try plans()
         var regrouped = book

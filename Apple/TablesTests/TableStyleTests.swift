@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import Tables
 @testable import TablesEngine
+@testable import TablesMacros
 
 /// Table styles: what an XLSX table's `tableStyleInfo` and totals row are
 /// read as, what the built-in styles give each cell, and that a save keeps
@@ -136,6 +137,110 @@ struct TableStyleTests {
         try XLSXReader.workbook(from: try package(table: table))
     }
 
+    private func macro(_ statements: String, in workbook: Workbook) throws -> Workbook {
+        let host = VBAExcelHost(workbook: workbook, name: "Tables.xlsm")
+        let program = try VBAInterpreter(modules: [("Module1", .standard, "Sub Main()\n" + statements + "\nEnd Sub")], host: host)
+        _ = try program.run("Main")
+        return host.finishedWorkbook
+    }
+
+    @Test("VBA named ListObjects filter body rows and save the criteria inside the table")
+    func listObjectFilter() throws {
+        let filtered = try macro("""
+            Dim t As Object, col As Object
+            Set t = ActiveSheet.ListObjects("sales")
+            Set col = t.ListColumns("Price")
+            Range("E1") = ActiveSheet.ListObjects.Count
+            Range("E2") = col.Index
+            Range("E3") = t.ListRows.Count
+            Range("E4") = col.DataBodyRange.Address
+            Range("E5") = t.ListRows(2).Range.Address
+            Range("E6") = Range("C4").ListObject.Name
+            Range("E7") = t.TotalsRowRange.Address
+            Range("E8") = t.HeaderRowRange.Address
+            t.Range.AutoFilter Field:=col.Index, Criteria1:=">=30", Operator:=xlAnd, Criteria2:="<50"
+            Range("E9") = t.AutoFilter.FilterMode
+            Range("E10") = t.AutoFilter.Range.Address
+        """, in: open())
+        let sheet = filtered.sheets[0]
+        #expect(sheet.worksheetFilter == nil)
+        #expect(sheet.hiddenRows == [1, 4])
+        let expected: [CellValue] = [.number(1), .number(2), .number(4), .text("$B$2:$B$5"), .text("$A$3:$C$3"),
+                                     .text("Sales"), .text("$A$6:$C$6"), .text("$A$1:$C$1"), .boolean(true), .text("$A$1:$C$5")]
+        for (index, value) in expected.enumerated() {
+            #expect(sheet[CellAddress(row: index, column: 4)].value == value)
+        }
+        #expect(sheet[address("C6")].value == .number(140))
+        let saved = try XLSXWriter.data(from: filtered)
+        let entries = try ZipArchive.entries(in: saved)
+        let root = try XMLLite.parse(#require(entries["xl/tables/table1.xml"]))
+        #expect(root.firstChild(named: "autoFilter")?.attribute("ref") == "A1:C5")
+        #expect(root.firstDescendant(atPath: "autoFilter/filterColumn/customFilters")?.children.count == 2)
+        let worksheet = try XMLLite.parse(#require(entries["xl/worksheets/sheet1.xml"]))
+        #expect(worksheet.firstChild(named: "autoFilter") == nil)
+        let reopened = try XLSXReader.workbook(from: saved)
+        #expect(reopened.sheets[0].hiddenRows == [1, 4])
+        #expect(reopened.sheets[0].autoFilter?.columns == sheet.autoFilter?.columns)
+        #expect(reopened.tables[0].columnDetails == filtered.tables[0].columnDetails)
+        let cleared = try macro("ActiveSheet.ListObjects(1).AutoFilter.ShowAllData", in: reopened)
+        #expect(cleared.sheets[0].hiddenRows.isEmpty)
+        #expect(cleared.sheets[0].autoFilter?.isFiltering == false)
+        #expect(cleared.sheets[0][address("C6")].value == .number(280))
+    }
+
+    @Test("Table filter buttons, enumeration and manually hidden rows remain independent")
+    func tableFilterButtons() throws {
+        let filtered = try macro("""
+            Dim t As Object, c As Object
+            For Each t In ActiveSheet.ListObjects
+                For Each c In t.ListColumns
+                    Cells(1, c.Index + 4) = c.Name
+                Next c
+            Next t
+            Rows(3).Hidden = True
+            Range("A1:C6").AutoFilter Field:=2, Criteria1:=">30", VisibleDropDown:=False
+            Range("A1:C6").AutoFilter Field:=1, Criteria1:="Item 4"
+        """, in: open())
+        let sheet = filtered.sheets[0]
+        #expect(sheet.hiddenRows == [1, 2, 4])
+        #expect(sheet.autoFilter?.hiddenButtons == [1])
+        #expect(sheet[address("F1")].value == .text("Price"))
+        let cleared = try macro("If ActiveSheet.FilterMode Then ActiveSheet.ShowAllData", in: filtered)
+        #expect(cleared.sheets[0].hiddenRows == [2])
+        let disabled = try macro("ActiveSheet.ListObjects(1).ShowAutoFilter = False", in: cleared)
+        let reread = try XLSXReader.workbook(from: XLSXWriter.data(from: disabled))
+        #expect(reread.sheets[0].autoFilter == nil)
+        let enabled = try macro("ActiveSheet.ListObjects(1).ShowAutoFilter = True", in: reread)
+        #expect(enabled.sheets[0].autoFilter?.range.a1 == "A1:C5")
+        #expect(throws: VBAError.self) { _ = try macro("Range(\"B2:C5\").AutoFilter 1, 5", in: enabled) }
+        #expect(throws: VBAError.self) { _ = try macro("Range(\"E1\") = ActiveSheet.ListObjects(\"Other\").Name", in: enabled) }
+    }
+
+    @Test("Sheet and table filters combine without revealing rows hidden by one another")
+    func combinedFilters() throws {
+        var workbook = try open()
+        let tableRange = try #require(workbook.tables.first?.filterRange)
+        workbook.sheets[0].setFilter(.conditions(.init(.greaterThan, "30")), forColumn: 1)
+        let other = try #require(CellRange(a1Range: "E1:E5"))
+        for row in 1...4 { workbook.sheets[0][CellAddress(row: row, column: 4)].value = .number(Double(row)) }
+        workbook.sheets[0].setAutoFilter(on: other)
+        workbook.sheets[0].setFilter(.conditions(.init(.lessThan, "3")), forColumn: 4)
+        #expect(workbook.sheets[0].hiddenRows == [1, 2, 3, 4])
+        let saved = try XLSXReader.workbook(from: XLSXWriter.data(from: workbook))
+        #expect(saved.sheets[0].worksheetFilter?.range == other)
+        #expect(saved.sheets[0].tableFilters[tableRange]?.isFiltering == true)
+        let shown = try macro("ActiveSheet.ListObjects(1).AutoFilter.ShowAllData", in: saved)
+        #expect(shown.sheets[0].hiddenRows == [3, 4])
+        #expect(shown.sheets[0].worksheetFilter?.isFiltering == true)
+        #expect(shown.sheets[0].tableFilters[tableRange]?.isFiltering == false)
+        var sorted = saved
+        try sorted.sheets[0].sortRows(in: tableRange, by: [.init(column: 1, isAscending: false)], hasHeader: true)
+        let reread = try XLSXReader.workbook(from: XLSXWriter.data(from: sorted))
+        #expect(reread.sheets[0].hiddenRows == [3, 4])
+        #expect(reread.sheets[0].tableFilters[tableRange]?.sortStateXML != nil)
+        #expect(reread.sheets[0].worksheetFilter?.sortStateXML == nil)
+    }
+
     private func style(_ name: String) throws -> TableStyleDefinition {
         try #require(TableStyleDefinition.builtIn(named: name, theme: .office))
     }
@@ -177,12 +282,69 @@ struct TableStyleTests {
         #expect(format.defaultTextColorHex == "FF000000")
     }
 
-    @Test("A style the workbook defines itself draws nothing")
+    @Test("An undefined style draws nothing")
     func customStyleIsNotDrawn() throws {
         let workbook = try open(Self.tableXML(style: "My Own Style"))
         #expect(workbook.tables.first?.style?.name == "My Own Style")
         #expect(workbook.sheets[0].tableFormats.isEmpty)
         #expect(workbook.sheets[0].displayedCell(at: address("A1")).style.fillColorHex == nil)
+    }
+
+    @Test("Custom fills, type and two-row bands survive a workbook save")
+    func customStyle() throws {
+        var entries = try ZipArchive.entries(in: package(table: Self.tableXML(style: "Local")))
+        let styles = try #require(entries["xl/styles.xml"].flatMap { String(data: $0, encoding: .utf8) })
+        let extra = """
+        <dxfs count="2"><dxf><font><b/></font></dxf>
+        <dxf><fill><patternFill><bgColor rgb="FF113355"/></patternFill></fill></dxf></dxfs>
+        <tableStyles count="1"><tableStyle name="Local" count="2">
+        <tableStyleElement type="headerRow" dxfId="0"/>
+        <tableStyleElement type="firstRowStripe" size="2" dxfId="1"/></tableStyle></tableStyles>
+        """
+        entries["xl/styles.xml"] = Data(styles.replacingOccurrences(of: "</styleSheet>", with: extra + "</styleSheet>").utf8)
+        let book = try XLSXReader.workbook(from: entries)
+        for workbook in [book, try XLSXReader.workbook(from: XLSXWriter.data(from: book))] {
+            let sheet = workbook.sheets[0]
+            #expect(sheet.displayedCell(at: address("A1")).style.isBold)
+            #expect(sheet.displayedCell(at: address("A3")).style.fillColorHex == "FF113355")
+            #expect(sheet.displayedCell(at: address("A4")).style.fillColorHex == nil)
+        }
+    }
+
+    @Test("Custom header and total corners override inherited table fonts and borders")
+    func customCorners() throws {
+        var entries = try ZipArchive.entries(in: package(table: Self.tableXML(style: "Corner")))
+        let styles = try #require(entries["xl/styles.xml"].flatMap { String(data: $0, encoding: .utf8) })
+        let extra = """
+        <dxfs count="5"><dxf><font><b/><i/></font></dxf>
+        <dxf><font><b val="0"/><u/></font></dxf>
+        <dxf><font><i val="0"/><strike/></font></dxf>
+        <dxf><fill><patternFill><bgColor rgb="FF113355"/></patternFill></fill></dxf>
+        <dxf><border><top style="double"/></border></dxf></dxfs>
+        <tableStyles count="1"><tableStyle name="Corner" count="5">
+        <tableStyleElement type="headerRow" dxfId="0"/>
+        <tableStyleElement type="firstHeaderCell" dxfId="1"/>
+        <tableStyleElement type="lastHeaderCell" dxfId="2"/>
+        <tableStyleElement type="firstTotalCell" dxfId="3"/>
+        <tableStyleElement type="lastTotalCell" dxfId="4"/></tableStyle></tableStyles>
+        """
+        entries["xl/styles.xml"] = Data(styles.replacingOccurrences(of: "</styleSheet>", with: extra + "</styleSheet>").utf8)
+        let book = try XLSXReader.workbook(from: entries)
+        for workbook in [book, try XLSXReader.workbook(from: XLSXWriter.data(from: book))] {
+            let sheet = workbook.sheets[0]
+            let first = sheet.displayedCell(at: address("A1")).style
+            let middle = sheet.displayedCell(at: address("B1")).style
+            let last = sheet.displayedCell(at: address("C1")).style
+            #expect(!first.isBold && first.isItalic && first.isUnderlined)
+            #expect(middle.isBold && middle.isItalic && !middle.isUnderlined)
+            #expect(last.isBold && !last.isItalic && last.isStruckThrough)
+            #expect(sheet.displayedCell(at: address("A6")).style.fillColorHex == "FF113355")
+            #expect(sheet.displayedCell(at: address("B6")).style.fillColorHex == nil)
+            #expect(sheet.tableFormats.first?.look(at: address("C6"))?.borderSides[.top]?.lineStyle == .double)
+            var direct = CellStyle.default
+            direct.isBold = true
+            #expect(sheet.tableFormats.first?.applied(to: direct, at: address("A1")).isBold == true)
+        }
     }
 
     @Test("Every built-in style name resolves, and no other")

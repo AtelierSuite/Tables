@@ -7,6 +7,7 @@ public enum WorkbookImport {
         case workbook
         case openDocument
         case legacyWorkbook
+        case binaryWorkbook
     }
 
     public struct Opened: Sendable {
@@ -72,6 +73,10 @@ public enum WorkbookImport {
 
     private static func package(_ data: Data, password: String?) throws -> Opened {
         let entries = try ZipArchive.entries(in: data)
+        if entries["xl/workbook.bin"] != nil {
+            guard entries["xl/workbook.xml"] == nil else { throw Failure.unreadable }
+            return Opened(workbook: try XLSBReader.workbook(from: entries), origin: .binaryWorkbook, password: password)
+        }
         if ODSReader.isSpreadsheet(entries) {
             guard let workbook = try? ODSReader.workbook(from: entries) else { throw Failure.unreadable }
             return Opened(workbook: workbook, origin: .openDocument, password: password)

@@ -33,7 +33,14 @@ extension Bridge {
             return filterInfo(column: r["column"] as? Int)
         case "setFilter":
             guard let column = r["column"] as? Int else { break }
-            session.setFilter(criterion(from: r), forColumn: column)
+            var criterion = criterion(from: r)
+            if let second = r["second"] as? [String: Any] {
+                guard case .conditions(let left, nil, _) = criterion,
+                      case .conditions(let right, nil, _) = self.criterion(from: second),
+                      let both = r["matchesBoth"] as? Bool else { break }
+                criterion = .conditions(left, right, matchesBoth: both)
+            }
+            session.setFilter(criterion, forColumn: column)
 
         // Find
         case "find":
@@ -197,13 +204,12 @@ extension Bridge {
     }
 
     /// The sheet's filter, for the buttons along its header row.
-    func filterLayout(of sheet: Worksheet) -> Any {
-        guard let filter = sheet.autoFilter else { return NSNull() }
+    func filterLayout(_ filter: AutoFilter) -> [String: Any] {
         let box = filter.range.normalized
         return [
             "range": range(box),
             "buttons": (box.start.column...box.end.column).filter {
-                sheet.hasFilterButton(at: CellAddress(row: box.start.row, column: $0))
+                !filter.hiddenButtons.contains($0 - box.start.column)
             },
             "active": filter.columns.keys.map { filter.sheetColumn($0) }.sorted(),
         ] as [String: Any]
@@ -211,20 +217,25 @@ extension Bridge {
 
     private func filterInfo(column wanted: Int?) -> Any {
         let sheet = session.activeSheet
-        guard let filter = sheet.autoFilter else { return NSNull() }
+        guard let filter = sheet.filter(at: session.selectedAddress) else { return NSNull() }
         let box = filter.range.normalized
         let column = min(max(wanted ?? session.selectedAddress.column, box.start.column), box.end.column)
-        let (values, hasBlanks) = sheet.filterValues(forColumn: column)
+        let (values, hasBlanks) = sheet.filterValues(forColumn: column, at: session.selectedAddress)
         var info: [String: Any] = [
-            "column": column, "letter": CellAddress.columnName(column),
+            "valuesOnly": session.document.isNumbers,
+            "range": range(box), "column": column, "letter": CellAddress.columnName(column),
             "values": Array(values.prefix(2000)), "more": max(values.count - 2000, 0), "hasBlanks": hasBlanks,
         ]
-        switch sheet.filterCriterion(forColumn: column) {
+        switch sheet.filterCriterion(forColumn: column, at: session.selectedAddress) {
         case .values(let shown, let includesBlanks, _)?:
             info["shown"] = shown.sorted()
             info["blanks"] = includesBlanks
-        case .conditions(let condition, nil, _)?:
+        case .conditions(let condition, let second, let both)?:
             info["condition"] = ["comparison": condition.comparison.rawValue, "value": condition.value]
+            if let second {
+                info["second"] = ["comparison": second.comparison.rawValue, "value": second.value]
+                info["matchesBoth"] = both
+            }
         case .top(let count, false, let isBottom)?:
             info["condition"] = ["comparison": isBottom ? "bottom" : "top", "value": CellValue.plainNumberString(count)]
         case .dynamic(let kind)?:
@@ -363,7 +374,7 @@ extension WebSession {
     // MARK: - View options
 
     func setViewOption(_ option: String, to isOn: Bool) {
-        guard allowsFreezingPanes else { return }
+        guard !document.isPlainText && !document.isNumbers else { return }
         let path: WritableKeyPath<Worksheet, Bool>
         switch option {
         case "gridLines": path = \.showsGridLines
@@ -378,7 +389,9 @@ extension WebSession {
 
     // MARK: - Sorting and filtering
 
-    var allowsFiltering: Bool { !document.isNumbers && !formatting.isEmpty }
+    var allowsFiltering: Bool {
+        !formatting.isEmpty && (!document.isNumbers || document.numbersEditingSource?.tables[activeSheet.id]?.allowsQuickFilters == true)
+    }
 
     var dataRange: (range: CellRange, hasHeader: Bool) {
         workbook.dataRange(for: selection, onSheetAt: activeIndex)
@@ -424,17 +437,23 @@ extension WebSession {
         guard allowsFiltering else { return }
         let index = activeIndex
         let range = dataRange.range
-        filterEdit { $0.sheets[index].setAutoFilter(on: $0.sheets[index].autoFilter == nil ? range : nil) }
+        if let table = document.numbersEditingSource?.tables[activeSheet.id] {
+            filterEdit { table.toggleQuickFilter(in: &$0.sheets[index]) }
+        } else {
+            filterEdit { $0.sheets[index].toggleFilter(in: range) }
+        }
     }
 
     func setFilter(_ criterion: AutoFilter.Criterion?, forColumn column: Int) {
         let index = activeIndex
-        filterEdit { $0.sheets[index].setFilter(criterion, forColumn: column) }
+        let address = selectedAddress
+        filterEdit { $0.sheets[index].setFilter(criterion, forColumn: column, at: address) }
     }
 
     func clearFilters() {
         let index = activeIndex
-        filterEdit { $0.sheets[index].clearFilterCriteria() }
+        let address = selectedAddress
+        filterEdit { $0.sheets[index].clearFilterCriteria(at: address) }
     }
 
     private func filterEdit(_ body: (inout Workbook) -> Void) {
@@ -526,7 +545,7 @@ extension WebSession {
 
     func addComment(_ text: String, isNote: Bool, author: String) {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard allowsComments, !body.isEmpty else { return }
+        guard allowsComments, !isNote || !document.isNumbers, !body.isEmpty else { return }
         let index = activeIndex
         let address = selectedAddress
         change {

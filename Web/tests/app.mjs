@@ -3,9 +3,10 @@
 //   node Web/tests/app.mjs
 
 import { strict as assert } from "node:assert";
+import { onDroppedFiles } from "../app/files.js";
 import { drawChart } from "../app/charts.js";
 import { callAround } from "../app/formula-assist.js";
-import { paneAt, shownIn } from "../app/metrics.js";
+import { SheetMetrics, paneAt, shownIn } from "../app/metrics.js";
 import { selectAllState, wellColor } from "../app/tools.js";
 
 let failures = 0;
@@ -84,6 +85,29 @@ test("draws a chart whose axis bounds are the wrong way round within its frame",
   }
 });
 
+test("draws high-low strokes and up-down bars without inventing markers", () => {
+  const { context } = recordingContext();
+  const lines = [], bars = [], dots = [], dashes = [];
+  context.setLineDash = (pattern) => dashes.push(pattern);
+  context.stroke = () => lines.push([context.strokeStyle, context.lineWidth]);
+  context.fillRect = (...args) => bars.push([context.fillStyle, ...args]);
+  context.arc = (...args) => dots.push(args);
+  const chart = chartOf("line", [2, 7], {
+    legend: "",
+    verticalMarks: [
+      { index: 0, low: 2, high: 7, color: "FFA80022", width: 2, dash: [4, 3], bar: false },
+      { index: 1, low: 3, high: 6, color: "FF2D0099", width: 0.5, bar: true },
+    ],
+  });
+  chart.series[0].line = false;
+  chart.series[0].markers = false;
+  drawChart(context, chart, 400, 300, theme);
+  assert.ok(lines.some(([color, width]) => color === "#A80022" && width === 2));
+  assert.ok(bars.some(([color, x, y, w, h]) => color === "#2D0099" && x > 200 && y > 0 && w > 0 && h > 0));
+  assert.equal(dots.length, 0);
+  assert.deepEqual(dashes, [[8, 6]]);
+});
+
 test("draws a series too long to spread into one call", () => {
   const values = Array.from({ length: 300_000 }, (_, index) => index % 100);
   for (const kind of ["line", "column", "scatter", "radar"]) {
@@ -105,6 +129,33 @@ test("counts a call's arguments past the commas and brackets of a table referenc
   assert.deepEqual(at("=SUM(Sales[[#Data],[Net, '] total]],1,"), { name: "SUM", argument: 2 });
   assert.deepEqual(at('=IF(A1="a,b",'), { name: "IF", argument: 1 });
   assert.equal(at("Sales"), null);
+});
+
+const events = {};
+let dropped;
+onDroppedFiles({ addEventListener(type, handler) { events[type] = handler; } }, (file) => { dropped = file; });
+const folder = (name, children) => ({ name, kind: "directory", values: () => children.values() });
+const part = (name, text) => ({ name, kind: "file", getFile: async () => new Blob([text]) });
+const item = {
+  kind: "file", getAsFile: () => null,
+  getAsFileSystemHandle: async () => folder("Budget.numbers", [part("Index.zip", "abc"), folder("Data", [part("image", "de")])]),
+};
+await events.drop({ preventDefault() {}, dataTransfer: { items: [item] } });
+test("drops a Numbers folder as a copy with nested attachments", () => {
+  assert.equal(dropped.name, "Budget.numbers");
+  assert.equal(dropped.handle, undefined);
+  assert.deepEqual(dropped.parts, [{ path: "Index.zip", size: 3 }, { path: "Data/image", size: 2 }]);
+  assert.equal(new TextDecoder().decode(dropped.bytes), "abcde");
+});
+
+test("Table filter buttons follow their pane, zoom and hidden headers", () => {
+  const metrics = new SheetMetrics({
+    columns: 5, rows: 10, columnWidth: 80, rowHeight: 24, widths: [], heights: [5, 0], merges: [],
+  });
+  const pane = { screen: { x: 30, y: 20 }, sheetX: 80, sheetY: 24 };
+  assert.deepEqual(metrics.filterButton(pane, 1, 1, 1), { x: 92, y: 26, size: 16 });
+  assert.deepEqual(metrics.filterButton(pane, 3, 1, 2), { x: 156, y: 130, size: 32 });
+  assert.equal(metrics.filterButton(pane, 5, 1, 1), null);
 });
 
 if (failures) {

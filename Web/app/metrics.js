@@ -111,6 +111,13 @@ export class SheetMetrics {
     return { x, y, width: this.x(right) + this.width(right) - x, height: this.y(bottom) + this.height(bottom) - y };
   }
 
+  filterButton(pane, row, column, zoom) {
+    const cell = shownIn(pane, this.cellFrame(row, column), zoom);
+    const size = Math.min(16 * zoom, cell.width - 4, cell.height - 4);
+    if (size < 5) return null;
+    return { x: cell.x + cell.width - size - 2, y: cell.y + cell.height - size - 2, size };
+  }
+
   /** A cell's frame, grown to its merge when it is in one. */
   cellFrame(row, column) {
     const merge = this.mergeAt(row, column);

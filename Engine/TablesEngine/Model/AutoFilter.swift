@@ -79,11 +79,15 @@ public struct AutoFilter: Hashable, Sendable {
     }
 
     /// Whether any column asks for something.
+    var numbersExclusions: [Int: Set<NumbersFilterValue>]?
+    var includesFirstRow = false
+
     public var isFiltering: Bool { !columns.isEmpty }
 
     /// The rows under the header.
     public var dataRows: ClosedRange<Int>? {
-        range.start.row < range.end.row ? (range.start.row + 1)...range.end.row : nil
+        if includesFirstRow { return range.rowRange }
+        return range.start.row < range.end.row ? (range.start.row + 1)...range.end.row : nil
     }
 
     /// The sheet column of a filter column, and back.
@@ -261,6 +265,10 @@ extension Worksheet {
             let column = filter.sheetColumn(offset)
             guard filter.range.columnRange.contains(column) else { continue }
             func cell(_ row: Int) -> Cell { self[CellAddress(row: row, column: column)] }
+            if let excluded = filter.numbersExclusions?[offset] {
+                for row in rows where excluded.contains(NumbersFilterValue(cell(row))) { hidden.insert(row) }
+                continue
+            }
             switch criterion {
             case .values(let values, let includesBlanks, let dates):
                 let wanted = Set(values.map { $0.lowercased() })
@@ -325,47 +333,110 @@ extension Worksheet {
         return hidden
     }
 
-    /// Hides the rows the filter turns away and shows the ones it used to.
-    /// Rows hidden by hand stay hidden.
+    public var filters: [AutoFilter] {
+        [worksheetFilter].compactMap { $0 } + tableFilters.values.sorted { $0.range.start < $1.range.start }
+    }
+
+    public func filter(at address: CellAddress?) -> AutoFilter? {
+        guard let address else { return autoFilter }
+        if let range = tableFilterParts.keys.first(where: { $0.contains(address) }) { return tableFilters[range] }
+        return worksheetFilter
+    }
+
+    public var isFiltering: Bool {
+        worksheetFilter?.isFiltering == true || tableFilters.values.contains(where: \.isFiltering)
+    }
+
+    public func isFilteredRow(_ row: Int) -> Bool {
+        nativeFilteredRows.contains(row) || worksheetFilter?.filteredRows.contains(row) == true || tableFilters.values.contains { $0.filteredRows.contains(row) }
+    }
+
+    private mutating func replaceFilter(in range: CellRange, with replacement: AutoFilter?) {
+        let table = tableFilterParts[range] != nil
+        let previous = table ? tableFilters[range] : worksheetFilter
+        var manual = hiddenRows
+        var remaining: Set<Int> = []
+        for filter in Array(tableFilters.values) + [worksheetFilter].compactMap({ $0 }) {
+            manual.subtract(filter.filteredRows.subtracting(filter.rowsHiddenByHand))
+            if filter.range != previous?.range { remaining.formUnion(filter.filteredRows) }
+        }
+        var next = replacement
+        if var filter = next {
+            filter.filteredRows = rowsFilteredOut(by: filter)
+            filter.rowsHiddenByHand = filter.filteredRows.intersection(manual)
+            remaining.formUnion(filter.filteredRows)
+            next = filter
+        }
+        hiddenRows = manual.union(remaining)
+        if table {
+            tableFilters[range] = next
+        } else {
+            worksheetFilter = next
+        }
+    }
+
+    public mutating func clearWorksheetFilter(remove: Bool = false) {
+        guard var filter = worksheetFilter else { return }
+        filter.columns = [:]
+        replaceFilter(in: filter.range, with: remove ? nil : filter)
+    }
+
+    public mutating func setTableFilter(_ filter: AutoFilter?, in range: CellRange) {
+        guard tableFilterParts[range] != nil, filter == nil || filter?.range == range else { return }
+        replaceFilter(in: range, with: filter)
+    }
+
+    public func canFilterTable(in range: CellRange) -> Bool { tableFilterParts[range] != nil }
+
+    mutating func reapplyFilters(intersecting range: CellRange) {
+        for filter in filters where filter.isEvaluable && filter.range.intersects(range) {
+            replaceFilter(in: filter.range, with: filter)
+        }
+    }
+
     public mutating func applyAutoFilter() {
-        guard var filter = autoFilter else { return }
-        let byHand = hiddenRows.subtracting(filter.filteredRows)
-            .union(filter.rowsHiddenByHand.intersection(hiddenRows))
-        filter.filteredRows = rowsFilteredOut(by: filter)
-        filter.rowsHiddenByHand = filter.filteredRows.intersection(byHand)
-        hiddenRows = byHand.union(filter.filteredRows)
-        autoFilter = filter
+        guard let filter = autoFilter else { return }
+        replaceFilter(in: filter.range, with: filter)
     }
 
-    /// Puts a filter on `range`, its first row the header; nil takes the
-    /// filter away and shows the rows it hid.
     public mutating func setAutoFilter(on range: CellRange?) {
-        if let filter = autoFilter { hiddenRows.subtract(filter.filteredRows.subtracting(filter.rowsHiddenByHand)) }
-        autoFilter = range.map { AutoFilter(range: $0) }
+        guard let target = range?.normalized ?? autoFilter?.range else { return }
+        replaceFilter(in: target, with: range.map { _ in AutoFilter(range: target) })
     }
 
-    /// Sets what one filter column asks for, by sheet column; nil shows
-    /// everything in it again.
-    public mutating func setFilter(_ criterion: AutoFilter.Criterion?, forColumn column: Int) {
-        guard let offset = autoFilter?.offset(ofSheetColumn: column) else { return }
-        autoFilter?.columns[offset] = criterion
-        applyAutoFilter()
+    public mutating func toggleFilter(in range: CellRange) {
+        if tableFilterParts[range] != nil {
+            setTableFilter(tableFilters[range] == nil ? AutoFilter(range: range) : nil, in: range)
+        } else if worksheetFilter != nil {
+            clearWorksheetFilter(remove: true)
+        } else if !tableFilterParts.keys.contains(where: { $0.intersects(range) }) {
+            setAutoFilter(on: range)
+        }
     }
 
-    /// Shows every row the filter hid, leaving its buttons in place.
-    public mutating func clearFilterCriteria() {
-        autoFilter?.columns = [:]
-        applyAutoFilter()
+    public mutating func setFilter(_ criterion: AutoFilter.Criterion?, forColumn column: Int, at address: CellAddress? = nil) {
+        guard var filter = filter(at: address), let offset = filter.offset(ofSheetColumn: column) else { return }
+        if filter.numbersExclusions != nil {
+            guard setQuickFilter(criterion, offset: offset, filter: &filter) else { return }
+        } else {
+            filter.columns[offset] = criterion
+        }
+        replaceFilter(in: filter.range, with: filter)
     }
 
-    /// The filter's criterion for a sheet column.
-    public func filterCriterion(forColumn column: Int) -> AutoFilter.Criterion? {
-        autoFilter.flatMap { filter in filter.offset(ofSheetColumn: column).flatMap { filter.columns[$0] } }
+    public mutating func clearFilterCriteria(at address: CellAddress? = nil) {
+        guard var filter = filter(at: address) else { return }
+        filter.columns = [:]
+        filter.numbersExclusions?.removeAll()
+        replaceFilter(in: filter.range, with: filter)
     }
 
-    /// Whether a cell is one of the filter's header cells with a button.
+    public func filterCriterion(forColumn column: Int, at address: CellAddress? = nil) -> AutoFilter.Criterion? {
+        filter(at: address).flatMap { filter in filter.offset(ofSheetColumn: column).flatMap { filter.columns[$0] } }
+    }
+
     public func hasFilterButton(at address: CellAddress) -> Bool {
-        guard let filter = autoFilter, address.row == filter.range.start.row,
+        guard let filter = filter(at: address), address.row == filter.range.start.row,
               let offset = filter.offset(ofSheetColumn: address.column) else { return false }
         return !filter.hiddenButtons.contains(offset)
     }
@@ -373,12 +444,12 @@ extension Worksheet {
     /// The distinct values a filter column shows in its list, in sorted
     /// order, and whether it has blank cells. Rows another column's
     /// criterion hides are left out, as in Excel.
-    public func filterValues(forColumn column: Int) -> (values: [String], hasBlanks: Bool) {
-        guard let filter = autoFilter, let rows = filter.dataRows,
+    public func filterValues(forColumn column: Int, at address: CellAddress? = nil) -> (values: [String], hasBlanks: Bool) {
+        guard let filter = filter(at: address), let rows = filter.dataRows,
               let offset = filter.offset(ofSheetColumn: column) else { return ([], false) }
         var others = filter
         others.columns[offset] = nil
-        let hidden = rowsFilteredOut(by: others)
+        let hidden = filter.numbersExclusions == nil ? rowsFilteredOut(by: others) : []
         var seen: Set<String> = []
         var found: [(key: CellValue, text: String)] = []
         var hasBlanks = false
@@ -405,7 +476,7 @@ extension Worksheet {
     mutating func shiftAutoFilter(
         _ operation: FormulaReferenceShifter.Operation, axis: FormulaReferenceShifter.Axis
     ) {
-        guard var filter = autoFilter else { return }
+        guard var filter = worksheetFilter else { return }
         if case .translate = operation { return }
         let old = filter.range
         /// Where a set of rows lands; the sheet's own hidden rows have moved already.
@@ -426,12 +497,12 @@ extension Worksheet {
         filter.rowsHiddenByHand = moved(filter.rowsHiddenByHand)
         if axis == .row, case .remove(let removed) = operation, removed.contains(old.start.row) {
             hiddenRows.subtract(filter.filteredRows.subtracting(filter.rowsHiddenByHand))
-            autoFilter = nil
+            worksheetFilter = nil
             return
         }
         guard let new = ConditionalRule.moved([old], operation, axis: axis).first else {
             hiddenRows.subtract(filter.filteredRows.subtracting(filter.rowsHiddenByHand))
-            autoFilter = nil
+            worksheetFilter = nil
             return
         }
         filter.range = new
@@ -468,8 +539,8 @@ extension Worksheet {
             case false?: break
             }
         }
-        autoFilter = filter
+        worksheetFilter = filter
         // A column that went takes its criterion with it, and the rows it hid show again.
-        if lostCriterion { applyAutoFilter() }
+        if lostCriterion { replaceFilter(in: filter.range, with: filter) }
     }
 }

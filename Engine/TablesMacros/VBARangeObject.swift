@@ -303,6 +303,10 @@ public final class VBARangeObject: VBAObject {
             return .object(make(CellRange(start: CellAddress(row: 0, column: range.start.column),
                                           end: CellAddress(row: Worksheet.maximumRowCount - 1, column: range.end.column)),
                                 mode: .columns))
+        case "listobject":
+            guard let table = host.workbook.tables.first(where: { $0.sheetID == sheetID && $0.range.contains(range.start) })
+            else { return .nothing }
+            return .object(VBATableObject(host: host, table: table))
         case "currentregion":
             return .object(make(try currentRegion()))
         case "worksheet", "parent":
@@ -409,14 +413,41 @@ public final class VBARangeObject: VBAObject {
                 throw VBAError.notSupported("SpecialCells other than xlCellTypeLastCell")
             }
             return .object(make(CellRange(Self.usedRange(of: try host.sheet(sheetID)).end)))
+        case "autofilter":
+            try autoFilter(arguments, in: interpreter)
+            return .empty
+        case "removeduplicates":
+            try removeDuplicates(arguments, in: interpreter)
+            return .empty
+        case "filldown", "fillup", "fillright", "fillleft":
+            let box = covered(in: try host.sheet(sheetID))
+            var source = box
+            switch name.lowercased() {
+            case "filldown": source.end.row = box.start.row
+            case "fillup": source.start.row = box.end.row
+            case "fillright": source.end.column = box.start.column
+            default: source.start.column = box.end.column
+            }
+            try fill(from: source, to: box, copy: true)
+            return .boolean(true)
+        case "autofill":
+            guard case .object(let object) = try arguments.required(0, "Destination"),
+                  let target = object as? VBARangeObject, target.sheetID == sheetID else {
+                throw VBAError(number: 1004, "Invalid AutoFill destination")
+            }
+            let kind = try arguments.integer(1, "Type", in: interpreter) ?? 0
+            guard kind == 0 || kind == 1 else { throw VBAError.notSupported("AutoFill type") }
+            let sheet = try host.sheet(sheetID)
+            try fill(from: covered(in: sheet), to: target.covered(in: sheet), copy: kind == 1)
+            return .empty
         case "sort":
             try sort(arguments, in: interpreter)
             return .empty
         case "autofit", "calculate", "show":
             host.refreshIfStale()
             return .empty
-        case "formular1c1", "formular1c1local", "formulaarray", "autofilter", "advancedfilter",
-             "removeduplicates", "texttocolumns", "filldown", "fillright", "autofill", "comment", "addcomment",
+        case "formular1c1", "formular1c1local", "formulaarray", "advancedfilter",
+             "texttocolumns", "comment", "addcomment",
              "hyperlinks", "validation", "formatconditions", "name", "next", "previous":
             throw VBAError.notSupported("Range.\(name)")
         default:
@@ -618,7 +649,7 @@ public final class VBARangeObject: VBAObject {
                     cell.value = .empty
                     cell.formula = nil
                 }
-                if formats { cell.style = .default }
+                if formats { cell.style = sheet.clearedStyle(at: address) }
                 sheet[address] = cell
             }
         }
@@ -732,6 +763,149 @@ public final class VBARangeObject: VBAObject {
             if matched, !cell.isBlank { return .object(make(CellRange(address))) }
         }
         return .nothing
+    }
+
+    private func autoFilter(_ arguments: VBAArguments, in interpreter: VBAInterpreter) throws {
+        host.refreshIfStale()
+        let sheet = try host.sheet(sheetID)
+        let failure = VBAError(number: 1004, "Invalid AutoFilter arguments")
+        let table = host.workbook.tables.first { $0.sheetID == sheetID && $0.range.contains(range.start) }
+        let area: CellRange
+        if let table {
+            guard let filterRange = table.filterRange, sheet.canFilterTable(in: filterRange),
+                  range.isSingleCell || range == table.range || range == filterRange || range == table.resolve("#Headers", row: nil)
+            else { throw failure }
+            area = filterRange
+        } else {
+            area = try range.isSingleCell ? currentRegion() : covered(in: sheet)
+            guard !host.workbook.tables.contains(where: { $0.sheetID == sheetID && $0.range.intersects(area) })
+            else { throw failure }
+        }
+        if arguments.isEmpty {
+            try host.modifySheet(sheetID) { sheet in
+                if table != nil {
+                    sheet.setTableFilter(sheet.tableFilters[area] == nil ? AutoFilter(range: area) : nil, in: area)
+                } else if sheet.worksheetFilter?.range == area {
+                    sheet.clearWorksheetFilter(remove: true)
+                } else {
+                    sheet.setAutoFilter(on: area)
+                }
+            }
+            return
+        }
+        guard arguments.value(4, "SubField") == nil else { throw VBAError.notSupported("AutoFilter SubField") }
+        guard let field = try arguments.integer(0, "Field", in: interpreter),
+              (1...area.columnRange.count).contains(field) else { throw failure }
+        let operation = try arguments.integer(2, "Operator", in: interpreter) ?? 1
+        let first = try arguments.value(1, "Criteria1").map { try interpreter.letValue($0) }
+        let second = try arguments.value(3, "Criteria2").map { try interpreter.letValue($0) }
+        let visible = try arguments.boolean(5, "VisibleDropDown", in: interpreter)
+        let criterion: AutoFilter.Criterion?
+        switch operation {
+        case 1, 2:
+            guard first != nil || second == nil else { throw failure }
+            criterion = try first.map {
+                .conditions(try filterCondition($0), try second.map(filterCondition), matchesBoth: operation == 1)
+            }
+        case 3...6:
+            guard let count = try first?.asDouble(), count >= 1, count <= 500, second == nil else { throw failure }
+            criterion = .top(count: count, isPercent: operation >= 5, isBottom: operation.isMultiple(of: 2))
+        case 7:
+            guard let first, second == nil else { throw failure }
+            let values: [VBAValue]
+            if case .array(let array) = first { values = array.elements } else { values = [first] }
+            var selected = Set(try values.map { try $0.asString() })
+            let blanks = selected.remove("=") != nil
+            criterion = .values(selected, includesBlanks: blanks)
+        default:
+            throw VBAError.notSupported("AutoFilter operator")
+        }
+        try host.modifySheet(sheetID) { sheet in
+            if table != nil {
+                var filter = sheet.tableFilters[area] ?? AutoFilter(range: area)
+                filter.columns[field - 1] = criterion
+                guard filter.isEvaluable else { throw failure }
+                if let visible {
+                    if visible { filter.hiddenButtons.remove(field - 1) }
+                    else { filter.hiddenButtons.insert(field - 1) }
+                }
+                sheet.setTableFilter(filter, in: area)
+                return
+            }
+            if sheet.worksheetFilter?.range != area || sheet.autoFilter?.range != area { sheet.setAutoFilter(on: area) }
+            if let visible {
+                if visible { sheet.autoFilter?.hiddenButtons.remove(field - 1) }
+                else { sheet.autoFilter?.hiddenButtons.insert(field - 1) }
+            }
+            sheet.setFilter(criterion, forColumn: area.start.column + field - 1)
+        }
+    }
+
+    private func filterCondition(_ value: VBAValue) throws -> AutoFilter.Condition {
+        let text = try value.asString()
+        let comparisons: [(String, AutoFilter.Comparison)] = [
+            ("<>", .notEqual), (">=", .greaterThanOrEqual), ("<=", .lessThanOrEqual),
+            (">", .greaterThan), ("<", .lessThan), ("=", .equal),
+        ]
+        for (prefix, comparison) in comparisons where text.hasPrefix(prefix) {
+            return AutoFilter.Condition(comparison, String(text.dropFirst(prefix.count)))
+        }
+        return AutoFilter.Condition(.equal, text)
+    }
+
+    private func removeDuplicates(_ arguments: VBAArguments, in interpreter: VBAInterpreter) throws {
+        let value = try interpreter.letValue(arguments.required(0, "Columns"))
+        let keys: [VBAValue]
+        if case .array(let array) = value { keys = array.elements } else { keys = [value] }
+        let header = try arguments.integer(1, "Header", in: interpreter) ?? 2
+        host.refreshIfStale()
+        let sheet = try host.sheet(sheetID)
+        let area = covered(in: sheet)
+        let columns = try keys.map { try $0.asInteger() }
+        guard !columns.isEmpty, columns.allSatisfy({ (1...area.columnRange.count).contains($0) }),
+              (0...2).contains(header) else { throw VBAError(number: 1004, "Invalid RemoveDuplicates arguments") }
+        let hasHeader = header == 1 || (header == 0 && sheet.looksLikeHeader(firstRowOf: area))
+        do {
+            try host.modifySheet(sheetID) { sheet in
+                _ = try sheet.removeDuplicates(in: area, comparing: columns.map { area.start.column + $0 - 1 }, hasHeader: hasHeader)
+            }
+        } catch { throw VBAError(number: 1004, "RemoveDuplicates method of Range class failed") }
+    }
+
+    private func fill(from source: CellRange, to target: CellRange, copy: Bool) throws {
+        if source == target { return }
+        let failure = VBAError(number: 1004, "Invalid fill range")
+        guard target.contains(source),
+              (source.columnRange == target.columnRange && (source.start.row == target.start.row || source.end.row == target.end.row))
+                || (source.rowRange == target.rowRange && (source.start.column == target.start.column || source.end.column == target.end.column))
+        else { throw failure }
+        let original = try host.sheet(sheetID)
+        guard !original.mergedRanges.contains(where: { $0.intersects(target) }), !original.hasArrayFormula(reaching: target)
+        else { throw failure }
+        try host.modifySheet(sheetID, extent: try checked(target)) { sheet in
+            if !copy {
+                sheet.rowCount = max(sheet.rowCount, target.end.row + 1)
+                sheet.columnCount = max(sheet.columnCount, target.end.column + 1)
+                _ = sheet.autoFill(from: source, to: target)
+                return
+            }
+            func origin(_ index: Int, _ span: ClosedRange<Int>) -> Int {
+                let delta = (index - span.lowerBound) % span.count
+                return span.lowerBound + (delta < 0 ? delta + span.count : delta)
+            }
+            target.forEachAddress { address in
+                guard !source.contains(address) else { return }
+                let from = CellAddress(row: origin(address.row, source.rowRange), column: origin(address.column, source.columnRange))
+                var cell = original[from]
+                if let formula = cell.formula {
+                    cell.formula = FormulaReferenceShifter.translated(formula, rowDelta: address.row - from.row,
+                                                                       columnDelta: address.column - from.column)
+                    cell.savedResultInputs = nil
+                }
+                sheet[address] = cell
+            }
+        }
+        host.noteFormulaWritten()
     }
 
     private func sort(_ arguments: VBAArguments, in interpreter: VBAInterpreter) throws {

@@ -1019,6 +1019,19 @@ struct KeptForecastTests {
         #expect(opened.sheets[0][d1].savedResultInputs == nil)
     }
 
+    @Test("Changing an input outside the forecast call also releases the saved result")
+    func compositeForecast() throws {
+        let d1 = CellAddress(a1: "D1")!, e1 = CellAddress(a1: "E1")!
+        var original = workbook(savedValue: 128.75)
+        original.sheets[0][d1].formula = "FORECAST.ETS(13,B1:B12,A1:A12)+E1"
+        var book = try XLSXReader.workbook(from: XLSXWriter.data(from: original))
+        #expect(book.sheets[0][d1].value == .number(128.75))
+        book.sheets[0][e1] = Cell(value: .number(10))
+        book.recalculate()
+        #expect(close(book.sheets[0][d1].value, 139, tolerance: 0.02))
+        #expect(book.sheets[0][d1].savedResultInputs == nil)
+    }
+
     @Test("A forecast typed in Tables is always calculated")
     func typedIsCalculated() {
         var book = workbook(savedValue: 0)

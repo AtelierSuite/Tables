@@ -518,6 +518,21 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
     @objc func editChart(_ sender: Any?) {
         guard let document else { return }
         let state = document.state
+        if document.isNumbers {
+            if state.editingAddress != nil { grid.commitEditing(then: nil) }
+            let workbook = document.workbook
+            let index = state.activeIndex(in: workbook)
+            weak var sheet: NSViewController?
+            let panel = NumbersChartSheet(workbook: workbook, charts: workbook.sheets[index].numbersCharts) { [weak self, weak document] charts in
+                if let charts { document?.edit { $0.sheets[index].numbersCharts = charts } }
+                if let sheet { self?.dismiss(sheet) }
+            }
+            let host = NSHostingController(rootView: panel)
+            host.sizingOptions = .preferredContentSize
+            sheet = host
+            presentAsSheet(host)
+            return
+        }
         if state.selectedChartID == nil, document.activeSheet.isChartSheet {
             state.selectChart(document.activeSheet.charts.first?.id)
         }
@@ -694,7 +709,9 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
                 menu.addItem(MainMenu.item(String(localized: "CellMenu.DeleteComment"), #selector(deleteComment(_:))))
             } else {
                 menu.addItem(MainMenu.item(String(localized: "CellMenu.NewComment"), #selector(newComment(_:))))
-                menu.addItem(MainMenu.item(String(localized: "CellMenu.NewNote"), #selector(newNote(_:))))
+                if !document.state.isNumbersDocument {
+                    menu.addItem(MainMenu.item(String(localized: "CellMenu.NewNote"), #selector(newNote(_:))))
+                }
             }
         }
         if let document, document.state.allowsHyperlinks || document.state.hyperlink(at: address, in: document.workbook) != nil {
@@ -719,7 +736,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         menu.addItem(MainMenu.item(String(localized: "Format.Merge.Merge"), #selector(mergeCells(_:))))
         menu.addItem(MainMenu.item(String(localized: "Format.Merge.Unmerge"), #selector(unmergeCells(_:))))
         menu.addItem(MainMenu.item(String(localized: "CellMenu.ResetFormatting"), #selector(clearFormatting(_:))))
-        if let document, document.state.allowsDataValidation {
+        if let document, document.state.allowsValidationEditor {
             menu.addItem(.separator())
             menu.addItem(MainMenu.item(String(localized: "CellRules.Menu"), #selector(editCellRules(_:))))
         }
@@ -785,7 +802,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         case #selector(freezeTopRow(_:)): menuItem.state = sheet.frozenRows == 1 && sheet.frozenColumns == 0 ? .on : .off
         case #selector(freezeFirstColumn(_:)):
             menuItem.state = sheet.frozenRows == 0 && sheet.frozenColumns == 1 ? .on : .off
-        case #selector(toggleFilter(_:)): menuItem.state = sheet.autoFilter != nil ? .on : .off
+        case #selector(toggleFilter(_:)): menuItem.state = sheet.filter(at: document.state.selectedAddress) != nil ? .on : .off
         case #selector(toggleAutoComplete(_:)): menuItem.state = EditorState.isAutoCompleteEnabled ? .on : .off
         case #selector(toggleGridLines(_:)): menuItem.state = sheet.showsGridLines ? .on : .off
         case #selector(toggleHeadings(_:)): menuItem.state = sheet.showsHeadings ? .on : .off
@@ -868,7 +885,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         case #selector(toggleAbsoluteReference(_:)):
             return formulaEditor != nil
         case #selector(clearFilters(_:)):
-            return isCells && sheet.autoFilter?.isFiltering == true
+            return isCells && sheet.filter(at: state.selectedAddress)?.isFiltering == true
         case #selector(groupRows(_:)), #selector(groupColumns(_:)):
             return isCells && !onCanvas && !document.isNumbers && !document.isPlainText
         case #selector(ungroupRows(_:)):
@@ -884,7 +901,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
                 document.workbook.sheets[$0.sheet].preservedDrawingAnchors[$0.drawing].isEditable
             } ?? false
         case #selector(editChart(_:)):
-            return state.selectedChartID != nil || (sheet.isChartSheet && !sheet.charts.isEmpty)
+            return !sheet.numbersCharts.isEmpty || state.selectedChartID != nil || (sheet.isChartSheet && !sheet.charts.isEmpty)
         case #selector(moveChartToNewSheet(_:)):
             return isCells && state.selectedChartID != nil
         case #selector(deleteSheet(_:)), #selector(hideSheet(_:)):
@@ -904,7 +921,9 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         case #selector(paste(_:)), #selector(pasteSpecial(_:)):
             return isCells && (state.clipboard?.isEmpty == false
                 || NSPasteboard.general.canReadObject(forClasses: [NSString.self]))
-        case #selector(newComment(_:)), #selector(newNote(_:)), #selector(showCommentPanel(_:)):
+        case #selector(newNote(_:)):
+            return isCells && state.allowsComments && !state.isNumbersDocument
+        case #selector(newComment(_:)), #selector(showCommentPanel(_:)):
             return isCells && state.allowsComments
         case #selector(deleteComment(_:)):
             return isCells && state.allowsComments
@@ -916,16 +935,16 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         case #selector(openHyperlink(_:)):
             return isCells && state.hyperlink(at: state.selectedAddress, in: document.workbook) != nil
         case #selector(freezeTopRow(_:)), #selector(freezeFirstColumn(_:)):
-            return isCells && state.allowsFreezingPanes && !onCanvas
+            return isCells && state.allowsHeaderFreeze && !onCanvas
         case #selector(freezePanesAtSelection(_:)):
-            return isCells && state.allowsFreezingPanes && !onCanvas
+            return isCells && state.allowsHeaderFreeze && !onCanvas
                 && state.selection.normalized.start != CellAddress(row: 0, column: 0)
         case #selector(unfreezePanes(_:)):
-            return isCells && state.allowsFreezingPanes && !onCanvas && (sheet.frozenRows > 0 || sheet.frozenColumns > 0)
+            return isCells && state.allowsHeaderFreeze && !onCanvas && (sheet.frozenRows > 0 || sheet.frozenColumns > 0)
         case #selector(editPivotTable(_:)):
             return isCells && !document.isPlainText && !document.isNumbers
         case #selector(editCellRules(_:)):
-            return isCells && state.allowsDataValidation
+            return isCells && state.allowsValidationEditor
         case #selector(toggleGridLines(_:)), #selector(toggleHeadings(_:)), #selector(toggleZeros(_:)),
              #selector(toggleFormulas(_:)):
             return isCells && state.allowsFreezingPanes && !onCanvas

@@ -82,10 +82,12 @@ struct CellMenuBuilder {
                     HeaderMenuAction(title: String(localized: "CellMenu.NewComment"), symbol: "plus.bubble") {
                         state.showComment(at: address, kind: .thread, in: workbook.wrappedValue)
                     },
-                    HeaderMenuAction(title: String(localized: "CellMenu.NewNote"), symbol: "note.text.badge.plus") {
-                        state.showComment(at: address, kind: .note, in: workbook.wrappedValue)
-                    },
                 ]
+                if !state.isNumbersDocument {
+                    actions.append(HeaderMenuAction(title: String(localized: "CellMenu.NewNote"), symbol: "note.text.badge.plus") {
+                        state.showComment(at: address, kind: .note, in: workbook.wrappedValue)
+                    })
+                }
             }
         }
         if state.allowsInsertingAndDeleting, !state.hasMultipleSelections {
@@ -118,7 +120,7 @@ struct CellMenuBuilder {
                 },
             ]
         }
-        if state.allowsDataValidation {
+        if state.allowsValidationEditor {
             actions.append(.separator)
             // The cell's list, for when its arrow is out of reach.
             if state.selection.normalized == CellRange(address), state.dropDownRule(in: workbook.wrappedValue) != nil {
@@ -132,6 +134,8 @@ struct CellMenuBuilder {
                 target()
                 state.isEditingCellRules = true
             })
+        }
+        if state.allowsDataValidation {
             actions.append(HeaderMenuAction(title: String(localized: "Pivot.Menu"), symbol: "tablecells.badge.ellipsis") {
                 target()
                 state.beginEditingPivotTable(in: &workbook.wrappedValue)

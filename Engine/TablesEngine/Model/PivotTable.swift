@@ -56,7 +56,7 @@ public struct PivotCacheField: Hashable, Sendable {
     public var sharedItems: [PivotValue] = []
     /// Whether the cache keeps this field's values as shared items.
     public var usesSharedItems = false
-    /// A calculated or grouped field, which a refresh cannot work out.
+    public var formula: String?
     public var isDerived = false
     /// Whether the records hold a value for the field: all but calculated
     /// fields and the groups made of another field.
@@ -86,11 +86,26 @@ public struct PivotCache: Hashable, Sendable, Identifiable {
     public var fields: [PivotCacheField]
     /// The source's rows, a value for each field.
     public var records: [[PivotValue]]
+
+    public func formula(for field: Int) -> String? {
+        fields.indices.contains(field) ? fields[field].formula : nil
+    }
 }
 
 /// How a value field summarizes the records of one cell.
 public enum PivotAggregation: String, CaseIterable, Hashable, Sendable {
     case sum, count, average, max, min, product, countNums, stdDev, stdDevp, `var`, varp
+
+    var subtotalKind: String {
+        switch self {
+        case .count: return "countA"
+        case .countNums: return "count"
+        case .average: return "avg"
+        case .stdDevp: return "stdDevP"
+        case .varp: return "varP"
+        default: return rawValue
+        }
+    }
 
     /// The five offered when a value field is changed.
     public static let common: [PivotAggregation] = [.sum, .count, .average, .max, .min]
@@ -148,8 +163,10 @@ public struct PivotField: Hashable, Sendable {
     public var subtotalOnTop = true
     /// `ascending` or `descending`, or nil for the order the items are in.
     public var sortType: String?
-    /// The field has subtotals of its own choosing, which are not worked out.
-    public var hasCustomSubtotals = false
+    public var customSubtotals: [PivotAggregation] = []
+    var subtotalKinds: [String] {
+        customSubtotals.isEmpty ? (hasDefaultSubtotal ? ["default"] : []) : customSubtotals.map(\.subtotalKind)
+    }
     /// The field's place among the fields the file's definition lists, so a
     /// save keeps what the file said of it. Nil for a field new to the cache.
     public var fileIndex: Int?
@@ -176,6 +193,17 @@ public struct PivotDataField: Hashable, Sendable {
     public var aggregation: PivotAggregation
     /// "Show values as", when it is anything but the values themselves.
     public var showDataAs: String?
+    public var baseField = 0
+    public var baseItem = 0
+
+    var needsBase: Bool {
+        switch showDataAs {
+        case "runTotal", "difference", "percent", "percentDiff": return true
+        default: return false
+        }
+    }
+
+    var isPercentage: Bool { share != nil || showDataAs == "percent" || showDataAs == "percentDiff" }
     public var numberFormatID: Int?
 
     public init(name: String, field: Int, aggregation: PivotAggregation) {
@@ -223,6 +251,8 @@ public struct PivotTable: Hashable, Sendable, Identifiable {
     public var cacheID: Int
     /// The cells the PivotTable fills, its filters above them left out.
     public var location: CellRange
+    var rowItems: [PivotParts.AxisItem] = []
+    var columnItems: [PivotParts.AxisItem] = []
     public var firstHeaderRow = 1
     public var firstDataRow = 1
     public var firstDataColumn = 1
@@ -246,6 +276,33 @@ public struct PivotTable: Hashable, Sendable, Identifiable {
 
     /// Stands in `rowFields` or `columnFields` for the value fields.
     public static let valuesField = -2
+
+    public var valuesPosition: Int {
+        get {
+            let axis = valuesOnRows ? rowFields : columnFields
+            return axis.firstIndex(of: Self.valuesField) ?? axis.count
+        }
+        set {
+            let onRows = valuesOnRows
+            rowFields.removeAll { $0 == Self.valuesField }
+            columnFields.removeAll { $0 == Self.valuesField }
+            if onRows && !dataFields.isEmpty {
+                rowFields.insert(Self.valuesField, at: min(max(0, newValue), rowFields.count))
+            } else if dataFields.count > 1 {
+                columnFields.insert(Self.valuesField, at: min(max(0, newValue), columnFields.count))
+            }
+        }
+    }
+
+    public var valuesOnRows: Bool {
+        get { rowFields.contains(Self.valuesField) }
+        set {
+            rowFields.removeAll { $0 == Self.valuesField }
+            columnFields.removeAll { $0 == Self.valuesField }
+            if newValue && !dataFields.isEmpty { rowFields.append(Self.valuesField) }
+            normalizeAreas()
+        }
+    }
     public static let blankCaption = "(blank)"
 
     /// The cells the filters take, above the PivotTable, if it has any.
@@ -336,5 +393,84 @@ extension Workbook {
                 $0.name == pivot.name && ($0.sheetNumber == nil || sheetNumber == nil || $0.sheetNumber == sheetNumber)
             }
         }
+    }
+}
+
+extension PivotSource {
+    var isExternalModel: Bool {
+        if case .other = self { return true }
+        return false
+    }
+}
+
+extension PivotTable {
+    var hasResultAxes: Bool {
+        firstDataRow >= 0 && firstDataColumn >= 0 &&
+            rowItems.count == location.rowRange.count - firstDataRow &&
+            columnItems.count == location.columnRange.count - firstDataColumn
+    }
+
+    func resultAddress(name: String, criteria: [(String, CellValue)], cache: PivotCache) -> CellAddress? {
+        guard hasResultAxes, !cache.source.isExternalModel else { return nil }
+        let key = name.lowercased()
+        let exact = dataFields.indices.filter { dataFields[$0].name.lowercased() == key }
+        let measures = exact.isEmpty ? dataFields.indices.filter {
+            let field = dataFields[$0].field
+            return fields.indices.contains(field) && fields[field].name.lowercased() == key
+        } : exact
+        guard measures.count == 1, let measure = measures.first else { return nil }
+        var wanted: [Int: CellValue] = [:]
+        for (caption, item) in criteria {
+            guard let field = fields.firstIndex(where: { $0.name.lowercased() == caption.lowercased() }),
+                  cache.fields.indices.contains(field), wanted[field] == nil else { return nil }
+            if let filter = filters.first(where: { $0.field == field }) {
+                guard let selected = filter.selectedItem, matches(item, field: field, position: selected, cache: cache) else { return nil }
+            } else if !rowFields.contains(field) && !columnFields.contains(field) { return nil }
+            wanted[field] = item
+        }
+
+        func offset(_ axis: [Int], _ items: [PivotParts.AxisItem], rows: Bool) -> Int? {
+            let dimensions = axis.filter { $0 >= 0 }
+            let count = dimensions.prefix { wanted[$0] != nil }.count
+            guard !dimensions.dropFirst(count).contains(where: { wanted[$0] != nil }) else { return nil }
+            var path: [Int] = []
+            for (offset, line) in items.enumerated() {
+                guard line.repeated >= 0, line.repeated <= path.count else { return nil }
+                path = Array(path.prefix(line.repeated)) + line.indexes
+                if rows == valuesOnRows, line.dataIndex != measure { continue }
+                if dimensions.isEmpty { return offset }
+                if count == 0 {
+                    if line.kind == "grand" { return offset }
+                    continue
+                }
+                if line.kind == "grand" || line.kind == "blank" { continue }
+                let positions = zip(axis, path).filter { $0.0 >= 0 }
+                guard positions.count == count, positions.allSatisfy({ field, position in
+                    guard let item = wanted[field] else { return false }
+                    return matches(item, field: field, position: position, cache: cache)
+                }) else { continue }
+                if let kind = line.kind, kind != "data" {
+                    guard kind == "default" || kind == dataFields[measure].aggregation.subtotalKind else { continue }
+                } else if count < dimensions.count {
+                    let field = fields[dimensions[count - 1]]
+                    guard rows, field.hasDefaultSubtotal, field.subtotalOnTop else { continue }
+                }
+                return offset
+            }
+            return nil
+        }
+
+        guard let row = offset(rowFields, rowItems, rows: true),
+              let column = offset(columnFields, columnItems, rows: false) else { return nil }
+        return CellAddress(row: location.start.row + firstDataRow + row, column: location.start.column + firstDataColumn + column)
+    }
+
+    private func matches(_ value: CellValue, field: Int, position: Int, cache: PivotCache) -> Bool {
+        guard fields[field].items.indices.contains(position), !fields[field].items[position].isHidden,
+              let shared = fields[field].items[position].sharedIndex,
+              cache.fields[field].sharedItems.indices.contains(shared) else { return false }
+        let item = cache.fields[field].sharedItems[shared]
+        if case .text(let text) = value { return item.label.lowercased() == text.lowercased() }
+        return item.cellValue == value
     }
 }

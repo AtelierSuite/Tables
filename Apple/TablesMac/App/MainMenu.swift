@@ -69,6 +69,10 @@ enum MainMenu {
         let export = NSMenu(title: String(localized: "Mac.Menu.ExportTo"))
         export.addItem(item(String(localized: "Mac.Menu.Export.Workbook"),
                             #selector(WorkbookDocument.exportAsWorkbook(_:))))
+        export.addItem(item(String(localized: "Mac.Menu.Export.NumbersWorkbook"),
+                            #selector(WorkbookDocument.exportNumbersWorkbook(_:))))
+        export.addItem(item(String(localized: "Mac.Menu.Export.NumbersSheet"),
+                            #selector(WorkbookDocument.exportNumbersSheet(_:))))
         export.addItem(item(String(localized: "Mac.Menu.Export.CSV"), #selector(WorkbookDocument.exportAsCSV(_:))))
         export.addItem(item(String(localized: "Mac.Menu.Export.TSV"), #selector(WorkbookDocument.exportAsTSV(_:))))
         menu.addItem(submenu(export))
@@ -322,6 +326,8 @@ enum MainMenu {
                           #selector(WorkbookViewController.fitRowHeight(_:))))
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "Pivot.Menu"), #selector(WorkbookViewController.editPivotTable(_:))))
+        menu.addItem(item(String(localized: "Query.Refresh"), #selector(WorkbookDocument.refreshQueries(_:))))
+        menu.addItem(item(String(localized: "LinkRefresh.Choose"), #selector(WorkbookDocument.refreshLink(_:))))
         menu.addItem(item(String(localized: "Mac.Menu.RefreshPivotTables"),
                           #selector(WorkbookViewController.refreshPivotTables(_:))))
         menu.addItem(item(String(localized: "Toolbar.GoalSeek"), #selector(WorkbookViewController.showGoalSeekPanel(_:))))

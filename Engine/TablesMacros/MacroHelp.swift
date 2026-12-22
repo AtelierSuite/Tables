@@ -111,20 +111,20 @@ public enum MacroHelp {
     public static let unavailableWorkbookMembers = ["Close", "PrintOut", "Protect", "SaveAs", "SaveCopyAs"]
     public static let sheetsMembers = ["Add", "Count", "Item"]
     public static let worksheetMembers = [
-        "Activate", "Calculate", "Cells", "CodeName", "Columns", "Copy", "Delete", "Evaluate", "Index", "Move", "Name",
-        "Next", "Parent", "Paste", "Previous", "Protect", "Range", "Rows", "Select", "Unprotect", "UsedRange", "Visible",
+        "Activate", "AutoFilterMode", "Calculate", "Cells", "CodeName", "Columns", "Copy", "Delete", "Evaluate", "FilterMode", "Index", "ListObjects", "Move", "Name",
+        "Next", "Parent", "Paste", "Previous", "Protect", "Range", "Rows", "Select", "ShowAllData", "Unprotect", "UsedRange", "Visible",
     ]
     public static let rangeMembers = [
-        "Activate", "Address", "Areas", "AutoFit", "Borders", "Cells", "Clear", "ClearContents", "ClearFormats", "Column",
+        "Activate", "Address", "Areas", "AutoFill", "AutoFilter", "AutoFit", "Borders", "Cells", "Clear", "ClearContents", "ClearFormats", "Column",
         "ColumnWidth", "Columns", "Copy", "Count", "CurrentRegion", "Cut", "Delete", "End", "EntireColumn", "EntireRow",
-        "Find", "Font", "Formula", "HasFormula", "Height", "Hidden", "HorizontalAlignment", "IndentLevel", "Insert",
-        "Interior", "Item", "Merge", "MergeArea", "MergeCells", "NumberFormat", "Offset", "PasteSpecial", "Range",
-        "Resize", "Row", "RowHeight", "Rows", "Select", "Sort", "SpecialCells", "Text", "UnMerge", "Value", "Value2",
+        "FillDown", "FillLeft", "FillRight", "FillUp", "Find", "Font", "Formula", "HasFormula", "Height", "Hidden", "HorizontalAlignment", "IndentLevel", "Insert",
+        "Interior", "Item", "ListObject", "Merge", "MergeArea", "MergeCells", "NumberFormat", "Offset", "PasteSpecial", "Range",
+        "RemoveDuplicates", "Resize", "Row", "RowHeight", "Rows", "Select", "Sort", "SpecialCells", "Text", "UnMerge", "Value", "Value2",
         "VerticalAlignment", "Width", "Worksheet", "WrapText",
     ]
     public static let unavailableRangeMembers = [
-        "AddComment", "AdvancedFilter", "AutoFill", "AutoFilter", "FillDown", "FillRight", "FormatConditions",
-        "FormulaArray", "FormulaR1C1", "Hyperlinks", "Name", "RemoveDuplicates", "TextToColumns", "Validation",
+        "AddComment", "AdvancedFilter", "FormatConditions",
+        "FormulaArray", "FormulaR1C1", "Hyperlinks", "Name", "TextToColumns", "Validation",
     ]
     public static let fontMembers = ["Bold", "Color", "ColorIndex", "Italic", "Name", "Size", "Strikethrough", "Underline"]
     public static let interiorMembers = ["Color", "ColorIndex", "Pattern"]

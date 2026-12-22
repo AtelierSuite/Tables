@@ -245,9 +245,15 @@ struct NumbersReaderTests {
         table.hasStyles = true
         styled.addSheet("Budget", tables: [table])
         let (_, styledSource) = try NumbersReader.document(from: styled.singleFile())
-        #expect(styledSource.features.noticeMessage.contains(UnsupportedFeature.fontsAndBorders.label))
+        #expect(!styledSource.features.noticeMessage.contains(UnsupportedFeature.fontsAndBorders.label))
         #expect(!styledSource.features.noticeMessage.contains(UnsupportedFeature.formatting.label))
         #expect(!styledSource.features.noticeMessage.contains(UnsupportedFeature.richTextFormatting.label))
+
+        var bordered = NumbersDocumentBuilder()
+        table.topBorders = [0: 0..<1]
+        bordered.addSheet("Budget", tables: [table])
+        let (_, borderedSource) = try NumbersReader.document(from: bordered.singleFile())
+        #expect(!borderedSource.features.noticeMessage.contains(UnsupportedFeature.fontsAndBorders.label))
 
         var rich = NumbersDocumentBuilder()
         var richTable = NumbersDocumentBuilder.Table(name: "Table 1", rows: [[.richText("Rent")]])
@@ -369,12 +375,15 @@ struct NumbersDocumentBuilder {
         var mergeRegions: [CellRange] = []
         /// Merges as newer versions record them, with the calculation engine.
         var mergeOwnerRanges: [CellRange] = []
+        var hasMergeFormulas = false
         var isPreBNC = false
         /// Stores the table's model as collaboration leaves an object it
         /// hasn't merged: a base and a patch over it.
         var isPatched = false
+        var patchedTiles: Set<Int> = []
         /// Gives the table the UUID formulas in other tables refer to it by.
         var uuid: MergeOwners.UUID?
+        var isPivot = false
         var headerRows = 0
         var headerColumns = 0
         var footerRows = 0
@@ -585,6 +594,7 @@ struct NumbersDocumentBuilder {
                 ProtobufWriter().varint(1, columnCount).varint(2, rows.count).varint(3, 0).varint(4, rows.count)
             ) { $0.message(5, $1) }
             let identifier = add(type: 6002, table.isPreBNC ? tile : tile.bool(7, true))
+            if table.patchedTiles.contains(number) { patched.insert(identifier) }
             tileStorage = tileStorage.message(1, ProtobufWriter().varint(1, number).message(2, Self.reference(identifier)))
         }
 
@@ -660,12 +670,18 @@ struct NumbersDocumentBuilder {
             }
         }
         if !table.mergeOwnerRanges.isEmpty || table.uuid != nil {
-            model = model.message(84, ProtobufWriter().message(1, addMergeOwner(table.mergeOwnerRanges, base: table.uuid)))
+            let owner = addMergeOwner(table.mergeOwnerRanges, base: table.uuid, complete: table.hasMergeFormulas)
+            model = model.message(84, ProtobufWriter().message(1, owner.haunted))
+            if let store = owner.store { model = model.message(47, store) }
         }
         let modelIdentifier = add(type: 6001, model)
         if table.isPatched { patched.insert(modelIdentifier) }
         // The table's own formula owner, which the engine knows by number.
-        add(type: 4008, ProtobufWriter().varint(2, 100 + tableOwnerCount).varint(3, 1))
+        var owner = ProtobufWriter().varint(2, 100 + tableOwnerCount).varint(3, 1)
+        if let uuid = table.uuid {
+            owner = owner.message(1, ProtobufWriter().varint(1, uuid.lower).varint(2, uuid.upper))
+        }
+        add(type: 4008, owner)
         tableOwnerCount += 1
         let drawable = table.origin.map { origin in
             ProtobufWriter().message(1, ProtobufWriter()
@@ -673,6 +689,7 @@ struct NumbersDocumentBuilder {
                 .message(2, ProtobufWriter().float(1, 300).float(2, 200)))
         } ?? ProtobufWriter()
         var info = ProtobufWriter().message(1, drawable).message(2, Self.reference(modelIdentifier))
+        if table.isPivot { info = info.bool(16, true) }
         if let fitted = table.fittedRowHeights {
             let rows = fitted.reduce(ProtobufWriter()) { $0.message(1, ProtobufWriter().varint(1, 0).float(2, $1)) }
             info = info.message(14, ProtobufWriter().message(1, rows))
@@ -775,7 +792,9 @@ struct NumbersDocumentBuilder {
     /// haunted owner, standing in for its base owner, which the merge owner's
     /// ranges name by the engine's internal number. Returns the haunted
     /// owner's UUID, for the table to point at.
-    private mutating func addMergeOwner(_ ranges: [CellRange], base uuid: MergeOwners.UUID? = nil) -> ProtobufWriter {
+    private mutating func addMergeOwner(
+        _ ranges: [CellRange], base uuid: MergeOwners.UUID? = nil, complete: Bool
+    ) -> (haunted: ProtobufWriter, store: ProtobufWriter?) {
         let seed = nextIdentifier
         let lower = uuid?.lower ?? seed, upper = uuid?.upper ?? 0xBBBB
         let haunted = ProtobufWriter().varint(1, seed).varint(2, 0xAAAA)
@@ -789,16 +808,28 @@ struct NumbersDocumentBuilder {
             .varint(4, upper & 0xFFFF_FFFF).varint(5, upper >> 32)
         ownerMapEntries.append(ProtobufWriter().varint(1, internalID).message(2, words))
 
-        let dependencies = ranges.reduce(ProtobufWriter()) { dependencies, range in
-            let range = range.normalized
+        var records = ProtobufWriter()
+        var store = ProtobufWriter().varint(2, ranges.count)
+        var dependencies = ProtobufWriter()
+        for (index, box) in ranges.enumerated() {
+            let range = box.normalized
             let coordinates = ProtobufWriter()
                 .varint(1, range.start.column).varint(2, range.start.row)
                 .varint(3, range.end.column).varint(4, range.end.row)
-            return dependencies.message(2, ProtobufWriter()
+            dependencies = dependencies.message(2, ProtobufWriter().varint(1, 0).varint(2, index)
                 .message(4, ProtobufWriter().varint(1, internalID).message(2, coordinates)))
+            records = records.message(1, ProtobufWriter().varint(1, index).varint(2, 0))
+            store = store.message(3, ProtobufWriter().varint(1, index).message(2, ProtobufWriter()))
         }
-        add(type: 4008, ProtobufWriter().varint(3, 5).message(5, dependencies))
-        return haunted
+        var owner = ProtobufWriter().varint(3, 5).message(5, dependencies)
+        if complete {
+            let id = ProtobufWriter().varint(1, seed).varint(2, 0xCCCC)
+            owner = owner.message(1, id).varint(2, 1000 + internalID).message(4, records).message(12, base)
+            formulaCount += ranges.count
+        }
+        add(type: 4008, owner)
+        let mergeID = ProtobufWriter().varint(2, seed).varint(4, 0xCCCC)
+        return (haunted, complete ? ProtobufWriter().message(1, mergeID).message(2, store) : nil)
     }
 
     private mutating func addRuleSet(_ rules: [HighlightRule]) -> UInt64 {
@@ -871,12 +902,13 @@ struct NumbersDocumentBuilder {
     ) -> Data {
         var stream = ProtobufWriter()
         for object in objects {
-            // A patched object is followed by its patch, marked to be merged.
+            // Exercise both type-zero tile patches and explicit merge flags.
             for isPatch in patched.contains(object.identifier) ? [false, true] : [false] {
+                let detached = isPatch && object.type == 6002
                 var info = ProtobufWriter()
                     .varint(1, object.identifier)
-                    .message(2, ProtobufWriter().varint(1, object.type).varint(3, object.message.bytes.count))
-                if isPatch { info = info.bool(3, true) }
+                    .message(2, ProtobufWriter().varint(1, detached ? 0 : object.type).varint(3, object.message.bytes.count))
+                if isPatch && !detached { info = info.bool(3, true) }
                 stream.appendVarint(UInt64(info.bytes.count))
                 stream = ProtobufWriter(bytes: stream.bytes + info.bytes + object.message.bytes)
             }

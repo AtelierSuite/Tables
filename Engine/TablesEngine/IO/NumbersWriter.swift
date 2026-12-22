@@ -28,9 +28,13 @@ public enum NumbersWriter {
     /// `existing` is the package on disk, when the document is one: its files
     /// other than the index are carried over from it.
     public static func fileWrapper(for workbook: Workbook, source: NumbersSource, existing: FileWrapper?) throws -> FileWrapper {
-        guard var entries = try patchedEntries(for: workbook, source: source) else {
-            return try unchanged(source, existing: existing)
-        }
+        let deleted = source.imported.sheets.contains { workbook[$0.id] == nil }
+        let original = source
+        let source = try source.includingSheets(of: workbook)
+        let patched = try patchedEntries(for: workbook, source: source)
+        guard original !== source || patched != nil else { return try unchanged(source, existing: existing) }
+        var entries = patched ?? source.entries
+        let obsolete = deleted ? Set(NumbersPreview.names) : []
         switch source.layout {
         case .singleFile:
             // The previews are entries of the archive, like everything else.
@@ -38,17 +42,20 @@ public enum NumbersWriter {
                 entries.filter { NumbersPreview.names.contains($0.path) }, uniquingKeysWith: { first, _ in first }
             )
             let previews = NumbersPreview.previews(replacing: originals, workbook: workbook, source: source)
-            entries = entries.map { (path: $0.path, data: previews[$0.path] ?? $0.data) }
+            entries = entries.compactMap { entry in
+                if obsolete.contains(entry.path), previews[entry.path] == nil { return nil }
+                return (entry.path, previews[entry.path] ?? entry.data)
+            }
             return FileWrapper(regularFileWithContents: try ZipArchive.archive(entries: entries, compressing: false))
         case .packageWithIndexArchive:
             let index = try ZipArchive.archive(entries: entries, compressing: false)
             let original = existing ?? source.package
             return package(from: original, replacing: packagePreviews(of: original, workbook: workbook, source: source)
-                .merging(["Index.zip": index], uniquingKeysWith: { $1 }))
+                .merging(["Index.zip": index], uniquingKeysWith: { $1 }), omitting: obsolete)
         case .packageWithIndexFolder:
             let original = existing ?? source.package
             return package(from: original, replacing: packagePreviews(of: original, workbook: workbook, source: source)
-                .merging(entries, uniquingKeysWith: { $1 }))
+                .merging(entries, uniquingKeysWith: { $1 }), omitting: source.removedPaths.union(obsolete))
         }
     }
 
@@ -74,18 +81,21 @@ public enum NumbersWriter {
         case .packageWithIndexArchive:
             return package(from: existing ?? source.package, replacing: ["Index.zip": container])
         case .packageWithIndexFolder:
-            return package(from: existing ?? source.package, replacing: Dictionary(source.entries, uniquingKeysWith: { $1 }))
+            return package(from: existing ?? source.package, replacing: Dictionary(source.entries, uniquingKeysWith: { $1 }), omitting: source.removedPaths)
         }
     }
 
     /// A copy of a package with the files at the given paths replaced or
     /// added.
-    private static func package(from original: FileWrapper?, replacing replacements: [String: Data]) -> FileWrapper {
+    private static func package(
+        from original: FileWrapper?, replacing replacements: [String: Data], omitting removed: Set<String> = []
+    ) -> FileWrapper {
         func copy(_ wrapper: FileWrapper?, path: String) -> FileWrapper {
             var children: [String: FileWrapper] = [:]
             let existing = wrapper?.isDirectory == true ? wrapper?.fileWrappers ?? [:] : [:]
             for (name, child) in existing {
                 let childPath = path.isEmpty ? name : path + "/" + name
+                if removed.contains(childPath) { continue }
                 if child.isDirectory {
                     children[name] = copy(child, path: childPath)
                 } else if replacements[childPath] == nil, child.isRegularFile, let contents = child.regularFileContents {
@@ -117,34 +127,79 @@ public enum NumbersWriter {
     /// change touched rewritten and any new ones after them. Nil when
     /// nothing has changed.
     public static func patchedEntries(for workbook: Workbook, source: NumbersSource) throws -> [(path: String, data: Data)]? {
-        if let violation = NumbersEditPolicy.violation(in: workbook, source: source) { throw violation }
+        let expanded = try source.includingSheets(of: workbook)
+        if expanded !== source {
+            return try patchedEntries(for: workbook, source: expanded) ?? expanded.entries
+        }
+        if let violation = NumbersEditPolicy.contentViolation(in: workbook, source: source) { throw violation }
+        do {
+            let patch = try makePatch(for: workbook, source: source)
+            return patch.isEmpty ? nil : patch.entries(from: source.entries)
+        } catch Failure.unmergedChanges {
+            throw NumbersEditPolicy.Violation.unmergedChanges
+        }
+    }
 
+    static func pendingConflict(in workbook: Workbook, source: NumbersSource) -> NumbersEditPolicy.Violation? {
+        guard !source.archive.patchedObjects.isEmpty else { return nil }
+        do { _ = try makePatch(for: workbook, source: source) }
+        catch Failure.unmergedChanges { return .unmergedChanges }
+        catch { return error as? NumbersEditPolicy.Violation ?? .structure }
+        return nil
+    }
+
+    private static func makePatch(for workbook: Workbook, source: NumbersSource) throws -> Patch {
         var patch = Patch(archive: source.archive)
+        for sheet in source.imported.sheets {
+            for thread in sheet.comments.values { patch.commentIDs.formUnion(thread.entries.map(\.id)) }
+        }
         let sheetNames = NumbersSource.sheetNames(of: workbook, tables: source.tables)
-        for sheet in workbook.sheets {
+        let hasEdits = workbook.sheets != source.imported.sheets
+        let calculator = CalculationEngine(workbook: workbook)
+        for (index, sheet) in workbook.sheets.enumerated() {
             guard let table = source.tables[sheet.id], let imported = source.imported[sheet.id] else { continue }
-            if sheet.name != imported.name, let identifier = table.sheetIdentifier, var numbersSheet = patch[identifier] {
+            if !table.sharesSheet, sheet.name != imported.name, let identifier = table.sheetIdentifier, var numbersSheet = patch[identifier] {
                 numbersSheet.set(1, bytes: Array(sheet.name.utf8))
                 try patch.change(identifier, to: numbersSheet)
             }
             var renamedBack = sheet
             renamedBack.name = imported.name
+            if sheet.numbersCharts != imported.numbersCharts {
+                try patch.writeCharts(sheet.numbersCharts, from: imported.numbersCharts)
+                renamedBack.numbersCharts = imported.numbersCharts
+            }
+            if hasEdits {
+                // A pending chart can keep its own cache without blocking edits to the source table.
+                for item in imported.numbersCharts where !source.archive.patchedObjects.contains(item.id) {
+                    guard var record = patch[item.id], var chart = record.message(10000), let grid = chart.message(7),
+                          let updated = item.refreshedGrid(grid, from: source.imported, to: workbook) else { continue }
+                    chart.set(7, message: updated)
+                    record.set(10000, message: chart)
+                    try patch.change(item.id, to: record)
+                }
+                try patch.updateFormulaRecords(
+                    index: index, from: imported, table: table, workbook: workbook, source: source, calculator: calculator)
+            }
             guard renamedBack != imported else { continue }
             try TableWriter(sheet: sheet, imported: imported, table: table, sheetNames: sheetNames).write(into: &patch)
         }
+        if workbook.sheets.map(\.id) != source.imported.sheets.map(\.id) {
+            try patch.reorderSheets(in: workbook, source: source)
+        }
         try writeCanvases(of: workbook, source: source, into: &patch)
-        guard !patch.isEmpty else { return nil }
+        guard !patch.isEmpty else { return patch }
+        guard source.archive.patchedObjects.isDisjoint(with: patch.removedComments),
+              source.archive.patchedObjects.isDisjoint(with: patch.references.keys) else { throw Failure.unmergedChanges }
         try patch.countFormulas()
         if patch.changedValues { try patch.markFormulasForRecalculation() }
         try patch.updateMetadata()
-        return patch.entries(from: source.entries)
+        return patch
     }
 }
 
 extension NumbersWriter {
     /// How the tables sit on their sheets: where each one is, its name and
-    /// whether Numbers shows it, and the sheet's own name. Which tables a
-    /// sheet holds can't change; see `NumbersEditPolicy`.
+    /// whether Numbers shows it, and the sheet's own name.
     fileprivate static func writeCanvases(of workbook: Workbook, source: NumbersSource, into patch: inout Patch) throws {
         for canvas in workbook.canvases {
             guard let original = source.imported.canvases.first(where: { $0.id == canvas.id }) else { continue }
@@ -168,6 +223,11 @@ extension NumbersWriter {
                     }
                     if table.name != before.name, let name = table.name, !name.isEmpty {
                         model.set(8, bytes: Array(name.utf8))
+                        for id in source.pivotOwners(for: read) {
+                            guard var owner = patch[id] else { continue }
+                            owner.set(12, bytes: Array(name.utf8))
+                            try patch.change(id, to: owner)
+                        }
                     }
                     try patch.change(read.modelIdentifier, to: model)
                 }
@@ -205,6 +265,9 @@ private struct Patch {
     private(set) var changedValues = false
     /// How many more cells hold formulas than did.
     private(set) var formulaCountChange = 0
+    var removedComments = Set<UInt64>()
+    var commentAuthors: [String: UInt64] = [:]
+    var commentIDs = Set<String>()
     private var nextIdentifier: UInt64
 
     init(archive: IWAArchive) {
@@ -224,6 +287,50 @@ private struct Patch {
     mutating func change(_ identifier: UInt64, to message: ProtobufMessage) throws {
         guard !archive.patchedObjects.contains(identifier) else { throw NumbersWriter.Failure.unmergedChanges }
         changes[identifier] = message
+    }
+
+    mutating func writeCharts(_ charts: [NumbersChart], from originals: [NumbersChart]) throws {
+        guard NumbersChart.accepts(charts, from: originals) else { throw NumbersEditPolicy.Violation.structure }
+        for (chart, old) in zip(charts, originals) where chart != old {
+            if chart.title != old.title || chart.showsLegend != old.showsLegend {
+                guard var settings = self[old.settingsID], var options = settings.message(10000) else {
+                    throw NumbersEditPolicy.Violation.structure
+                }
+                if chart.title != old.title {
+                    options.set(21, bool: !chart.title.isEmpty)
+                    options.set(23, bytes: Array(chart.title.utf8))
+                }
+                if chart.showsLegend != old.showsLegend { options.set(20, bool: chart.showsLegend) }
+                settings.set(10000, message: options)
+                try change(old.settingsID, to: settings)
+            }
+            if chart.altText != old.altText || chart.frame != old.frame {
+                guard var record = self[old.id], var drawable = record.message(1) else {
+                    throw NumbersEditPolicy.Violation.structure
+                }
+                if chart.altText != old.altText {
+                    if chart.altText.isEmpty { drawable.set(8, []) }
+                    else { drawable.set(8, bytes: Array(chart.altText.utf8)) }
+                }
+                if let frame = chart.frame, let before = old.frame, frame != before {
+                    guard var geometry = drawable.message(1), var position = geometry.message(1),
+                          var size = geometry.message(2) else { throw NumbersEditPolicy.Violation.structure }
+                    if frame.x != before.x || frame.y != before.y {
+                        position.set(1, float: frame.x)
+                        position.set(2, float: frame.y)
+                        geometry.set(1, message: position)
+                    }
+                    if frame.width != before.width || frame.height != before.height {
+                        size.set(1, float: frame.width)
+                        size.set(2, float: frame.height)
+                        geometry.set(2, message: size)
+                    }
+                    drawable.set(1, message: geometry)
+                }
+                record.set(1, message: drawable)
+                try change(old.id, to: record)
+            }
+        }
     }
 
     mutating func noteChangedValues() {
@@ -270,10 +377,208 @@ private struct Patch {
         return identifier
     }
 
+    mutating func reorderSheets(in workbook: Workbook, source: NumbersSource) throws {
+        let id = NumbersReader.documentIdentifier
+        guard var document = self[id] else { throw NumbersEditPolicy.Violation.structure }
+        var seen = Set<UInt64>()
+        let order = workbook.sheets.compactMap { source.tables[$0.id]?.sheetIdentifier }.filter { seen.insert($0).inserted }
+        var references = document.messages(1)
+        let slots = references.indices.filter { references[$0].uint(1).map(seen.contains) == true }
+        guard slots.count == order.count else { throw NumbersEditPolicy.Violation.structure }
+        let byID = Dictionary(slots.map { (references[$0].uint(1), references[$0]) }, uniquingKeysWith: { first, _ in first })
+        for (slot, sheet) in zip(slots, order) {
+            guard let reference = byID[sheet] else { throw NumbersEditPolicy.Violation.structure }
+            references[slot] = reference
+        }
+        document.set(1, messages: references)
+        try change(id, to: document)
+        if let sidebarID = source.sheetSidebar, var sidebar = self[sidebarID] {
+            var children: [UInt64: ProtobufMessage] = [:]
+            for child in sidebar.messages(2) {
+                guard let target = archive[child]?.message.message(3)?.uint(1) else { throw NumbersEditPolicy.Violation.structure }
+                children[target] = child
+            }
+            let ordered = try references.map { ref in
+                guard let target = ref.uint(1), let child = children[target] else { throw NumbersEditPolicy.Violation.structure }
+                return child
+            }
+            sidebar.set(2, messages: ordered)
+            try change(sidebarID, to: sidebar)
+        }
+    }
+
     // MARK: - Recalculation
 
     private var calculationEngine: UInt64? {
         archive.identifiers(ofType: NumbersReader.ObjectType.calculationEngine).first
+    }
+
+    private func formulaEdges(
+        _ formula: String, at address: CellAddress, sheetIndex: Int, workbook: Workbook,
+        owners: [Worksheet.ID: UInt64], calculator: CalculationEngine
+    ) throws -> [UInt8] {
+        let sheet = workbook.sheets[sheetIndex]
+        var edges: [UInt8] = []
+        var seen: [UInt64: UInt64] = [:]
+        func append(_ field: UInt8, _ value: UInt64) {
+            edges.append(field << 3)
+            ProtobufMessage.appendVarint(value, to: &edges)
+        }
+        guard let root = try? FormulaParser.parseSyntax(formula) else { throw NumbersEditPolicy.Violation.formula }
+        var pending = [root]
+        while let syntax = pending.popLast() {
+            let name: String?
+            var range: CellRange
+            switch syntax.node {
+            case .reference(let target, let address):
+                name = target
+                range = CellRange(address)
+            case .range(let target, let start, let end):
+                name = target
+                range = CellRange(start: start, end: end).normalized
+            case .call, .binary(":", _, _):
+                if case .call(let function, _) = syntax.node, !["OFFSET", "INDIRECT"].contains(function.uppercased()) {
+                    pending.append(contentsOf: syntax.children.reversed())
+                    continue
+                }
+                pending.append(contentsOf: syntax.children.reversed())
+                guard let resolved = calculator.resolvedReference(syntax.node, sheetIndex: sheetIndex, at: address)
+                else { continue }
+                name = resolved.sheet
+                range = resolved.range
+            default:
+                pending.append(contentsOf: syntax.children.reversed())
+                continue
+            }
+            guard let index = workbook.sheets.firstIndex(where: { $0.name.caseInsensitiveCompare(name ?? sheet.name) == .orderedSame })
+            else { throw NumbersEditPolicy.Violation.formula }
+            let target = workbook.sheets[index]
+            let borders = target.tableEdges ?? TableEdges()
+            if range.start.row == 0, range.end.row == SheetLimits.maxRow {
+                range.start.row = borders.headerRows
+                range.end.row = target.rowCount - borders.footerRows - 1
+            }
+            if range.start.column == 0, range.end.column == SheetLimits.maxColumn {
+                range.start.column = borders.headerColumns
+                range.end.column = target.columnCount - 1
+            }
+            range.end.row = min(range.end.row, target.rowCount - 1)
+            range.end.column = min(range.end.column, target.columnCount - 1)
+            guard range.start.row <= range.end.row, range.start.column <= range.end.column else { continue }
+            let owner = owners[target.id]
+            guard target.id == sheet.id || owner != nil else { throw NumbersEditPolicy.Violation.formula }
+            // One bit per input in a 64-row block, including overlapping ranges.
+            for column in range.columnRange {
+                let prefix = UInt64(index) << 32 | UInt64(column) << 16
+                for row in range.rowRange {
+                    let key = prefix | UInt64(row >> 6)
+                    let mask = UInt64(1) << (row & 63)
+                    if seen[key, default: 0] & mask != 0 { continue }
+                    seen[key, default: 0] |= mask
+                    guard edges.count < 64 * 1024 * 1024 else { throw NumbersEditPolicy.Violation.formula }
+                    if let owner, target.id != sheet.id {
+                        append(3, UInt64(row))
+                        append(4, UInt64(column))
+                        append(5, owner)
+                    } else {
+                        append(1, UInt64(row))
+                        append(2, UInt64(column))
+                    }
+                }
+            }
+        }
+        return edges
+    }
+
+    mutating func updateFormulaRecords(
+        index: Int, from imported: Worksheet, table: NumbersSource.Table, workbook: Workbook,
+        source: NumbersSource, calculator: CalculationEngine
+    ) throws {
+        guard let uuid = table.uuid else { return }
+        let sheet = workbook.sheets[index]
+        var changed = Set<CellAddress>()
+        for (address, cell) in sheet.cells {
+            guard let formula = cell.formula else { continue }
+            if formula != imported[address].formula || formula.uppercased().contains("OFFSET")
+                || formula.uppercased().contains("INDIRECT") {
+                changed.insert(address)
+            }
+        }
+        for (address, cell) in imported.cells where cell.formula != nil && sheet[address].formula == nil {
+            changed.insert(address)
+        }
+        guard !changed.isEmpty else { return }
+        let identifiers = archive.identifiers(ofType: NumbersReader.ObjectType.formulaOwnerDependencies)
+        var ownerIDs: [MergeOwners.UUID: UInt64] = [:]
+        for id in identifiers {
+            guard let owner = self[id], owner.int(3) == MergeOwners.OwnerKind.table,
+                  let key = MergeOwners.UUID(owner.message(1)) else { continue }
+            ownerIDs[key] = owner.uint(2)
+        }
+        let owners = source.tables.compactMapValues { $0.uuid.flatMap { ownerIDs[$0] } }
+        for id in identifiers {
+            guard var owner = self[id], owner.int(3) == MergeOwners.OwnerKind.table,
+                  MergeOwners.UUID(owner.message(1)) == uuid else { continue }
+            let addresses = changed.filter { sheet[$0].formula != nil }.sorted()
+            let added = try addresses.map { address in
+                var record = ProtobufMessage()
+                record.set(1, uint: UInt64(address.column))
+                record.set(2, uint: UInt64(address.row))
+                if let formula = sheet[address].formula {
+                    record.set(6, bytes: try formulaEdges(
+                        formula, at: address, sheetIndex: index, workbook: workbook, owners: owners, calculator: calculator))
+                }
+                return record
+            }
+            func retained(_ records: [ProtobufMessage]) -> [ProtobufMessage] {
+                records.filter { record in
+                    guard let column = record.int(1), let row = record.int(2) else { return true }
+                    return !changed.contains(CellAddress(row: row, column: column))
+                }
+            }
+            var cells = owner.message(4) ?? ProtobufMessage()
+            cells.set(1, messages: retained(cells.messages(1)) + added)
+            owner.set(4, message: cells)
+            var tiles = owner.message(13) ?? ProtobufMessage()
+            var origins: [(id: UInt64, row: Int, column: Int)] = []
+            for ref in tiles.messages(1) {
+                guard let tileID = ref.uint(1), let tile = self[tileID] else { throw NumbersEditPolicy.Violation.formula }
+                origins.append((tileID, tile.int(3) ?? 0, tile.int(2) ?? 0))
+            }
+            origins.sort { ($0.row, $0.column) > ($1.row, $1.column) }
+            var byTile: [UInt64: [ProtobufMessage]] = [:]
+            var unassigned: [ProtobufMessage] = []
+            for (address, record) in zip(addresses, added) {
+                if let origin = origins.first(where: { $0.row <= address.row && $0.column <= address.column }) {
+                    byTile[origin.id, default: []].append(record)
+                } else {
+                    unassigned.append(record)
+                }
+            }
+            for origin in origins {
+                guard var tile = self[origin.id] else { throw NumbersEditPolicy.Violation.formula }
+                let records = tile.messages(4)
+                let kept = retained(records)
+                guard kept.count != records.count || byTile[origin.id] != nil else { continue }
+                tile.set(4, messages: kept + (byTile[origin.id] ?? []))
+                try change(origin.id, to: tile)
+            }
+            if !unassigned.isEmpty, let internalID = owner.uint(2) {
+                var tile = ProtobufMessage()
+                tile.set(1, uint: internalID)
+                tile.set(2, uint: 0)
+                tile.set(3, uint: 0)
+                tile.set(4, messages: unassigned)
+                guard let tileID = addObject(tile, type: NumbersReader.ObjectType.cellRecordTile, alongside: id)
+                else { throw NumbersEditPolicy.Violation.formula }
+                var reference = ProtobufMessage()
+                reference.set(1, uint: tileID)
+                tiles.append(1, message: reference)
+                owner.set(13, message: tiles)
+                addReference(from: id, to: tileID)
+            }
+            try change(id, to: owner)
+        }
     }
 
     /// Keeps the calculation engine's count of formulas up to date.
@@ -292,8 +597,9 @@ private struct Patch {
     /// The calculation engine keeps a list of owners — tables, mostly — whose
     /// cells are out of date; every table goes on it.
     mutating func markFormulasForRecalculation() throws {
-        guard let engine = calculationEngine,
-              let engineMessage = self[engine],
+        guard let engine = calculationEngine else { return }
+        guard !archive.patchedObjects.contains(engine) else { throw NumbersWriter.Failure.unmergedChanges }
+        guard let engineMessage = self[engine],
               (engineMessage.message(2)?.uint(5) ?? 0) > 0,
               let listIdentifier = engineMessage.message(15)?.uint(1),
               var list = self[listIdentifier] else { return }
@@ -410,7 +716,7 @@ private struct Patch {
             guard changesByPath[entry.path] != nil || additions[entry.path] != nil else { return entry }
             let data = archive.data(
                 for: entry.path, changing: changesByPath[entry.path] ?? [:],
-                adding: additions[entry.path] ?? [], references: references
+                adding: additions[entry.path] ?? [], references: references, removing: removedComments
             )
             return (entry.path, data)
         }
@@ -431,6 +737,20 @@ private struct TableWriter {
 
     func write(into patch: inout Patch) throws {
         guard var model = patch[table.modelIdentifier], var store = model.message(4) else { return }
+        if sheet.mergedRanges != imported.mergedRanges {
+            let removed = table.trackedMerges.subtracting(sheet.mergedRanges)
+            if !removed.isEmpty {
+                let change = try NumbersUnmerge(removing: removed, table: table, archive: patch.archive) { patch[$0] }
+                for (id, updated) in change.changes { try patch.change(id, to: updated) }
+                guard let updated = patch[table.modelIdentifier] else { throw NumbersEditPolicy.Violation.structure }
+                model = updated
+            }
+            if store.has(13) || sheet.mergedRanges.contains(where: { !table.trackedMerges.contains($0) }) {
+                try writeMerges(store: &store, patch: &patch)
+            }
+        }
+        if sheet.frozenRows != imported.frozenRows { model.set(12, bool: sheet.frozenRows > 0) }
+        if sheet.frozenColumns != imported.frozenColumns { model.set(13, bool: sheet.frozenColumns > 0) }
         var strings = StringTable(reference: store.message(4), patch: patch)
         var formulas = FormulaTable(reference: store.message(6), patch: patch)
         var numberFormats = NumberFormatTable(store: store, patch: patch)
@@ -464,11 +784,28 @@ private struct TableWriter {
             let cell = sheet[address], added = addedCells[address]
             let original = added?.original ?? imported[address]
             guard Self.differs(cell, from: original) else { continue }
+            if table.hasPendingParts, let bytes = table.storage[address], let stored = NumbersCellStorage(bytes) {
+                let lists = [(4, NumbersCellStorage.Field.string), (6, NumbersCellStorage.Field.formula),
+                             (17, NumbersCellStorage.Field.richText)]
+                for (field, key) in lists where stored.key(of: key) != nil {
+                    if let id = store.message(field)?.uint(1), patch.archive.patchedObjects.contains(id) {
+                        throw NumbersWriter.Failure.unmergedChanges
+                    }
+                }
+            }
             let updated = try storage(
                 for: cell, at: address, was: original, stored: added.map(\.stored) ?? table.storage[address],
                 strings: &strings, formulas: &formulas, numberFormats: &numberFormats, formatting: &formatting, patch: &patch
             )
             changedCells.updateValue(updated, forKey: address)
+        }
+        try writeComments(store: store, patch: &patch) { address, key in
+            let bytes = changedCells[address].map { $0.map { $0[...] } } ?? table.storage[address]
+            changedCells.updateValue(settingComment(key, on: bytes), forKey: address)
+        }
+        try writeMenus(store: store, patch: &patch) { address, key in
+            let bytes = changedCells[address].map { $0.map { $0[...] } } ?? table.storage[address]
+            changedCells.updateValue(settingMenu(key, on: bytes), forKey: address)
         }
         if !changedCells.isEmpty { patch.noteChangedValues() }
 
@@ -488,18 +825,65 @@ private struct TableWriter {
         try writeRowHeaders(rowCount: rowCount, rowCellCounts: rowCellCounts, store: store, patch: &patch)
         try writeColumnHeaders(changedCells, columnCount: columnCount, store: store, patch: &patch)
 
+        try writeBorders(model: &model, patch: &patch)
         model.set(4, message: store)
         if rowCount != table.rowCount { model.set(6, uint: UInt64(rowCount)) }
         if columnCount != table.columnCount { model.set(7, uint: UInt64(columnCount)) }
-        if sheet.hiddenRows != imported.hiddenRows || sheet.hiddenColumns != imported.hiddenColumns {
+        let changedFilter = sheet.worksheetFilter != imported.worksheetFilter
+        if changedFilter {
+            guard let id = table.quickFilterID, var set = patch[id] else { throw NumbersEditPolicy.Violation.structure }
+            try table.writeQuickFilter(sheet.worksheetFilter, into: &set)
+            try patch.change(id, to: set)
+            patch.noteChangedValues()
+        }
+        if changedFilter || sheet.hiddenRows != imported.hiddenRows || sheet.hiddenColumns != imported.hiddenColumns {
+            let filter = sheet.worksheetFilter
+            let filtered = filter?.filteredRows ?? []
+            let locked = table.allowsQuickFilters ? table.hidden.lockedRows.subtracting(table.hidden.filteredRows) : table.hidden.lockedRows
+            let manual = sheet.hiddenRows.subtracting(locked).subtracting(filtered).union(filter?.rowsHiddenByHand ?? [])
             model = NumbersHiddenStates.model(
-                model,
-                hidingRows: sheet.hiddenRows.subtracting(table.hidden.lockedRows),
-                columns: sheet.hiddenColumns.subtracting(table.hidden.lockedColumns),
-                rowIdentifiers: table.rowIdentifiers, columnIdentifiers: table.columnIdentifiers
+                model, hidingRows: manual, columns: sheet.hiddenColumns.subtracting(table.hidden.lockedColumns),
+                rowIdentifiers: table.rowIdentifiers, columnIdentifiers: table.columnIdentifiers,
+                filtered: changedFilter ? filtered : nil
             ) ?? model
+            if changedFilter || filter != nil {
+                model.set(14, uint: UInt64(sheet.hiddenRows.count))
+                model.set(40, uint: UInt64(filtered.count))
+                model.set(41, uint: UInt64(manual.count))
+            }
         }
         try patch.change(table.modelIdentifier, to: model)
+    }
+
+    private func writeMerges(store: inout ProtobufMessage, patch: inout Patch) throws {
+        let id = store.message(13)?.uint(1)
+        var map = id.flatMap { patch[$0] } ?? ProtobufMessage()
+        func packed(_ column: Int, _ row: Int) throws -> ProtobufMessage {
+            guard let x = UInt16(exactly: column), let y = UInt16(exactly: row) else {
+                throw NumbersEditPolicy.Violation.structure
+            }
+            var message = ProtobufMessage()
+            message.set(1, [.fixed32(UInt32(x) << 16 | UInt32(y))])
+            return message
+        }
+        let ranges = try sheet.mergedRanges.filter { !table.trackedMerges.contains($0) }.map { box in
+            var entry = ProtobufMessage()
+            entry.set(1, message: try packed(box.start.column, box.start.row))
+            entry.set(2, message: try packed(box.columnRange.count, box.rowRange.count))
+            return entry
+        }
+        map.set(1, messages: ranges)
+        if let id {
+            try patch.change(id, to: map)
+        } else {
+            guard let added = patch.addObject(map, type: 6144, alongside: table.modelIdentifier) else {
+                throw NumbersEditPolicy.Violation.structure
+            }
+            var ref = ProtobufMessage()
+            ref.set(1, uint: added)
+            store.set(13, message: ref)
+            patch.addReference(from: table.modelIdentifier, to: added)
+        }
     }
 
     private static func differs(_ cell: Cell, from original: Cell) -> Bool {
@@ -532,8 +916,17 @@ private struct TableWriter {
         }
         if (formulaKey != nil) != storage.hasFormula { patch.noteFormulaCountChange(formulaKey != nil ? 1 : -1) }
         var updated = storage.replacingValue(with: cell, formulaKey: formulaKey) { strings.key(for: $0) }
-        if case .number = cell.value,
-           [NumbersCellStorage.CellType.number, NumbersCellStorage.CellType.currency].contains(updated.type) {
+        if updated.type == NumbersCellStorage.CellType.empty,
+           cell.style.numberFormat != original.style.numberFormat,
+           let format = NumbersFormats.format(forCode: cell.style.numberFormat),
+           let key = numberFormats.key(for: format) {
+            let currency = format.uint(NumbersFormats.Field.type) == NumbersFormats.FormatType.currency
+            for field in [NumbersFormats.StorageField.number, NumbersFormats.StorageField.currency, NumbersFormats.StorageField.date] {
+                updated.setKey(nil, of: field)
+            }
+            updated.setKey(key, of: currency ? NumbersFormats.StorageField.currency : NumbersFormats.StorageField.number)
+        } else if case .number = cell.value,
+                  [NumbersCellStorage.CellType.number, NumbersCellStorage.CellType.currency].contains(updated.type) {
             if let format = NumbersFormats.format(forCode: cell.style.numberFormat) {
                 let isCurrency = format.uint(NumbersFormats.Field.type) == NumbersFormats.FormatType.currency
                 let field = isCurrency ? NumbersFormats.StorageField.currency : NumbersFormats.StorageField.number
@@ -805,7 +1198,8 @@ private extension TableWriter {
         for address in Set(cells.keys).union(sheet.cells.keys)
         where address.row < moves.rowCount && address.column < moves.columnCount {
             let cell = sheet[address]
-            let original = moves.fileAddress(address).map { imported[$0] } ?? formattedLike[address] ?? Cell()
+            let original = moves.fileAddress(address).map { imported[$0] } ?? formattedLike[address]
+                ?? Cell(style: sheet.clearedStyle(at: address))
             guard cell.formula != nil || Self.differs(cell, from: original) else { continue }
             let updated = try storage(
                 for: cell, at: address, was: original, stored: cells[address],
@@ -813,6 +1207,12 @@ private extension TableWriter {
                 patch: &patch, keepingFormula: false
             )
             cells[address] = updated.map { $0[...] }
+        }
+        try writeComments(store: store, patch: &patch, moves: moves) { address, key in
+            cells[address] = settingComment(key, on: cells[address]).map { $0[...] }
+        }
+        try writeMenus(store: store, patch: &patch, moves: moves) { address, key in
+            cells[address] = settingMenu(key, on: cells[address]).map { $0[...] }
         }
         patch.noteChangedValues()
 
@@ -846,9 +1246,10 @@ private extension TableWriter {
         if let identifier = model.message(46)?.uint(1) {
             try rewriteIdentifiers(identifier, moves: moves, patch: &patch)
         }
-        if let identifier = model.message(49)?.uint(1) {
+        if table.hasStrokes, let identifier = model.message(49)?.uint(1) {
             try rewriteStrokes(identifier, moves: moves, patch: &patch)
         }
+        try writeBorders(model: &model, moves: moves, patch: &patch)
 
         model.set(4, message: store)
         model.set(6, uint: UInt64(moves.rowCount))
@@ -950,11 +1351,18 @@ private extension TableWriter {
     /// new ones are given one.
     private func rewriteIdentifiers(_ identifier: UInt64, moves: Moves, patch: inout Patch) throws {
         guard var map = patch[identifier] else { return }
+        NumbersWriter.resizeIdentifiers(&map, rows: moves.fileRows, columns: moves.fileColumns)
+        try patch.change(identifier, to: map)
+    }
+}
+
+extension NumbersWriter {
+    static func resizeIdentifiers(_ map: inout ProtobufMessage, rows: [Int?], columns: [Int?]) {
         func rewrite(sorted: Int, indexForUID: Int, uidForIndex: Int, fileIndices: [Int?]) {
             let uids = map.messages(sorted)
             let forIndex = map.uints(uidForIndex).map(Int.init)
             let packed = map.fields.contains { $0.number == uidForIndex && { if case .bytes = $0 { return true }; return false }($0.value) }
-            var assigned: [(upper: UInt64, lower: UInt64)] = fileIndices.map { file in
+            let assigned: [(upper: UInt64, lower: UInt64)] = fileIndices.map { file in
                 if let file, file < forIndex.count, forIndex[file] < uids.count {
                     let uid = uids[forIndex[file]]
                     return (uid.uint(2) ?? 0, uid.uint(1) ?? 0)
@@ -974,9 +1382,8 @@ private extension TableWriter {
             Self.setUInts(&map, indexForUID, order.map(UInt64.init), packed: packed)
             Self.setUInts(&map, uidForIndex, uidOfIndex.map(UInt64.init), packed: packed)
         }
-        rewrite(sorted: 1, indexForUID: 2, uidForIndex: 3, fileIndices: moves.fileColumns)
-        rewrite(sorted: 4, indexForUID: 5, uidForIndex: 6, fileIndices: moves.fileRows)
-        try patch.change(identifier, to: map)
+        rewrite(sorted: 1, indexForUID: 2, uidForIndex: 3, fileIndices: columns)
+        rewrite(sorted: 4, indexForUID: 5, uidForIndex: 6, fileIndices: rows)
     }
 
     private static func setUInts(_ message: inout ProtobufMessage, _ number: Int, _ values: [UInt64], packed: Bool) {
@@ -987,6 +1394,136 @@ private extension TableWriter {
         } else {
             message.set(number, values.map { .varint($0) })
         }
+    }
+}
+
+private extension TableWriter {
+    private static func stroke(_ side: BorderSide) -> ProtobufMessage {
+        let dotted = side.lineStyle == .dotted
+        let lengths = dotted ? [0.0001, 2.0] : side.lineStyle.dashPattern
+        var pattern = ProtobufMessage()
+        pattern.set(1, uint: lengths.isEmpty ? 1 : 0)
+        pattern.set(2, float: 0)
+        pattern.set(3, uint: UInt64(lengths.count))
+        pattern.set(4, (0..<6).map { .fixed32(Float($0 < lengths.count ? lengths[$0] : 0).bitPattern) })
+        var stroke = ProtobufMessage()
+        stroke.set(1, message: NumbersStyles.colorMessage(side.colorHex ?? "FF000000"))
+        stroke.set(2, float: Float(side.lineStyle.lineWidth))
+        stroke.set(3, uint: dotted ? 1 : 0)
+        stroke.set(4, uint: dotted ? 1 : 0)
+        stroke.set(5, float: 4)
+        stroke.set(6, message: pattern)
+        return stroke
+    }
+
+    private func writeBorders(model: inout ProtobufMessage, moves: Moves? = nil, patch: inout Patch) throws {
+        guard table.canWriteBorders else { return }
+        let identifier = model.message(49)?.uint(1)
+        var sidecar = identifier.flatMap { patch[$0] } ?? ProtobufMessage()
+        var order = sidecar.uint(1) ?? 0
+        var addedLayers: [UInt64] = []
+        var addresses = Set(sheet.cells.keys)
+        if let moves {
+            for address in imported.cells.keys where !imported[address].style.borderSides.isEmpty {
+                if let row = moves.rowNow[address.row], let column = moves.columnNow[address.column] {
+                    addresses.insert(CellAddress(row: row, column: column))
+                }
+            }
+        } else { addresses.formUnion(imported.cells.keys) }
+        var edits: [BorderEdge: [Int: Set<Int>]] = [:]
+        for address in addresses where (0..<sheet.rowCount).contains(address.row) && (0..<sheet.columnCount).contains(address.column) {
+            let original = moves == nil ? address : moves?.fileAddress(address)
+            let before = original.map { imported[$0].style.borderSides } ?? [:]
+            let after = sheet[address].style.borderSides
+            guard before != after else { continue }
+            for (field, edge) in NumbersReader.strokeEdges where before[edge] != after[edge] {
+                let index = field < 6 ? address.column : address.row
+                edits[edge, default: [:]][index, default: []].insert(field < 6 ? address.row : address.column)
+            }
+        }
+        guard !edits.isEmpty else { return }
+        for (field, edge) in NumbersReader.strokeEdges {
+            guard let layers = edits[edge] else { continue }
+            var refs = sidecar.messages(field)
+            var ids: [Int: UInt64] = [:]
+            for ref in refs {
+                if let id = ref.uint(1), let index = patch[id]?.int(1) { ids[index] = id }
+            }
+            for index in layers.keys.sorted() {
+                guard let offsets = layers[index] else { continue }
+                var layer = ids[index].flatMap { patch[$0] } ?? ProtobufMessage()
+                layer.set(1, uint: UInt64(index))
+                var runs: [ProtobufMessage] = []
+                for run in layer.messages(2) {
+                    let limit = field < 6 ? sheet.rowCount : sheet.columnCount
+                    guard let origin = run.int(1), origin >= 0, origin < limit, let length = run.int(2),
+                          length > 0, length <= limit - origin else { runs.append(run); continue }
+                    let end = origin + length
+                    var start = origin
+                    func keep(until position: Int) {
+                        guard position > start else { return }
+                        var part = run
+                        part.set(1, uint: UInt64(start))
+                        part.set(2, uint: UInt64(position - start))
+                        runs.append(part)
+                    }
+                    for offset in origin..<end where offsets.contains(offset) {
+                        keep(until: offset)
+                        start = offset + 1
+                    }
+                    keep(until: end)
+                }
+                var previous: BorderSide?
+                for offset in offsets.sorted() {
+                    let address = CellAddress(row: field < 6 ? offset : index, column: field < 6 ? index : offset)
+                    guard let side = sheet[address].style.borderSides[edge] else { continue }
+                    if previous == side, let last = runs.last, let start = last.int(1), let length = last.int(2),
+                       start + length == offset {
+                        runs[runs.count - 1].set(2, uint: UInt64(length + 1))
+                        continue
+                    }
+                    previous = side
+                    guard order < UInt32.max else { throw NumbersEditPolicy.Violation.structure }
+                    order += 1
+                    var run = ProtobufMessage()
+                    run.set(1, uint: UInt64(offset))
+                    run.set(2, uint: 1)
+                    run.set(3, message: Self.stroke(side))
+                    run.set(4, uint: order)
+                    runs.append(run)
+                }
+                layer.set(2, messages: runs.sorted { ($0.int(1) ?? 0) < ($1.int(1) ?? 0) })
+                if let id = ids[index] { try patch.change(id, to: layer) }
+                else {
+                    guard let id = patch.addObject(layer, type: 6306, alongside: identifier ?? table.modelIdentifier) else {
+                        throw NumbersEditPolicy.Violation.structure
+                    }
+                    var ref = ProtobufMessage()
+                    ref.set(1, uint: id)
+                    refs.append(ref)
+                    addedLayers.append(id)
+                }
+            }
+            sidecar.set(field, messages: refs)
+        }
+        sidecar.set(1, uint: order)
+        sidecar.set(2, uint: UInt64(sheet.columnCount))
+        sidecar.set(3, uint: UInt64(sheet.rowCount))
+        let owner: UInt64
+        if let identifier {
+            try patch.change(identifier, to: sidecar)
+            owner = identifier
+        } else {
+            guard let id = patch.addObject(sidecar, type: 6305, alongside: table.modelIdentifier) else {
+                throw NumbersEditPolicy.Violation.structure
+            }
+            var ref = ProtobufMessage()
+            ref.set(1, uint: id)
+            model.set(49, message: ref)
+            patch.addReference(from: table.modelIdentifier, to: id)
+            owner = id
+        }
+        for layer in addedLayers { patch.addReference(from: owner, to: layer) }
     }
 
     // MARK: Borders
@@ -1526,5 +2063,197 @@ private struct FormulaTable {
         list.set(3, messages: entries)
         list.set(2, uint: UInt64(nextKey))
         try patch.change(identifier, to: list)
+    }
+}
+
+private extension Patch {
+    mutating func commentAuthor(_ name: String) throws -> UInt64 {
+        if let id = commentAuthors[name] { return id }
+        guard let manager = archive.identifiers(ofType: NumbersComments.authorStorage).first,
+              var storage = self[manager] else { throw NumbersEditPolicy.Violation.structure }
+        for reference in storage.messages(1) {
+            if let id = reference.uint(1), archive[id]?.message.string(1) == name {
+                commentAuthors[name] = id
+                return id
+            }
+        }
+        var author = ProtobufMessage(), color = ProtobufMessage()
+        color.set(1, uint: 1)
+        color.set(3, float: 0.35)
+        color.set(4, float: 0.64)
+        color.set(5, float: 0.92)
+        color.set(6, float: 1)
+        color.set(12, uint: 1)
+        author.set(1, bytes: Array(name.utf8))
+        author.set(2, message: color)
+        author.set(4, bool: false)
+        guard let id = addObject(author, type: NumbersComments.author, alongside: manager) else {
+            throw NumbersEditPolicy.Violation.structure
+        }
+        storage.append(1, message: NumbersComments.reference(id))
+        try change(manager, to: storage)
+        commentAuthors[name] = id
+        return id
+    }
+
+    mutating func addComment(_ entry: CellComment.Entry, in list: UInt64, replies: [UInt64] = []) throws -> UInt64 {
+        let author = try commentAuthor(entry.author)
+        var message = ProtobufMessage()
+        message.set(1, bytes: Array(entry.text.utf8))
+        if let date = entry.date {
+            var timestamp = ProtobufMessage()
+            timestamp.set(1, [.fixed64(date.timeIntervalSinceReferenceDate.bitPattern)])
+            message.set(2, message: timestamp)
+        }
+        message.set(3, message: NumbersComments.reference(author))
+        message.set(4, messages: replies.map(NumbersComments.reference))
+        let unique = commentIDs.insert(entry.id).inserted ? entry.id : CellComment.newIdentifier()
+        message.set(5, message: NumbersComments.uuid(unique))
+        guard let id = addObject(message, type: NumbersComments.comment, alongside: list) else {
+            throw NumbersEditPolicy.Violation.structure
+        }
+        addReference(from: id, to: author)
+        for reply in replies { addReference(from: id, to: reply) }
+        return id
+    }
+}
+
+private extension TableWriter {
+    func writeComments(
+        store: ProtobufMessage, patch: inout Patch, moves: Moves? = nil,
+        update: (CellAddress, UInt32?) -> Void
+    ) throws {
+        guard sheet.comments != imported.comments || moves != nil && !imported.comments.isEmpty else { return }
+        let failure = NumbersEditPolicy.Violation.structure
+        guard let listID = store.message(19)?.uint(1), var list = patch[listID] else { throw failure }
+        var items = list.messages(3)
+        let highest = items.compactMap { $0.uint(1) }.max() ?? 0
+        guard highest < UInt64(UInt32.max) else { throw failure }
+        var next = max(list.uint(2) ?? 1, highest + 1)
+        var pending = sheet.comments
+        var deleted = Set<UInt64>()
+        for (address, old) in imported.comments {
+            guard let bytes = table.storage[address], let key = NumbersCellStorage(bytes)?.key(of: NumbersComments.field),
+                  let item = items.first(where: { $0.uint(1) == key }),
+                  let id = item.message(10)?.uint(1), var message = patch[id] else { throw failure }
+            let current: CellAddress?
+            if let moves {
+                if let row = moves.rowNow[address.row], let column = moves.columnNow[address.column] {
+                    current = CellAddress(row: row, column: column)
+                } else { current = nil }
+            } else { current = address }
+            if let current, let thread = pending[current], thread.entries.starts(with: old.entries) {
+                pending[current] = nil
+                if thread == old { continue }
+                for entry in thread.entries.dropFirst(old.entries.count) {
+                    let reply = try patch.addComment(entry, in: listID)
+                    message.append(4, message: NumbersComments.reference(reply))
+                    patch.addReference(from: id, to: reply)
+                }
+                try patch.change(id, to: message)
+                continue
+            }
+            if let current { update(current, nil) }
+            deleted.insert(key)
+            patch.removedComments.insert(id)
+            patch.removedComments.formUnion(message.messages(4).compactMap { $0.uint(1) })
+        }
+        items.removeAll { deleted.contains($0.uint(1) ?? 0) }
+        for address in pending.keys.sorted() {
+            guard let thread = pending[address], let first = thread.entries.first,
+                  let key = UInt32(exactly: next) else { throw failure }
+            var replies: [UInt64] = []
+            for entry in thread.entries.dropFirst() { replies.append(try patch.addComment(entry, in: listID)) }
+            let root = try patch.addComment(first, in: listID, replies: replies)
+            patch.addReference(from: listID, to: root)
+            var item = ProtobufMessage()
+            item.set(1, uint: next)
+            item.set(2, uint: 1)
+            item.set(10, message: NumbersComments.reference(root))
+            items.append(item)
+            next += 1
+            update(address, key)
+        }
+        if !pending.isEmpty || !deleted.isEmpty {
+            list.set(2, uint: next)
+            list.set(3, messages: items)
+            try patch.change(listID, to: list)
+        }
+    }
+
+    func settingComment(_ key: UInt32?, on bytes: ArraySlice<UInt8>?) -> [UInt8]? {
+        var storage = bytes.flatMap(NumbersCellStorage.init) ?? NumbersCellStorage(type: 0)
+        storage.setKey(key, of: NumbersComments.field)
+        return storage.isBare ? nil : storage.encoded
+    }
+}
+
+private extension TableWriter {
+    func settingMenu(_ key: UInt32?, on bytes: ArraySlice<UInt8>?) -> [UInt8]? {
+        var cell = bytes.flatMap(NumbersCellStorage.init) ?? NumbersCellStorage(type: 0)
+        cell.setKey(key, of: NumbersCellStorage.Field.control)
+        return cell.isBare ? nil : cell.encoded
+    }
+
+    func writeMenus(
+        store: ProtobufMessage, patch: inout Patch, moves: Moves? = nil, update: (CellAddress, UInt32?) -> Void
+    ) throws {
+        guard sheet.dataValidations != imported.dataValidations || moves != nil && !imported.dataValidations.isEmpty else { return }
+        let failure = NumbersEditPolicy.Violation.structure
+        guard let id = store.message(21)?.uint(1), var list = patch[id] else { throw failure }
+        let before = try NumbersMenu.cells(in: imported), after = try NumbersMenu.cells(in: sheet)
+        var removed: [UInt64: UInt64] = [:], additions: [NumbersMenu: [CellAddress]] = [:]
+        var pending = after
+        for (file, menu) in before {
+            let current: CellAddress?
+            if let moves {
+                if let row = moves.rowNow[file.row], let column = moves.columnNow[file.column] {
+                    current = CellAddress(row: row, column: column)
+                } else { current = nil }
+            } else { current = file }
+            if let current, pending[current] == menu {
+                pending[current] = nil
+                continue
+            }
+            guard let bytes = table.storage[file],
+                  let key = NumbersCellStorage(bytes)?.key(of: NumbersCellStorage.Field.control) else { throw failure }
+            removed[key, default: 0] += 1
+            if let current, pending[current] == nil { update(current, nil) }
+        }
+        for address in pending.keys.sorted() {
+            if let menu = pending[address] { additions[menu, default: []].append(address) }
+        }
+        let entries = list.messages(3)
+        let highest = entries.compactMap { $0.uint(1) }.max() ?? 0
+        guard highest < UInt64(UInt32.max) else { throw failure }
+        var next = max(list.uint(2) ?? 1, highest + 1)
+        var saved = try entries.compactMap { entry -> ProtobufMessage? in
+            guard let key = entry.uint(1), let count = removed.removeValue(forKey: key) else { return entry }
+            guard let refs = entry.uint(2), refs >= count else { throw failure }
+            if refs == count { return nil }
+            var updated = entry
+            updated.set(2, uint: refs - count)
+            return updated
+        }
+        guard removed.isEmpty else { throw failure }
+        for (menu, cells) in additions.sorted(by: { $0.value[0] < $1.value[0] }) {
+            guard next < UInt64(UInt32.max),
+                  let model = patch.addObject(menu.model, type: NumbersMenu.modelType, alongside: id) else { throw failure }
+            patch.addReference(from: id, to: model)
+            var reference = ProtobufMessage(), spec = ProtobufMessage(), entry = ProtobufMessage()
+            reference.set(1, uint: model)
+            spec.set(1, uint: 7)
+            spec.set(6, message: reference)
+            spec.set(7, bool: false)
+            entry.set(1, uint: next)
+            entry.set(2, uint: UInt64(cells.count))
+            entry.set(12, message: spec)
+            saved.append(entry)
+            for address in cells { update(address, UInt32(next)) }
+            next += 1
+        }
+        list.set(2, uint: next)
+        list.set(3, messages: saved)
+        try patch.change(id, to: list)
     }
 }

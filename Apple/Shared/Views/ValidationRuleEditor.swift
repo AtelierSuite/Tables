@@ -8,15 +8,18 @@ struct ValidationRuleEditor: View {
     @Binding var draft: ValidationDraft
     let selection: [CellRange]
     let snapshot: RulePreviewSnapshot?
+    var listsOnly = false
     let remove: () -> Void
 
     var body: some View {
         Form {
             Section {
-                Picker("DataValidation.Allow", selection: $draft.rule.kind) {
-                    ForEach(DataValidation.Kind.allCases, id: \.self) { Text(Self.name(of: $0)).tag($0) }
+                if !listsOnly {
+                    Picker("DataValidation.Allow", selection: $draft.rule.kind) {
+                        ForEach(DataValidation.Kind.allCases, id: \.self) { Text(Self.name(of: $0)).tag($0) }
+                    }
+                    .accessibilityIdentifier("dataValidationKind")
                 }
-                .accessibilityIdentifier("dataValidationKind")
                 if draft.rule.kind.usesComparison {
                     Picker("DataValidation.Condition", selection: $draft.rule.comparison) {
                         ForEach(DataValidation.comparisons, id: \.self) { Text(Self.name(of: $0)).tag($0) }
@@ -28,15 +31,17 @@ struct ValidationRuleEditor: View {
                     if draft.needsSecondValue {
                         field("DataValidation.Maximum", text: $draft.second, identifier: "second")
                     }
-                    Toggle("DataValidation.IgnoreBlank", isOn: $draft.rule.allowsBlank)
+                    if !listsOnly { Toggle("DataValidation.IgnoreBlank", isOn: $draft.rule.allowsBlank) }
                 }
-                if draft.rule.kind == .list {
+                if !listsOnly && draft.rule.kind == .list {
                     Toggle("DataValidation.ShowDropDown", isOn: $draft.rule.showsDropDown)
                 }
             } header: {
                 Text(String(format: String(localized: "CellRules.AppliesTo"), CellRuleText.ranges(selection)))
             } footer: {
-                if draft.rule.kind == .list {
+                if listsOnly {
+                    Text("DataValidation.Menu.Footer")
+                } else if draft.rule.kind == .list {
                     Text("DataValidation.Source.Footer")
                 } else if draft.rule.kind == .custom {
                     Text(String(format: String(localized: "CellRules.Formula.Footer"), selectionBase))
@@ -79,19 +84,21 @@ struct ValidationRuleEditor: View {
                 }
             }
 
-            Section("DataValidation.Input.Section") {
-                Toggle("DataValidation.Input.Show", isOn: $draft.rule.showsInputMessage)
-                field("DataValidation.Field.Title", text: text(\.promptTitle), identifier: "promptTitle")
-                message(text(\.promptMessage), identifier: "promptMessage")
-            }
-            Section("DataValidation.Error.Section") {
-                Toggle("DataValidation.Error.Show", isOn: $draft.rule.showsErrorMessage)
-                Picker("DataValidation.Error.Style", selection: $draft.rule.alertStyle) {
-                    ForEach(DataValidation.AlertStyle.allCases, id: \.self) { Text(Self.name(of: $0)).tag($0) }
+            if !listsOnly {
+                Section("DataValidation.Input.Section") {
+                    Toggle("DataValidation.Input.Show", isOn: $draft.rule.showsInputMessage)
+                    field("DataValidation.Field.Title", text: text(\.promptTitle), identifier: "promptTitle")
+                    message(text(\.promptMessage), identifier: "promptMessage")
                 }
-                .accessibilityIdentifier("dataValidationAlertStyle")
-                field("DataValidation.Field.Title", text: text(\.errorTitle), identifier: "errorTitle")
-                message(text(\.errorMessage), identifier: "errorMessage")
+                Section("DataValidation.Error.Section") {
+                    Toggle("DataValidation.Error.Show", isOn: $draft.rule.showsErrorMessage)
+                    Picker("DataValidation.Error.Style", selection: $draft.rule.alertStyle) {
+                        ForEach(DataValidation.AlertStyle.allCases, id: \.self) { Text(Self.name(of: $0)).tag($0) }
+                    }
+                    .accessibilityIdentifier("dataValidationAlertStyle")
+                    field("DataValidation.Field.Title", text: text(\.errorTitle), identifier: "errorTitle")
+                    message(text(\.errorMessage), identifier: "errorMessage")
+                }
             }
             Section {
                 Button("DataValidation.Clear", role: .destructive, action: remove)

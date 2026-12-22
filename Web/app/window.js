@@ -106,6 +106,7 @@ export class WorkbookWindow {
     this.grid = new GridView(this.root.querySelector(".app__grid"), engine, {
       t,
       contextMenu: (kind, event, hit) => this.contextMenu(kind, hit),
+      filterColumn: () => tools.showFilter(this).catch((error) => this.showMessage(error.message, "error")),
       editChart: (id) => tools.showChart(this, id).catch((error) => this.showMessage(error.message, "error")),
       editObject: (id) => tools.showObject(this, id).catch((error) => this.showMessage(error.message, "error")),
     });
@@ -119,7 +120,7 @@ export class WorkbookWindow {
     files.onLaunchFiles((file) => file && this.openFile(file));
     files.onDroppedFiles(document.body, (file) => file && this.openFile(file), (hovering) => {
       this.root.classList.toggle("is-dropping", hovering);
-    });
+    }, (name, error) => this.showMessage(t("Web.Error.Open", name, error.message), "error"));
     window.addEventListener("beforeunload", (event) => {
       if (this.hasUnkeptChanges && !this.hasCrashed) {
         event.preventDefault();
@@ -333,16 +334,21 @@ export class WorkbookWindow {
       sortAscending: { label: t("Sort.Ascending"), enabled: hasDocument, run: () => this.engine.call("sort", { ascending: true }) },
       sortDescending: { label: t("Sort.Descending"), enabled: hasDocument, run: () => this.engine.call("sort", { ascending: false }) },
       sortCustom: { label: t("Sort.Custom"), enabled: hasDocument, run: () => tools.showSort(this) },
-      toggleFilter: { label: t("Mac.Menu.Filter"), checked: Boolean(state?.flags?.filter), enabled: hasDocument, run: () => this.engine.call("toggleFilter") },
-      filterColumn: { label: t("Filter.Show"), enabled: hasDocument, run: () => tools.showFilter(this) },
+      refreshQueries: { label: t("Query.Refresh"), enabled: hasDocument && !!info?.hasQueries, run: async () => {
+        await this.grid.commitIfEditing();
+        await this.engine.call("refreshQueries");
+      } },
+      refreshLink: { label: t("LinkRefresh.Choose"), enabled: hasDocument && !!this.engine.info?.hasLinks, run: () => this.refreshLink() },
+      toggleFilter: { label: t("Mac.Menu.Filter"), checked: Boolean(state?.flags?.filter), enabled: hasDocument && info?.allowsFiltering, run: () => this.engine.call("toggleFilter") },
+      filterColumn: { label: t("Filter.Show"), enabled: hasDocument && info?.allowsFiltering, run: () => tools.showFilter(this) },
       clearFilters: { label: t("Filter.ClearAll"), enabled: hasDocument && Boolean(state?.flags?.filtering), run: () => this.engine.call("clearFilters") },
-      rules: { label: `${t("CellRules.Formatting")}…`, enabled: hasDocument && formatting.styles, run: () => tools.showRules(this) },
-      validation: { label: `${t("DataValidation.Title")}…`, enabled: hasDocument, run: () => tools.showValidation(this) },
+      rules: { label: `${t("CellRules.Formatting")}…`, enabled: hasDocument && info?.allowsConditionalRules, run: () => tools.showRules(this) },
+      validation: { label: `${t("DataValidation.Title")}…`, enabled: hasDocument && info?.allowsValidation, run: () => tools.showValidation(this) },
       comment: {
-        label: t(state?.flags?.comment ? "CellMenu.ShowComment" : "CellMenu.NewComment"), enabled: hasDocument,
+        label: t(state?.flags?.comment ? "CellMenu.ShowComment" : "CellMenu.NewComment"), enabled: hasDocument && !!this.engine.info?.allowsComments,
         run: () => tools.showComment(this, { note: false }),
       },
-      note: { label: t("CellMenu.NewNote"), enabled: hasDocument && !state?.flags?.comment, run: () => tools.showComment(this, { note: true }) },
+      note: { label: t("CellMenu.NewNote"), enabled: hasDocument && !!this.engine.info?.allowsNotes && !state?.flags?.comment, run: () => tools.showComment(this, { note: true }) },
       link: {
         label: t(state?.flags?.link ? "Hyperlink.Menu.EditExisting" : "Hyperlink.Menu.Add"), shortcut: shortcut("K"), enabled: hasDocument,
         run: () => tools.showLink(this),
@@ -488,7 +494,9 @@ export class WorkbookWindow {
         return [
           ...self.items("insertRowAbove", "insertRowBelow", "insertColumnBefore", "insertColumnAfter", "-", "addRow", "addColumn", "-", "newSheet", "newTable", "-", "comment", "note", "-", "link", "openLink"),
           { separator: true },
-          { label: t("Toolbar.InsertChart"), submenu: tools.chartKindItems(self) },
+          self.engine.info?.hasNumbersCharts
+            ? { label: t("Chart.Menu.Edit"), action: () => tools.showNumbersChart(self).catch((error) => self.showMessage(error.message, "error")) }
+            : { label: t("Toolbar.InsertChart"), submenu: tools.chartKindItems(self) },
           ...tools.objectItems(self),
           { label: t("Toolbar.InsertFunction"), submenu: self.aggregateItems() },
         ];
@@ -499,7 +507,7 @@ export class WorkbookWindow {
           "deleteRow", "deleteColumn", "-", "hideRow", "hideColumn", "unhideRow", "unhideColumn", "unhideAll", "-",
           "groupRows", "groupColumns", "ungroupRows", "ungroupColumns", "toggleGroup", "-", "fitColumn", "fitRow");
       } },
-      { label: t("Mac.Menu.Tools"), get items() { return self.items("names", "pivotTable", "-", "protectSheet", "protectWorkbook"); } },
+      { label: t("Mac.Menu.Tools"), get items() { return self.items("names", "pivotTable", "refreshQueries", "refreshLink", "-", "protectSheet", "protectWorkbook"); } },
       { label: t("Mac.Menu.View"), get items() {
         const current = readSetting("appearance", "");
         return [
@@ -557,6 +565,10 @@ export class WorkbookWindow {
         label: t("Mac.Menu.ExportTo"),
         disabled: !this.document,
         submenu: [
+          { label: t("Mac.Menu.Export.NumbersWorkbook"), disabled: !this.engine.info?.allowsNumbersWorkbookExport,
+            action: () => this.exportAs("numbers", "exportNumbersWorkbook") },
+          { label: t("Mac.Menu.Export.NumbersSheet"), disabled: !!this.engine.info?.hasPassword,
+            action: () => this.exportAs("numbers", "exportNumbersSheet") },
           ...formats.map((format) => ({ label: exportLabels[format], action: () => this.exportAs(format) })),
           { separator: true },
           { label: t("Web.Menu.Export.PDF"), action: () => this.exportPDF() },
@@ -1579,6 +1591,16 @@ export class WorkbookWindow {
     this.showDocument({ id: crypto.randomUUID(), name, openedAt: Date.now() });
   }
 
+  async refreshLink() {
+    const document = this.document;
+    try {
+      const file = await files.pickFile();
+      if (file && this.document === document) await this.engine.call("refreshLink", { name: file.name }, file.bytes);
+    } catch (error) {
+      this.showMessage(error.message, "error");
+    }
+  }
+
   async openPicked() {
     try {
       const file = await files.pickFile();
@@ -1598,7 +1620,7 @@ export class WorkbookWindow {
       const isCompound = [0xd0, 0xcf, 0x11, 0xe0].every((byte, index) => file.bytes[index] === byte);
       let password;
       for (;;) {
-        opened = await this.engine.call("open", { name: file.name, password }, isCompound ? file.bytes.slice() : file.bytes);
+        opened = await this.engine.call("open", { name: file.name, password, parts: file.parts }, isCompound ? file.bytes.slice() : file.bytes);
         if (!opened?.locked) break;
         password = await tools.askPassword(this, file.name, opened.wrong);
         if (password === null) return false;
@@ -1720,11 +1742,11 @@ export class WorkbookWindow {
   }
 
   /** Saves a copy in another format, leaving the open document as it is. */
-  async exportAs(format) {
+  async exportAs(format, command = "save") {
     if (!this.document) return;
     await this.grid.commitIfEditing();
     try {
-      const { result, payload } = await this.engine.call("save", { format, keep: true });
+      const { result, payload } = await this.engine.call(command, { format, keep: true });
       await files.saveFileAs(payload, result.fileName, format);
     } catch (error) {
       this.showMessage(error.message, "error");

@@ -44,6 +44,27 @@ public sealed partial class MainWindow : Window
         engine = new EngineClient(DispatcherQueue);
         grid = new SheetView(engine);
         GridHost.Child = grid;
+        grid.ChartRequested += id => _ = EditLineChart(id);
+        Root.AllowDrop = true;
+        Root.DragOver += (_, args) =>
+        {
+            if (args.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+                args.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
+        };
+        Root.Drop += async (_, args) =>
+        {
+            if (!args.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems)) return;
+            var deferral = args.GetDeferral();
+            try
+            {
+                var items = await args.DataView.GetStorageItemsAsync();
+                if (items.Count == 1 && items[0] is Windows.Storage.StorageFolder folder
+                    && folder.Path.EndsWith(".numbers", StringComparison.OrdinalIgnoreCase))
+                    await Replacing(() => Open(folder.Path));
+            }
+            catch (Exception error) { await ShowMessage(error.Message); }
+            finally { deferral.Complete(); }
+        };
         inspector = new Inspector(engine, grid.FocusGrid);
         InspectorHost.Child = inspector;
         grid.SetDark(Root.ActualTheme == ElementTheme.Dark, Accent);
@@ -107,8 +128,11 @@ public sealed partial class MainWindow : Window
 
     MenuFlyoutItem Command(string key, string command, string? shortcut = null) => Item(Loc.T(key), () => Run(command), shortcut);
 
-    readonly MenuFlyoutSubItem numberFormatsItem = new(), hiddenSheetsItem = new();
+    readonly MenuFlyoutSubItem numberFormatsItem = new(), hiddenSheetsItem = new(), insertChartItem = new();
     readonly ToggleMenuFlyoutItem gridLinesItem = new(), headingsItem = new(), zerosItem = new(), formulasItem = new(), filterItem = new();
+    readonly MenuFlyoutItem refreshQueriesItem = new();
+    readonly MenuFlyoutItem refreshLinkItem = new();
+    readonly MenuFlyoutItem numbersWorkbookItem = new(), numbersSheetItem = new(), pivotEditorItem = new(), chartItem = new();
     readonly MenuFlyoutItem protectSheetItem = new(), protectWorkbookItem = new(), pivotsItem = new(), passwordItem = new();
     readonly List<MenuFlyoutItem> linkItems = new(), commentItems = new(), filterItems = new();
 
@@ -132,7 +156,9 @@ public sealed partial class MainWindow : Window
         var file = Bar("Mac.Menu.File",
             Command("Mac.Menu.New", "new", "Ctrl+N"), Command("Windows.Menu.NewWindow", "newWindow", "Ctrl+Shift+N"), Command("Mac.Menu.Open", "open", "Ctrl+O"), recentItem, Line(),
             Command("Web.Menu.Save", "save", "Ctrl+S"), Command("Web.Menu.SaveAs", "saveAs", "Ctrl+Shift+S"),
-            Sub("Mac.Menu.ExportTo", Command("Mac.Menu.Export.Workbook", "export:xlsx"), Command("Mac.Menu.Export.CSV", "export:csv"), Command("Mac.Menu.Export.TSV", "export:tsv")),
+            Sub("Mac.Menu.ExportTo", Command("Mac.Menu.Export.Workbook", "export:xlsx"),
+                Configure(numbersWorkbookItem, "Mac.Menu.Export.NumbersWorkbook", "exportNumbersWorkbook"),
+                Configure(numbersSheetItem, "Mac.Menu.Export.NumbersSheet", "export:numbers"), Command("Mac.Menu.Export.CSV", "export:csv"), Command("Mac.Menu.Export.TSV", "export:tsv")),
             Line(), Command("Mac.Menu.PageSetup", "pageSetup"), Command("Mac.Menu.Print", "print", "Ctrl+P"),
             Line(), Configure(passwordItem, "Mac.Menu.SetPassword", "setPassword"), Command("Mac.Menu.Properties", "properties"),
             Line(), Command("Mac.Menu.Close", "close", "Alt+F4"));
@@ -147,10 +173,14 @@ public sealed partial class MainWindow : Window
         foreach (var name in Aggregates) functions.Items.Add(Item(name, () => Aggregate(name)));
         functions.Items.Add(new MenuFlyoutSeparator());
         functions.Items.Add(Item(Loc.T("FunctionReference.Title") + "…", () => _ = ShowFunctions(), "Shift+F3"));
+        insertChartItem.Text = Loc.T("Toolbar.InsertChart");
+        foreach (var kind in new[] { "Column", "Bar", "Line", "Area" })
+            insertChartItem.Items.Add(Item(Loc.T("Chart.Kind." + kind), () => _ = Try("addChart", new JsonObject { ["kind"] = kind.ToLowerInvariant() })));
         var insert = Bar("Mac.Menu.Insert",
             Command("HeaderMenu.Row.InsertAbove", "insertRowAbove"), Command("HeaderMenu.Row.InsertBelow", "insertRowBelow"), Command("HeaderMenu.Row.AddAtEnd", "addRow"), Line(),
             Command("HeaderMenu.Column.InsertBefore", "insertColumnBefore"), Command("HeaderMenu.Column.InsertAfter", "insertColumnAfter"), Command("HeaderMenu.Column.AddAtEnd", "addColumn"), Line(),
-            Command("Mac.Menu.NewSheet", "addSheet"), functions, Command("Mac.Menu.Names", "names"), Line(),
+            Command("Mac.Menu.NewSheet", "addSheet"), functions, Command("Mac.Menu.Names", "names"),
+            insertChartItem, Configure(chartItem, "Chart.Menu.Edit", "editNumbersChart"), Configure(pivotEditorItem, "Pivot.Menu", "pivotBegin"), Line(),
             Tracked(commentItems, Command("CellMenu.NewComment", "comment")), Tracked(commentItems, Command("CellMenu.NewNote", "note")), Line(),
             Tracked(linkItems, Command("Hyperlink.Menu.Edit", "link", "Ctrl+K")), Tracked(linkItems, Command("Hyperlink.Menu.Open", "followLink")),
             Tracked(linkItems, Command("Hyperlink.Remove", "removeLinks")));
@@ -192,6 +222,8 @@ public sealed partial class MainWindow : Window
 
         var tools = Bar("Mac.Menu.Tools",
             Configure(validationItem, "DataValidation.Title", "validation"), Line(),
+            Configure(refreshQueriesItem, "Query.Refresh", "refreshQueries"),
+            Configure(refreshLinkItem, "LinkRefresh.Choose", "refreshLink"),
             Configure(pivotsItem, "Mac.Menu.RefreshPivotTables", "refreshPivots"), Line(),
             Configure(protectSheetItem, "Protection.ProtectSheet", "protectSheet"), Configure(protectWorkbookItem, "Protection.ProtectWorkbook", "protectWorkbook"));
 
@@ -250,16 +282,26 @@ public sealed partial class MainWindow : Window
         bool Allows(string key) => info.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.True;
         var comments = Allows("allowsComments");
         foreach (var item in commentItems) item.IsEnabled = comments;
-        linkItems[0].IsEnabled = comments;
+        commentItems[1].IsEnabled = Allows("allowsNotes");
+        linkItems[0].IsEnabled = Allows("allowsViewOptions");
         linkItems[1].IsEnabled = state.IsLinked;
         linkItems[2].IsEnabled = state.HasLink;
         filterItem.IsEnabled = Allows("allowsFiltering");
         foreach (var item in filterItems) item.IsEnabled = state.HasFilter;
-        foreach (var item in new[] { gridLinesItem, headingsItem, zerosItem, formulasItem }) item.IsEnabled = Allows("allowsFreeze");
+        foreach (var item in new[] { gridLinesItem, headingsItem, zerosItem, formulasItem }) item.IsEnabled = Allows("allowsViewOptions");
+        refreshQueriesItem.IsEnabled = Allows("hasQueries");
+        refreshLinkItem.IsEnabled = Allows("hasLinks");
         pivotsItem.IsEnabled = Allows("hasPivots");
-        validationItem.IsEnabled = rulesItem.IsEnabled = Allows("allowsValidation");
-        protectSheetItem.IsEnabled = protectWorkbookItem.IsEnabled = comments;
+        chartItem.Visibility = Allows("hasNumbersCharts") ? Visibility.Visible : Visibility.Collapsed;
+        insertChartItem.Visibility = Allows("hasNumbersCharts") ? Visibility.Collapsed : Visibility.Visible;
+        insertChartItem.IsEnabled = Allows("allowsCharts") && !info.GetProperty("sheets").EnumerateArray().Any(s => Text(s, "id") == state.Sheet && Flag(s, "chart"));
+        pivotEditorItem.IsEnabled = Allows("allowsPassword");
+        validationItem.IsEnabled = Allows("allowsValidation");
+        rulesItem.IsEnabled = Allows("allowsConditionalRules");
+        protectSheetItem.IsEnabled = protectWorkbookItem.IsEnabled = Allows("allowsViewOptions");
         passwordItem.IsEnabled = Allows("allowsPassword");
+        numbersWorkbookItem.IsEnabled = Allows("allowsNumbersWorkbookExport");
+        numbersSheetItem.IsEnabled = !Allows("hasPassword");
     }
 
     static readonly (string Preset, string Key)[] BorderPresets =
@@ -653,13 +695,16 @@ public sealed partial class MainWindow : Window
                     if (state?.Comment == null)
                     {
                         Add("CellMenu.NewComment", () => Run("comment"));
-                        Add("CellMenu.NewNote", () => Run("note"));
+                        if (Flag(info, "allowsNotes")) Add("CellMenu.NewNote", () => Run("note"));
                     }
                     else
                     {
                         Add("CellMenu.ShowComment", () => Run("comment"));
                         Add("CellMenu.DeleteComment", () => Run("deleteComments"));
                     }
+                }
+                if (Flag(info, "allowsViewOptions"))
+                {
                     Add(state?.HasLink == true ? "Hyperlink.Menu.EditExisting" : "Hyperlink.Menu.Add", () => Run("link"));
                     if (state?.IsLinked == true) Add("Hyperlink.Menu.Open", () => Run("followLink"));
                     if (state?.HasLink == true) Add("Hyperlink.Remove", () => Run("removeLinks"));
@@ -692,7 +737,7 @@ public sealed partial class MainWindow : Window
     MenuFlyout SheetMenu(string id, string name)
     {
         var menu = new MenuFlyout();
-        void Add(string key, string command, JsonObject? arguments = null) => menu.Items.Add(Item(Loc.T(key), async () =>
+        async Task Execute(string command, JsonObject? arguments = null)
         {
             var request = arguments ?? new JsonObject();
             request["id"] = id;
@@ -700,8 +745,44 @@ public sealed partial class MainWindow : Window
             await engine.Call(command, request);
             await RefreshInfo();
             grid.FocusGrid();
-        }));
+        }
+        void Add(string key, string command, JsonObject? arguments = null) =>
+            menu.Items.Add(Item(Loc.T(key), () => _ = Execute(command, arguments)));
         menu.Items.Add(Item(Loc.T("SheetTabBar.Menu.Rename"), () => _ = RenameSheet(id, name)));
+        var current = CanvasFor(id);
+        if (current.ValueKind == JsonValueKind.Object && Flag(info, "allowsLayingOutTables"))
+        {
+            var table = current.GetProperty("tables").EnumerateArray().First(t => t.GetProperty("id").GetString() == id);
+            var shown = table.GetProperty("showsName").GetBoolean();
+            menu.Items.Add(Item(Loc.T("Canvas.RenameTable"), () => _ = RenameSheet(id, table.GetProperty("name").GetString() ?? "", true)));
+            var toggle = new ToggleMenuFlyoutItem { Text = Loc.T("Canvas.ShowTableName"), IsChecked = shown };
+            toggle.Click += async (_, _) => await Execute("showTableName", new JsonObject { ["shown"] = toggle.IsChecked });
+            menu.Items.Add(toggle);
+        }
+        var sheets = info.GetProperty("sheets").EnumerateArray();
+        if (Flag(info, "allowsArrangingCanvases") && sheets.Any(s => s.GetProperty("id").GetString() == id && !Flag(s, "chart")))
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            Add("Canvas.NewTable", "addTable");
+            var targets = new MenuFlyoutSubItem { Text = Loc.T("Canvas.MoveToSheet") };
+            var members = new HashSet<string>();
+            foreach (var canvas in info.GetProperty("canvases").EnumerateArray())
+            {
+                var group = canvas.GetProperty("tables").EnumerateArray().Select(t => t.GetProperty("id").GetString() ?? "").ToArray();
+                members.UnionWith(group);
+                if (group.Contains(id)) Add("Canvas.MoveToOwnSheet", "removeFromCanvas");
+                else if (group.Length > 0) Target(group[0], canvas.GetProperty("name").GetString() ?? "");
+            }
+            foreach (var sheet in sheets)
+            {
+                var target = sheet.GetProperty("id").GetString() ?? "";
+                if (target != id && !members.Contains(target) && !Flag(sheet, "hidden") && !Flag(sheet, "chart"))
+                    Target(target, sheet.GetProperty("name").GetString() ?? "");
+            }
+            if (targets.Items.Count > 0) menu.Items.Add(targets);
+            void Target(string target, string label) => targets.Items.Add(Item(label, () =>
+                _ = Execute("placeSheet", new JsonObject { ["target"] = target })));
+        }
         menu.Items.Add(new MenuFlyoutSeparator());
         Add("SheetTabBar.Menu.Duplicate", "duplicateSheet");
         Add("SheetTabBar.Menu.Hide", "hideSheet", new JsonObject { ["hidden"] = true });
@@ -724,17 +805,23 @@ public sealed partial class MainWindow : Window
         await RefreshInfo();
     }
 
-    async Task RenameSheet(string id, string name)
+    JsonElement CanvasFor(string id) => info.GetProperty("canvases").EnumerateArray().FirstOrDefault(canvas =>
+        canvas.GetProperty("tables").EnumerateArray().Any(table => table.GetProperty("id").GetString() == id));
+
+    async Task RenameSheet(string id, string name, bool table = false)
     {
+        var canvas = CanvasFor(id);
+        var grouped = canvas.ValueKind == JsonValueKind.Object;
+        if (grouped && !table) name = canvas.GetProperty("name").GetString() ?? name;
         var field = new TextBox { Text = name, PlaceholderText = Loc.T("SheetTabBar.RenameField.Placeholder") };
         field.SelectAll();
         var dialog = new ContentDialog
         {
-            XamlRoot = Root.XamlRoot, Title = Loc.T("SheetTabBar.Menu.Rename").TrimEnd('…'), Content = field,
+            XamlRoot = Root.XamlRoot, Title = Loc.T(table ? "Canvas.RenameTable.Title" : "SheetTabBar.Menu.Rename").TrimEnd('…'), Content = field,
             PrimaryButtonText = Loc.T("Common.OK"), CloseButtonText = Loc.T("Common.Cancel"), DefaultButton = ContentDialogButton.Primary,
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        var result = await engine.Call("renameSheet", new JsonObject { ["id"] = id, ["name"] = field.Text });
+        var result = await engine.Call(table ? "renameTable" : grouped ? "renameCanvas" : "renameSheet", new JsonObject { ["id"] = id, ["name"] = field.Text });
         if (!result.Ok) await ShowMessage(result.Error ?? "");
         await RefreshInfo();
         grid.FocusGrid();
@@ -761,6 +848,7 @@ public sealed partial class MainWindow : Window
             case "print": _ = Print(); return;
             case "pageSetup": _ = ShowPageSetup(); return;
             case "save": _ = Save(false); break;
+            case "exportNumbersWorkbook": _ = Export("numbers", allSheets: true); break;
             case "saveAs": _ = Save(true); break;
             case "close": RequestClose(); return;
             case "unsupported": _ = ShowUnsupported(); return;
@@ -773,6 +861,10 @@ public sealed partial class MainWindow : Window
             case "toggleFilter": case "clearFilters": case "removeLinks": case "deleteComments":
                 _ = engine.Call(command);
                 break;
+            case "editNumbersChart": _ = EditNumbersChart(); return;
+            case "pivotBegin": _ = ShowPivotTable(); return;
+            case "refreshLink": _ = RefreshLink(); break;
+            case "refreshQueries":
             case "refreshPivots": _ = Try(command); break;
             case "sortAscending": _ = engine.Call("sort", new JsonObject { ["ascending"] = true }); break;
             case "sortDescending": _ = engine.Call("sort", new JsonObject { ["ascending"] = false }); break;
@@ -890,7 +982,7 @@ public sealed partial class MainWindow : Window
     ];
 
     /// Kinds that are read but never written: one opens as a new workbook.
-    static readonly string[] ImportedTypes = ["xltx", "xltm", "ods", "xls"];
+    static readonly string[] ImportedTypes = ["xltx", "xltm", "ods", "xls", "xlsb"];
 
     /// Asks for the password a locked workbook opens with; null when given up on.
     async Task<string?> AskPassword(string name, bool wasWrong)
@@ -970,6 +1062,23 @@ public sealed partial class MainWindow : Window
         await RefreshLayout();
     }
 
+    async Task RefreshLink()
+    {
+        var picker = new FileOpenPicker();
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        foreach (var ext in new[] { ".xlsx", ".xlsm", ".xlsb", ".xls" }) picker.FileTypeFilter.Add(ext);
+        try
+        {
+            var file = await picker.PickSingleFileAsync();
+            if (file == null) return;
+            var bytes = await File.ReadAllBytesAsync(file.Path);
+            var result = await engine.Call("refreshLink", new JsonObject { ["name"] = file.Name }, bytes);
+            if (!result.Ok) await ShowMessage(result.Error ?? "");
+        }
+        catch (Exception error) { await ShowMessage(error.Message); }
+        finally { grid.FocusGrid(); }
+    }
+
     async Task PickAndOpen()
     {
         var picker = new FileOpenPicker();
@@ -984,9 +1093,24 @@ public sealed partial class MainWindow : Window
     async Task Open(string path)
     {
         byte[] bytes;
+        JsonArray? parts = null;
         try
         {
-            bytes = await File.ReadAllBytesAsync(path);
+            if (Directory.Exists(path) && path.EndsWith(".numbers", StringComparison.OrdinalIgnoreCase))
+            {
+                parts = new JsonArray();
+                using var buffer = new MemoryStream();
+                var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = false,
+                    AttributesToSkip = FileAttributes.ReparsePoint };
+                foreach (var file in Directory.EnumerateFiles(path, "*", options))
+                {
+                    var content = await File.ReadAllBytesAsync(file);
+                    parts.Add(new JsonObject { ["path"] = Path.GetRelativePath(path, file).Replace('\\', '/'), ["size"] = content.Length });
+                    buffer.Write(content);
+                }
+                bytes = buffer.ToArray();
+            }
+            else bytes = await File.ReadAllBytesAsync(path);
         }
         catch (Exception error)
         {
@@ -997,7 +1121,7 @@ public sealed partial class MainWindow : Window
         EngineResult result;
         while (true)
         {
-            result = await engine.Call("open", new JsonObject { ["name"] = Path.GetFileName(path), ["password"] = password }, bytes);
+            result = await engine.Call("open", new JsonObject { ["name"] = Path.GetFileName(path), ["password"] = password, ["parts"] = parts }, bytes);
             if (!result.Ok)
             {
                 await ShowMessage(result.Error ?? "");
@@ -1008,13 +1132,13 @@ public sealed partial class MainWindow : Window
             password = await AskPassword(Path.GetFileName(path), result.Result.GetProperty("wrong").GetBoolean());
             if (password == null) return;
         }
-        documentPath = path;
-        NoteRecent(path);
+        documentPath = parts == null ? path : null;
+        if (parts == null) NoteRecent(path);
         await RefreshLayout();
     }
 
     /// Writes a copy in another format, leaving the document and what it is saved as alone.
-    async Task Export(string format)
+    async Task Export(string format, bool allSheets = false)
     {
         var picker = new FileSavePicker { SuggestedFileName = Path.GetFileNameWithoutExtension(fileName) };
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
@@ -1022,7 +1146,8 @@ public sealed partial class MainWindow : Window
         var file = await picker.PickSaveFileAsync();
         grid.FocusGrid();
         if (file == null) return;
-        var result = await engine.Call("save", new JsonObject { ["format"] = format, ["keep"] = true });
+        var command = allSheets ? "exportNumbersWorkbook" : format == "numbers" ? "exportNumbersSheet" : "save";
+        var result = await engine.Call(command, new JsonObject { ["format"] = format, ["keep"] = true });
         if (!result.Ok || result.Payload == null)
         {
             await ShowMessage(result.Error ?? "");

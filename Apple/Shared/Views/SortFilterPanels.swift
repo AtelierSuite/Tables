@@ -291,6 +291,11 @@ struct FilterPanel: View {
     @State private var search = ""
     @State private var kind = FilterConditionKind.equals
     @State private var conditionValue = ""
+    @State private var secondKind = FilterConditionKind.equals
+    @State private var secondValue = ""
+    @State private var join = Join.single
+
+    private enum Join { case single, and, or }
 
     /// How many values the list shows at once; the search narrows a longer one.
     private static let valueLimit = 500
@@ -299,15 +304,17 @@ struct FilterPanel: View {
 
     var body: some View {
         Form {
-            if let filter = sheet.autoFilter {
+            if let filter = sheet.filter(at: state.selectedAddress) {
                 let column = column(in: filter)
                 columnSection(column, in: filter)
                 valuesSection(column)
-                conditionSection(column)
-                colorSection(column, in: filter)
+                if !state.isNumbersDocument {
+                    conditionSection(column)
+                    colorSection(column, in: filter)
+                }
                 Section {
                     Button("Filter.ClearColumn") { state.setFilter(nil, forColumn: column, in: &workbook) }
-                        .disabled(sheet.filterCriterion(forColumn: column) == nil)
+                        .disabled(sheet.filterCriterion(forColumn: column, at: state.selectedAddress) == nil)
                     Button("Filter.ClearAll") { state.clearFilters(in: &workbook) }
                         .disabled(!filter.isFiltering)
                     Button("Filter.Remove", role: .destructive) { state.toggleAutoFilter(in: &workbook) }
@@ -343,15 +350,16 @@ struct FilterPanel: View {
     }
 
     private func sort(_ column: Int, ascending: Bool, in filter: AutoFilter) {
-        state.sort(filter.range, by: [SortKey(column: column, isAscending: ascending)], hasHeader: true, in: &workbook)
+        let hasHeader = !state.isNumbersDocument || (sheet.tableEdges?.headerRows ?? 0) > 0
+        state.sort(filter.range, by: [SortKey(column: column, isAscending: ascending)], hasHeader: hasHeader, in: &workbook)
     }
 
     // MARK: Values
 
     @ViewBuilder
     private func valuesSection(_ column: Int) -> some View {
-        let list = sheet.filterValues(forColumn: column)
-        let criterion = sheet.filterCriterion(forColumn: column)
+        let list = sheet.filterValues(forColumn: column, at: state.selectedAddress)
+        let criterion = sheet.filterCriterion(forColumn: column, at: state.selectedAddress)
         let matches = search.isEmpty ? list.values : list.values.filter { $0.localizedCaseInsensitiveContains(search) }
         Section("Filter.Values") {
             if list.values.count > 12 {
@@ -403,7 +411,7 @@ struct FilterPanel: View {
     /// the last tick stays, since a list showing nothing is not a filter
     /// Excel can open.
     private func toggle(_ value: String?, column: Int, list: (values: [String], hasBlanks: Bool)) {
-        let criterion = sheet.filterCriterion(forColumn: column)
+        let criterion = sheet.filterCriterion(forColumn: column, at: state.selectedAddress)
         var shown = Set(list.values.filter { isShown($0, by: criterion) }.map { $0.lowercased() })
         var blanks = list.hasBlanks && isShown(nil, by: criterion)
         if let value {
@@ -443,7 +451,7 @@ struct FilterPanel: View {
 
     private func colorMenu(_ title: LocalizedStringKey, _ colors: [String?], column: Int, text: Bool) -> some View {
         Picker(title, selection: Binding<String?> {
-            if case .color(let color, text, _) = sheet.filterCriterion(forColumn: column) {
+            if case .color(let color, text, _) = sheet.filterCriterion(forColumn: column, at: state.selectedAddress) {
                 return color?.uppercased() ?? Self.noColor
             }
             return nil
@@ -483,24 +491,55 @@ struct FilterPanel: View {
                     .onSubmit { applyCondition(column) }
                     .accessibilityIdentifier("filter.condition.value")
             }
+            if kind.canCombine {
+                Picker("Filter.Condition.Join", selection: $join) {
+                    Text("Filter.Condition.Single").tag(Join.single)
+                    Text("Filter.Condition.And").tag(Join.and)
+                    Text("Filter.Condition.Or").tag(Join.or)
+                }
+                if join != .single {
+                    Picker("Filter.Condition.Kind", selection: $secondKind) {
+                        ForEach(FilterConditionKind.allCases.filter(\.canCombine)) { item in Text(item.title).tag(item) }
+                    }
+                    TextField("Filter.Condition.Value", text: $secondValue)
+                        .onSubmit { applyCondition(column) }
+                        .accessibilityIdentifier("filter.condition.secondValue")
+                }
+            }
             Button("Filter.Condition.Apply") { applyCondition(column) }
-                .disabled(kind.criterion(for: conditionValue) == nil)
+                .disabled(selectedCriterion == nil)
                 .accessibilityIdentifier("filter.condition.apply")
         }
     }
 
+    private var selectedCriterion: AutoFilter.Criterion? {
+        let first = kind.criterion(for: conditionValue)
+        guard join != .single, kind.canCombine else { return first }
+        guard case .conditions(let left, nil, _) = first,
+              case .conditions(let right, nil, _) = secondKind.criterion(for: secondValue) else { return nil }
+        return .conditions(left, right, matchesBoth: join == .and)
+    }
+
     private func applyCondition(_ column: Int) {
-        guard let criterion = kind.criterion(for: conditionValue) else { return }
+        guard let criterion = selectedCriterion else { return }
         state.setFilter(criterion, forColumn: column, in: &workbook)
     }
 
     /// Shows the column's condition, if it has one the panel offers.
     private func loadCondition() {
-        guard let filter = sheet.autoFilter,
-              let shown = FilterConditionKind.described(sheet.filterCriterion(forColumn: column(in: filter))) else {
-            conditionValue = ""
-            return
+        join = .single
+        (kind, conditionValue) = (.equals, "")
+        (secondKind, secondValue) = (.equals, "")
+        guard let filter = sheet.filter(at: state.selectedAddress) else { return }
+        let criterion = sheet.filterCriterion(forColumn: column(in: filter), at: state.selectedAddress)
+        if case .conditions(let left, let right?, let both) = criterion,
+           let first = FilterConditionKind.described(.conditions(left)),
+           let second = FilterConditionKind.described(.conditions(right)) {
+            (kind, conditionValue) = first
+            (secondKind, secondValue) = second
+            join = both ? .and : .or
+        } else if let shown = FilterConditionKind.described(criterion) {
+            (kind, conditionValue) = shown
         }
-        (kind, conditionValue) = shown
     }
 }

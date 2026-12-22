@@ -2,6 +2,18 @@ import Foundation
 
 extension FormulaFunctions {
     public static let subtotalFunctions: [String: FunctionSpec] = [
+        "GETPIVOTDATA": FunctionSpec(2...254, lifts: .only([])) { call throws(CellError) in
+            guard call.count.isMultiple(of: 2), let engine = call.context as? CalculationEngine,
+                  let reference = call.reference(1) else { throw .referenceError }
+            let name = try call.text(0)
+            var criteria: [(String, CellValue)] = []
+            for index in stride(from: 2, to: call.count, by: 2) {
+                let item = call.scalar(index + 1)
+                if let error = item.errorValue { throw error }
+                criteria.append((try call.text(index), item))
+            }
+            return .scalar(engine.pivotValue(at: reference, name: name, criteria: criteria))
+        },
         "SUBTOTAL": FunctionSpec(2...255, lifts: .only([0])) { call throws(CellError) in
             let code = try call.integer(0)
             let ignoresHidden = code > 100

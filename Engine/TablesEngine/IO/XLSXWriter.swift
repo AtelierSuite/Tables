@@ -186,17 +186,32 @@ public enum XLSXWriter {
             }
         }
         // A control's `ctrlProps` part is kept, with its state brought up to date.
-        var controlProperties: [String: Data] = [:]
+        var updatedParts: [String: Data] = [:]
         for sheet in workbook.sheets {
+            for (range, path) in sheet.tableFilterParts {
+                guard let data = preserved.parts[path] else { continue }
+                let root = try XMLLite.parse(data)
+                let old = root.firstChild(named: "autoFilter")
+                let filter = sheet.tableFilters[range]
+                if old.flatMap(AutoFilter.init(element:))?.xml == filter?.xml { continue }
+                if let old { root.removeChild(old) }
+                if let filter {
+                    let element = try XMLLite.parse(Data(filter.xml.utf8))
+                    element.declareNamespaces(["": mainNamespace])
+                    root.insertChild(element, at: 0)
+                }
+                guard let updated = XMLLite.serialize(root) else { throw ZipError.corruptEntry(path) }
+                updatedParts[path] = Data(updated.utf8)
+            }
             for control in sheet.formControls {
                 guard let path = control.source.propertiesPart, let data = preserved.parts[path],
                       let updated = FormControlParts.properties(data, for: control, on: sheet, in: workbook)
                 else { continue }
-                controlProperties[path] = updated
+                updatedParts[path] = updated
             }
         }
         for path in preserved.parts.keys.sorted() {
-            parts.append((path, controlProperties[path] ?? preserved.parts[path] ?? Data()))
+            parts.append((path, updatedParts[path] ?? preserved.parts[path] ?? Data()))
         }
         return try ZipArchive.archive(entries: parts)
     }
@@ -750,7 +765,7 @@ public enum XLSXWriter {
         if let validations = DataValidationParts.element(for: sheet.dataValidations) {
             add("dataValidations", validations)
         }
-        if let filter = sheet.autoFilter { add("autoFilter", filter.xml) }
+        if let filter = sheet.worksheetFilter { add("autoFilter", filter.xml) }
 
         for element in preservedElements(of: sheet) {
             // A duplicated sheet carries its predecessor's fragments but not

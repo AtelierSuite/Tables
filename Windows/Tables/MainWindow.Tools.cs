@@ -30,7 +30,7 @@ public sealed partial class MainWindow
         Text = text, TextWrapping = TextWrapping.Wrap, Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
     };
 
-    async Task<ContentDialogResult> Ask(string title, object content, string? primary, string? secondary = null, string? close = null)
+    async Task<ContentDialogResult> Ask(string title, object content, string? primary, string? secondary = null, string? close = null, Func<bool>? validate = null)
     {
         if (prompting) return ContentDialogResult.None;
         prompting = true;
@@ -43,6 +43,7 @@ public sealed partial class MainWindow
             };
             if (primary != null) dialog.PrimaryButtonText = primary;
             if (secondary != null) dialog.SecondaryButtonText = secondary;
+            if (validate != null) dialog.PrimaryButtonClick += (_, args) => args.Cancel = !validate();
             return await dialog.ShowAsync();
         }
         catch
@@ -60,6 +61,104 @@ public sealed partial class MainWindow
     {
         var result = await engine.Call(command, arguments);
         if (!result.Ok && !string.IsNullOrEmpty(result.Error)) await ShowMessage(result.Error);
+    }
+
+    async Task EditNumbersChart()
+    {
+        var response = await engine.Call("numbersCharts", quiet: true);
+        if (!response.Ok) return;
+        var charts = response.Result.GetProperty("charts").EnumerateArray().ToArray();
+        if (charts.Length == 0) return;
+        var picker = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, Header = Heading("Chart.Menu.Edit") };
+        foreach (var chart in charts)
+            picker.Items.Add($"{picker.Items.Count + 1}. {Text(chart, "title")}");
+        var title = new TextBox { Header = Loc.T("Chart.Title.Placeholder") };
+        var legend = new CheckBox { Content = Loc.T("Chart.Legend") };
+        var alt = new TextBox { Header = Loc.T("Object.AltText"), TextWrapping = TextWrapping.Wrap, AcceptsReturn = true };
+        var summary = Note("");
+        var dimensions = new[] { "x", "y", "width", "height" }.ToDictionary(key => key, key => new NumberBox
+        {
+            Header = Loc.T("Chart.Frame." + char.ToUpperInvariant(key[0]) + key[1..]),
+            Minimum = key is "width" or "height" ? double.Epsilon : double.MinValue,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
+        });
+        var canvas = new Microsoft.Graphics.Canvas.UI.Xaml.CanvasControl { Height = 210 };
+        Sheet.LineChart? plot = null;
+        canvas.Draw += (_, args) => plot?.Draw(args.DrawingSession, new Windows.Foundation.Rect(0, 0, canvas.ActualWidth, canvas.ActualHeight), 1);
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (picker.SelectedIndex < 0) return;
+            var item = charts[picker.SelectedIndex];
+            title.Text = Text(item, "title");
+            legend.IsChecked = Flag(item, "legend");
+            alt.Text = Text(item, "alt");
+            title.IsEnabled = legend.IsEnabled = alt.IsEnabled = Flag(item, "editable");
+            foreach (var (key, box) in dimensions)
+            {
+                var show = item.TryGetProperty("frame", out var frame) && (key is "x" or "y" || Flag(item, "canResize"));
+                box.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                box.IsEnabled = show && title.IsEnabled;
+                if (show) box.Value = frame.GetProperty(key).GetDouble();
+            }
+            CheckDraft();
+            var hasPreview = item.TryGetProperty("preview", out var preview);
+            plot = hasPreview && Sheet.LineChart.Supports(preview) ? new Sheet.LineChart(preview) : null;
+            canvas.Visibility = plot == null ? Visibility.Collapsed : Visibility.Visible;
+            canvas.Invalidate();
+            summary.Visibility = hasPreview && plot == null ? Visibility.Visible : Visibility.Collapsed;
+            summary.Text = hasPreview && plot == null
+                ? string.Join("\n", preview.GetProperty("series").EnumerateArray().Take(6).Select(series =>
+                    Text(series, "name") + "  " + string.Join(", ", series.GetProperty("values").EnumerateArray().Take(8))))
+                : "";
+        };
+        void CheckDraft()
+        {
+            if (picker.SelectedIndex < 0) return;
+            var item = charts[picker.SelectedIndex];
+            picker.IsEnabled = title.Text == Text(item, "title") && alt.Text == Text(item, "alt")
+                && legend.IsChecked == Flag(item, "legend") && (!item.TryGetProperty("frame", out var frame)
+                    || dimensions.All(pair => !pair.Value.IsEnabled || pair.Value.Value == frame.GetProperty(pair.Key).GetDouble()));
+        }
+        foreach (var box in dimensions.Values) box.ValueChanged += (_, _) => CheckDraft();
+        title.TextChanged += (_, _) => CheckDraft();
+        alt.TextChanged += (_, _) => CheckDraft();
+        legend.Checked += (_, _) => CheckDraft();
+        legend.Unchecked += (_, _) => CheckDraft();
+        picker.SelectedIndex = 0;
+        var panel = Form(picker, canvas, summary, title, legend, alt);
+        foreach (var box in dimensions.Values) panel.Children.Add(box);
+        var result = await Ask(Heading("Chart.Menu.Edit"), new ScrollViewer { Content = panel, MaxHeight = 460 }, Loc.T("Common.OK"));
+        canvas.RemoveFromVisualTree();
+        if (result != ContentDialogResult.Primary || picker.SelectedIndex < 0 || !title.IsEnabled) return;
+        var update = new JsonObject
+        {
+            ["chart"] = Text(charts[picker.SelectedIndex], "id"), ["title"] = title.Text,
+            ["legend"] = legend.IsChecked == true, ["alt"] = alt.Text,
+        };
+        var placement = new JsonObject();
+        foreach (var (key, box) in dimensions)
+            if (box.IsEnabled && double.IsFinite(box.Value)) placement[key] = box.Value;
+        if (placement.Count > 0) update["frame"] = placement;
+        await Try("updateNumbersChart", update);
+    }
+
+    async Task EditLineChart(string id)
+    {
+        var response = await engine.Call("charts", new JsonObject { ["chartsOnly"] = true }, quiet: true);
+        if (!response.Ok || !Flag(response.Result, "allowed")) return;
+        var chart = response.Result.GetProperty("charts").EnumerateArray().FirstOrDefault(c => Text(c, "id") == id);
+        if (chart.ValueKind != JsonValueKind.Object) return;
+        var title = new TextBox { Header = Loc.T("Chart.Title.Placeholder"), Text = Text(chart, "ownTitle"), PlaceholderText = Text(chart, "title") };
+        var legend = new CheckBox { Content = Loc.T("Chart.Legend"), IsChecked = Text(chart, "legend") != "" };
+        var canDelete = chart.GetProperty("frame").ValueKind == JsonValueKind.Array;
+        var result = await Ask(Heading("Chart.Menu.Edit"), Form(title, legend, Note(Text(chart, "alt"))),
+            Loc.T("Common.OK"), canDelete ? Loc.T("Chart.Menu.Delete") : null);
+        if (result == ContentDialogResult.None) return;
+        var args = new JsonObject { ["chart"] = id };
+        if (result == ContentDialogResult.Secondary) { await Try("deleteChart", args); return; }
+        if (title.Text != Text(chart, "ownTitle")) args["title"] = title.Text;
+        if (legend.IsChecked != (Text(chart, "legend") != "")) args["legend"] = legend.IsChecked == true ? "b" : "";
+        if (args.Count > 1) await Try("updateChart", args);
     }
 
     // MARK: - View
@@ -225,11 +324,32 @@ public sealed partial class MainWindow
             kind.SelectedIndex = index;
             conditionValue.Text = value;
         }
+        var join = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, Header = Loc.T("Filter.Condition.Join") };
+        foreach (var key in new[] { "Single", "And", "Or" }) join.Items.Add(Loc.T("Filter.Condition." + key));
+        join.SelectedIndex = 0;
+        var secondKind = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, Header = Loc.T("Filter.Condition.Kind") };
+        foreach (var item in FilterConditions.TakeWhile(item => item.Kind != "top")) secondKind.Items.Add(Loc.T(item.Key));
+        secondKind.SelectedIndex = 0;
+        var secondValue = new TextBox { PlaceholderText = Loc.T("Filter.Condition.Value") };
+        if (info.TryGetProperty("second", out var second))
+        {
+            var (index, value) = DescribeCondition(Text(second, "comparison"), Text(second, "value"));
+            secondKind.SelectedIndex = index;
+            secondValue.Text = value;
+            join.SelectedIndex = info.GetProperty("matchesBoth").GetBoolean() ? 1 : 2;
+        }
         var rows = new List<UIElement> { search, all, scroll };
         var more = info.GetProperty("more").GetInt32();
         if (more > 0) rows.Add(Note(Loc.T("Filter.MoreValues", more)));
-        void ShowConditionValue() => conditionValue.Visibility =
-            kind.SelectedIndex >= 0 && FilterConditions[kind.SelectedIndex].Shape == "none" ? Visibility.Collapsed : Visibility.Visible;
+        void ShowConditionValue()
+        {
+            conditionValue.Visibility = kind.SelectedIndex >= 0 && FilterConditions[kind.SelectedIndex].Shape == "none"
+                ? Visibility.Collapsed : Visibility.Visible;
+            var canCombine = kind.SelectedIndex >= 0 && kind.SelectedIndex < secondKind.Items.Count;
+            join.Visibility = canCombine ? Visibility.Visible : Visibility.Collapsed;
+            secondKind.Visibility = secondValue.Visibility = canCombine && join.SelectedIndex > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        join.SelectionChanged += (_, _) => ShowConditionValue();
         kind.SelectionChanged += (_, _) => ShowConditionValue();
         // Choosing values by hand takes the place of a condition that has no value to clear.
         void LeaveCondition(object sender, RoutedEventArgs e)
@@ -240,15 +360,34 @@ public sealed partial class MainWindow
         if (blanks != null) blanks.Click += LeaveCondition;
         all.Click += LeaveCondition;
         ShowConditionValue();
-        rows.Add(kind);
-        rows.Add(conditionValue);
+        if (!Flag(info, "valuesOnly"))
+        {
+            rows.Add(kind);
+            rows.Add(conditionValue);
+            rows.Add(join);
+            rows.Add(secondKind);
+            rows.Add(secondValue);
+        }
 
         var title = $"{Heading("Filter.Show")} ({Text(info, "letter")})";
-        var choice = await Ask(title, Form(rows.ToArray()), Loc.T("Common.Apply"), Loc.T("Filter.ClearColumn"));
+        bool ValidatePair()
+        {
+            if (secondKind.Visibility != Visibility.Visible) return true;
+            if (string.IsNullOrWhiteSpace(conditionValue.Text)) conditionValue.Focus(FocusState.Programmatic);
+            else if (string.IsNullOrWhiteSpace(secondValue.Text)) secondValue.Focus(FocusState.Programmatic);
+            else return true;
+            return false;
+        }
+        var choice = await Ask(title, Form(rows.ToArray()), Loc.T("Common.Apply"), Loc.T("Filter.ClearColumn"), validate: ValidatePair);
         if (choice == ContentDialogResult.None) return;
         var request = new JsonObject { ["column"] = target };
         if (choice == ContentDialogResult.Primary)
         {
+            if (secondKind.Visibility == Visibility.Visible)
+            {
+                request["second"] = new JsonObject { ["condition"] = FilterConditions[secondKind.SelectedIndex].Kind, ["value"] = secondValue.Text };
+                request["matchesBoth"] = join.SelectedIndex == 1;
+            }
             if (kind.SelectedIndex >= 0 && FilterConditions[kind.SelectedIndex].Shape == "none")
             {
                 request["condition"] = FilterConditions[kind.SelectedIndex].Kind;
@@ -337,7 +476,9 @@ public sealed partial class MainWindow
         var delete = new Button { Content = Loc.T("Comment.Delete") };
         string? action = null;
         ContentDialog? open = null;
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { toggle, delete } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        if (Flag(info, "allowsNotes")) buttons.Children.Add(toggle);
+        buttons.Children.Add(delete);
         var content = Form(new ScrollViewer { Content = thread, MaxHeight = 260 }, reply, buttons);
         if (resolved) content.Children.Insert(1, Note(Loc.T("Comment.Resolved.Footer")));
         var dialog = new ContentDialog

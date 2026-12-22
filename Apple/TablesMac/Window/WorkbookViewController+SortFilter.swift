@@ -29,7 +29,7 @@ extension WorkbookViewController {
 
         let sheet = document.activeSheet
         var address = state.selectedAddress
-        if panel == .filter, let filter = sheet.autoFilter {
+        if panel == .filter, let filter = sheet.filter(at: state.selectedAddress) {
             address = CellAddress(row: filter.range.start.row, column: state.filterColumn ?? address.column)
         }
         let rect = state.metrics.frame(for: sheet.mergedRange(containing: address) ?? CellRange(address))

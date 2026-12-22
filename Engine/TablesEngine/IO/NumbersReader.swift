@@ -27,6 +27,40 @@ public enum NumbersReader {
         }
     }
 
+    static let strokeEdges: [(field: Int, edge: BorderEdge)] = [
+        (4, .leading), (5, .trailing), (6, .top), (7, .bottom)
+    ]
+
+    private static func readStrokes(_ sidecar: ProtobufMessage, archive: IWAArchive, into sheet: inout Worksheet) {
+        for (field, edge) in strokeEdges {
+            let vertical = field < 6
+            for reference in sidecar.messages(field) {
+                guard let layer = archive[reference]?.message, let index = layer.int(1),
+                      (0..<(vertical ? sheet.columnCount : sheet.rowCount)).contains(index) else { continue }
+                for run in layer.messages(2) {
+                    let limit = vertical ? sheet.rowCount : sheet.columnCount
+                    guard let origin = run.int(1), origin >= 0, origin < limit,
+                          let length = run.int(2), length > 0,
+                          let stroke = run.message(3), let width = stroke.float(2), width > 0,
+                          stroke.message(6)?.int(1) != 2 else { continue }
+                    var line: BorderLineStyle = width < 0.75 ? .hair : width < 1.5 ? .thin : width < 2.5 ? .medium : .thick
+                    if let pattern = stroke.message(6), pattern.int(1) == 0 {
+                        let count = pattern.int(3) ?? 0
+                        if count >= 6 { line = width >= 1.5 ? .mediumDashDotDot : .dashDotDot }
+                        else if count == 4 { line = width >= 1.5 ? .mediumDashDot : .dashDot }
+                        else if stroke.int(3) == 1 { line = .dotted }
+                        else { line = width >= 1.5 ? .mediumDashed : .dashed }
+                    }
+                    let side = BorderSide(lineStyle: line, colorHex: stroke.message(1).flatMap(NumbersStyles.color))
+                    for offset in origin..<(origin + min(length, limit - origin)) {
+                        let address = CellAddress(row: vertical ? offset : index, column: vertical ? index : offset)
+                        sheet[address].style.borderSides[edge] = side
+                    }
+                }
+            }
+        }
+    }
+
     /// Reads a document saved as a single file: a ZIP archive with the
     /// document's objects in its `Index` folder.
     public static func workbook(from data: Data) throws -> Workbook {
@@ -44,7 +78,19 @@ public enum NumbersReader {
     }
 
     public static func document(from data: Data) throws -> (workbook: Workbook, source: NumbersSource) {
-        try document(entries: ZipArchive.orderedEntries(in: data), layout: .singleFile, container: data)
+        let entries = try ZipArchive.orderedEntries(in: data)
+        let indexes = entries.filter { $0.path == "Index.zip" }
+        guard let index = indexes.first else {
+            return try document(entries: entries, layout: .singleFile, container: data)
+        }
+        guard indexes.count == 1, !entries.contains(where: { $0.path.hasPrefix("Index/") }) else {
+            throw Failure.notANumbersDocument
+        }
+        let inner = try ZipArchive.orderedEntries(in: index.data)
+        var paths = Set(entries.map(\.path))
+        guard inner.allSatisfy({ paths.insert($0.path).inserted }) else { throw Failure.notANumbersDocument }
+        let flattened = entries.filter { $0.path != "Index.zip" } + inner
+        return try document(entries: flattened, layout: .singleFile)
     }
 
     public static func document(from package: FileWrapper) throws -> (workbook: Workbook, source: NumbersSource) {
@@ -88,7 +134,8 @@ public enum NumbersReader {
         workbook.sheets = []
         var tables: [Worksheet.ID: NumbersSource.Table] = [:]
         var readers: [Worksheet.ID: TableReader] = [:]
-        let rewrittenByAnySave = objectsRewrittenByAnySave(archive)
+        let metadataPending = !archive.patchedObjects.isDisjoint(with: archive.identifiers(ofType: ObjectType.packageMetadata))
+        let calculationPending = !calculationObjects(archive).isDisjoint(with: archive.patchedObjects)
         for sheetReference in document.message.messages(1) {
             guard let sheet = archive[sheetReference]?.message else { continue }
             let sheetName = sheet.string(1) ?? ""
@@ -109,7 +156,11 @@ public enum NumbersReader {
             for model in models {
                 let reader = try TableReader(table: model.message, archive: archive, language: language)
                 var worksheet = reader.worksheet
-                worksheet.mergedRanges += mergeOwners.ranges(for: model.message)
+                let record = archive[model.message.message(49)]
+                let strokes = record?.type == 6305 ? record?.message : nil
+                if let strokes { readStrokes(strokes, archive: archive, into: &worksheet) }
+                let trackedMerges = mergeOwners.ranges(for: model.message)
+                worksheet.mergedRanges += trackedMerges.filter { !worksheet.mergedRanges.contains($0) }
                 Self.fitRows(of: &worksheet, to: model.info)
                 worksheet.backgroundColorHex = background
                 // A sheet's one table goes by the sheet's name, as people think
@@ -118,10 +169,12 @@ public enum NumbersReader {
                 let name = models.count == 1 || tableName.isEmpty ? sheetName : "\(sheetName) – \(tableName)"
                 worksheet.name = workbook.uniqueSheetName(basedOn: name)
                 worksheet.origins = SheetOrigins()
-                worksheet.tableEdges = TableEdges(
-                    headerRows: model.message.int(9) ?? 0, footerRows: model.message.int(11) ?? 0,
-                    headerColumns: model.message.int(10) ?? 0
-                )
+                if model.message.bool(12) {
+                    worksheet.frozenRows = min(model.message.int(9) ?? 0, max(0, worksheet.rowCount - 1))
+                }
+                if model.message.bool(13) {
+                    worksheet.frozenColumns = min(model.message.int(10) ?? 0, max(0, worksheet.columnCount - 1))
+                }
                 workbook.sheets.append(worksheet)
                 readers[worksheet.id] = reader
                 tables[worksheet.id] = NumbersSource.Table(
@@ -147,9 +200,14 @@ public enum NumbersReader {
                     hasHiddenStates: model.message.message(70)?.messages(2).first?.has(3) ?? false,
                     canFormat: model.message.message(4)?.has(5) ?? false
                         && NumbersStyles.Regions(model: model.message).hasBodyStyles,
+                    hasStrokes: strokes != nil,
+                    hasStrokeReference: model.message.has(49),
+                    trackedMerges: Set(trackedMerges),
                     hasRichText: reader.hasRichText,
-                    hasUnmergedChanges: !objects(rewrittenWith: model.identifier, archive)
-                        .union(rewrittenByAnySave).isDisjoint(with: archive.patchedObjects),
+                    hasUnmergedChanges: metadataPending || archive.patchedObjects.contains(model.identifier)
+                        || model.message.message(46)?.uint(1).map(archive.patchedObjects.contains) == true,
+                    hasPendingParts: calculationPending || !objects(rewrittenWith: model.identifier, archive)
+                        .isDisjoint(with: archive.patchedObjects),
                     canvasOrigin: Self.canvasOrigin(of: model.info),
                     showsName: model.message.bool(TableField.nameShown),
                     defaultRowHeight: model.message.double(TableField.defaultRowHeight) ?? NumbersSource.defaultRowHeight
@@ -183,6 +241,11 @@ public enum NumbersReader {
         for index in workbook.sheets.indices {
             let id = workbook.sheets[index].id
             guard let reader = readers[id], let table = tables[id] else { continue }
+            workbook.sheets[index].nativeFilteredRows = table.hidden.filteredRows
+            if let model = archive[table.modelIdentifier]?.message,
+               let filterID = table.readQuickFilter(in: &workbook.sheets[index], model: model, archive: archive) {
+                tables[id]?.quickFilterID = filterID
+            }
             for (address, nodes) in reader.formulas {
                 let context = NumbersFormula.Context(host: address, hostTable: table.uuid, sheetNames: sheetNames)
                 // Only formulas that can be written back, too: they are
@@ -206,6 +269,7 @@ public enum NumbersReader {
             guard let cells = tables[id]?.protectedCells, !cells.isEmpty else { continue }
             tables[id]?.protectedReferences = NumbersFormula.tables(referencedBy: cells.map { reader.formulas[$0] })
         }
+        NumbersChart.read(into: &workbook, archive: archive, tables: tables)
         let source = NumbersSource(
             layout: layout, entries: entries, container: container, package: package, archive: archive,
             tables: tables, imported: workbook,
@@ -287,7 +351,7 @@ public enum NumbersReader {
         let store = model.message(4)
         objects.formUnion((store?.message(3)?.messages(1) ?? []).compactMap { $0.message(2)?.uint(1) })
         objects.formUnion((store?.message(1)?.messages(2) ?? []).compactMap { $0.uint(1) })
-        objects.formUnion([2, 4, 5, 6].compactMap { store?.message($0)?.uint(1) })
+        objects.formUnion([2, 4, 5, 6, 11, 13, 17, 18, 22].compactMap { store?.message($0)?.uint(1) })
         objects.formUnion([46, 49].compactMap { model.message($0)?.uint(1) })
         if let borders = archive[model.message(49)]?.message {
             objects.formUnion((4...7).flatMap { borders.messages($0) }.compactMap { $0.uint(1) })
@@ -299,11 +363,8 @@ public enum NumbersReader {
         return objects
     }
 
-    /// The objects any save may rewrite: the package's metadata, and the
-    /// calculation engine with its list of formulas to work out again, which
-    /// hear of every changed value.
-    private static func objectsRewrittenByAnySave(_ archive: IWAArchive) -> Set<UInt64> {
-        var objects = Set(archive.identifiers(ofType: ObjectType.packageMetadata))
+    private static func calculationObjects(_ archive: IWAArchive) -> Set<UInt64> {
+        var objects = Set<UInt64>()
         for engine in archive.identifiers(ofType: ObjectType.calculationEngine) {
             objects.insert(engine)
             if let list = archive[engine]?.message.message(15)?.uint(1) { objects.insert(list) }
@@ -316,8 +377,11 @@ public enum NumbersReader {
     private static func features(_ archive: IWAArchive, tables: [Worksheet.ID: NumbersSource.Table]) -> UnsupportedFeatureReport {
         var report = UnsupportedFeatureReport()
         // A table with no list of styles keeps all its formatting as it was.
-        let canFormatAll = tables.values.allSatisfy(\.canFormat)
-        report.record(canFormatAll ? .fontsAndBorders : .formatting, isPreserved: true)
+        if tables.values.contains(where: { !$0.canFormat }) {
+            report.record(.formatting, isPreserved: true)
+        } else if tables.values.contains(where: { !$0.canWriteBorders }) {
+            report.record(.fontsAndBorders, isPreserved: true)
+        }
         if tables.values.contains(where: { $0.canFormat && $0.hasRichText }) {
             report.record(.richTextFormatting, isPreserved: true)
         }
@@ -465,11 +529,13 @@ public enum NumbersReader {
         public static let tile = 6002
         public static let calculationEngine = 4000
         public static let formulaOwnerDependencies = 4008
+        public static let cellRecordTile = 4009
         public static let packageMetadata = 11006
         public static let chartDrawable = 5021
         public static let image = 3005
         public static let movie = 3007
         public static let filterSet = 6220
+        public static let pivotOwner = 6370
         public static let groupBy = 6373
     }
 }
@@ -477,6 +543,13 @@ public enum NumbersReader {
 /// A Numbers document as it was read, kept with the workbook made from it so
 /// the workbook's changes can be saved back into it.
 public final class NumbersSource: @unchecked Sendable {
+    func pivotOwners(for table: Table) -> [UInt64] {
+        guard let uuid = table.uuid else { return [] }
+        return archive.identifiers(ofType: NumbersReader.ObjectType.pivotOwner).filter {
+            MergeOwners.UUID(archive[$0]?.message.message(8)) == uuid
+        }
+    }
+
     /// How the document was stored.
     public enum Layout: Sendable {
         /// A ZIP archive, as Numbers saves by default.
@@ -522,18 +595,22 @@ public final class NumbersSource: @unchecked Sendable {
         public var rowIdentifiers: [MergeOwners.UUID] = []
         public var columnIdentifiers: [MergeOwners.UUID] = []
         public var hidden = NumbersHiddenStates.Hidden()
+        var quickFilterID: UInt64?
         /// Whether the table keeps a list of hidden rows and columns.
         public var hasHiddenStates = false
         /// Whether the table keeps a list of styles, and defaults for its
         /// body, for formatting to go in.
         public var canFormat = false
+        public var hasStrokes = false
+        var hasStrokeReference = false
+        var canWriteBorders: Bool { hasStrokes || canFormat && !hasStrokeReference }
+        public var trackedMerges: Set<CellRange> = []
         /// Whether any cell holds rich text, whose runs keep their own text
         /// formatting.
         public var hasRichText = false
-        /// Whether anything saving a change to the table rewrites is stored
-        /// as a base and collaboration's patches over it, which saving can't
-        /// put back together. Tables reads only the base, too.
+        /// Pending metadata, table model or row and column identities block all table edits.
         public var hasUnmergedChanges = false
+        var hasPendingParts = false
         /// Where the table sits on its sheet, whether Numbers shows its name
         /// above it, and how tall its rows are that record no height: what
         /// drawing the document's previews needs.
@@ -554,6 +631,106 @@ public final class NumbersSource: @unchecked Sendable {
     public let archive: IWAArchive
     /// By the worksheet each table became.
     public let tables: [Worksheet.ID: Table]
+    var sheetSidebar: UInt64? {
+        let ids = Set(archive[NumbersReader.documentIdentifier]?.message.messages(1).compactMap { $0.uint(1) } ?? [])
+        guard !ids.isEmpty else { return nil }
+        return archive.identifiers(ofType: 205).first { id in
+            guard let node = archive[id]?.message, !node.has(3) else { return false }
+            let children = node.messages(2)
+            return children.count == ids.count && Set(children.compactMap { archive[$0]?.message.message(3)?.uint(1) }) == ids
+        }
+    }
+
+    private let expansionLock = NSLock()
+    private var expansion: NumbersSource?
+
+    private(set) var removedPaths = Set<String>()
+
+    public func includingSheets(of workbook: Workbook) throws -> NumbersSource {
+        let ids = Set(workbook.sheets.map(\.id))
+        guard !ids.isEmpty, ids.count == workbook.sheets.count else { throw NumbersEditPolicy.Violation.structure }
+        if ids.count == tables.count && tables.keys.allSatisfy(ids.contains), matchesCanvases(of: workbook) { return self }
+        guard !tables.isEmpty else { throw NumbersEditPolicy.Violation.structure }
+        expansionLock.lock()
+        defer { expansionLock.unlock() }
+        if let expansion, expansion.tables.count == ids.count, expansion.tables.keys.allSatisfy(ids.contains),
+           expansion.matchesCanvases(of: workbook),
+           workbook.sheets.allSatisfy({ expansion.tables[$0.id]?.sharesSheet != true || expansion.imported[$0.id]?.name == $0.name }) {
+            return expansion
+        }
+        let added = workbook.sheets.filter { tables[$0.id] == nil }
+        let base = try added.isEmpty ? self : adding(added)
+        let removed = Set(tables.keys).subtracting(ids)
+        let resized = try removed.isEmpty ? base : base.removing(removed)
+        let result = try resized.matchesCanvases(of: workbook) ? resized : resized.regrouped(for: workbook)
+        if result !== resized { result.removedPaths = resized.removedPaths }
+        expansion = result
+        return result
+    }
+
+    private func removing(_ removed: Set<Worksheet.ID>) throws -> NumbersSource {
+        if removed.contains(where: { tables[$0]?.sharesSheet == true }) {
+            var separated = imported
+            for sheet in imported.sheets where removed.contains(sheet.id) {
+                separated.removeFromCanvas(sheet.id)
+            }
+            let detached = try regrouped(for: separated)
+            guard !removed.contains(where: { detached.tables[$0]?.sharesSheet != false }) else {
+                throw NumbersEditPolicy.Violation.structure
+            }
+            return try detached.removing(removed)
+        }
+        var removal = NumbersSheetRemoval(source: self, sheets: removed)
+        let remaining = try removal.entries()
+        var baseline = imported
+        baseline.sheets.removeAll { removed.contains($0.id) }
+        let kept = tables.filter { !removed.contains($0.key) }
+        let read = try NumbersReader.document(entries: remaining, layout: layout, package: package).source
+        guard read.tables.count == kept.count else { throw NumbersEditPolicy.Violation.structure }
+        for (before, after) in zip(baseline.sheets, read.imported.sheets) {
+            guard kept[before.id]?.modelIdentifier == read.tables[after.id]?.modelIdentifier,
+                  before.name == after.name, before.cells == after.cells, before.comments == after.comments
+            else { throw NumbersEditPolicy.Violation.structure }
+        }
+        let source = NumbersSource(layout: layout, entries: remaining, package: package, archive: read.archive,
+                                   tables: kept, imported: baseline, hasLinkedContent: hasLinkedContent, features: read.features)
+        source.removedPaths = removedPaths.union(Set(entries.map(\.path)).subtracting(remaining.map(\.path)))
+        return source
+    }
+
+    private func adding(_ added: [Worksheet]) throws -> NumbersSource {
+        guard let data = NumbersTemplate.data else { throw IWAArchive.Failure.corrupt }
+        let template = IWAArchive(entries: Dictionary(try ZipArchive.orderedEntries(in: data), uniquingKeysWith: { _, last in last }))
+        var builder = NumbersSheetTemplate(archive: template, destination: archive)
+        var baseline = imported
+        for sheet in added {
+            var blank = Worksheet(name: baseline.uniqueSheetName(basedOn: sheet.name))
+            blank.id = sheet.id
+            baseline.sheets.append(blank)
+        }
+        try builder.populate(Array(baseline.sheets.suffix(added.count)))
+        let entries = builder.entries(from: entries)
+        let result = try NumbersReader.document(entries: entries, layout: layout, package: package).source
+        guard result.tables.count == baseline.sheets.count else { throw NumbersEditPolicy.Violation.structure }
+        var expanded = tables
+        for (index, sheet) in result.imported.sheets.enumerated() {
+            guard let table = result.tables[sheet.id] else { throw IWAArchive.Failure.corrupt }
+            let id = baseline.sheets[index].id
+            if let existing = tables[id] {
+                guard table.modelIdentifier == existing.modelIdentifier else { throw IWAArchive.Failure.corrupt }
+            } else {
+                expanded[id] = table
+                baseline.sheets[index] = sheet
+                baseline.sheets[index].id = id
+                baseline.sheets[index].tablePartStyles = []
+            }
+        }
+        let source = NumbersSource(layout: layout, entries: entries, package: package, archive: result.archive,
+                                   tables: expanded, imported: baseline, hasLinkedContent: hasLinkedContent, features: features)
+        source.removedPaths = removedPaths
+        return source
+    }
+
     /// The workbook as read, for telling what has changed since.
     public let imported: Workbook
     /// Whether charts, categories or filters follow cells by where they are,
@@ -601,9 +778,16 @@ private struct TableReader {
         worksheet.rowCount = min(max(rowCount, 1), Worksheet.maximumRowCount)
         worksheet.columnCount = min(max(columnCount, 1), Worksheet.maximumColumnCount)
 
+        let regions = NumbersStyles.Regions(model: table)
+        worksheet.tableEdges = TableEdges(
+            headerRows: regions.headerRows, footerRows: regions.footerRows, headerColumns: regions.headerColumns)
+
         guard let store = table.message(4) else { return }
         let strings = Self.dataList(store.message(4), in: archive) { $0.string(3) ?? "" }
         let richText = Self.dataList(store.message(17), in: archive) { Self.text(ofRichTextPayload: $0.message(9), in: archive) }
+        let menus = Self.dataList(store.message(21), in: archive) { NumbersMenu.rule($0, archive: archive) }
+        var menuCells: [UInt64: [CellAddress]] = [:]
+        let comments = Self.dataList(store.message(19), in: archive) { NumbersComments.read($0, archive: archive) }
         let formulaNodes = Self.dataList(store.message(6), in: archive) { $0.message(5)?.message(1)?.messages(1) ?? [] }
         let styles = Self.dataList(store.message(5), in: archive) { $0.message(4)?.uint(1) }
         let ruleSets = Self.dataList(store.message(TableStoreField.ruleSets), in: archive) { $0.message(4)?.uint(1) }
@@ -614,7 +798,8 @@ private struct TableReader {
         }.merging(Self.dataList(store.message(TableStoreField.legacyFormats), in: archive) { entry in
             entry.message(6).flatMap { NumbersFormats.code(for: $0, language: language) }
         }) { current, _ in current }
-        var formatting = Formatting(regions: NumbersStyles.Regions(model: table), rowCount: rowCount, archive: archive)
+        var formatting = Formatting(regions: regions, rowCount: rowCount, archive: archive)
+        worksheet.tablePartStyles = formatting.partStyles
 
         // Rows are stored in tiles of a fixed number of rows each.
         let tiles = store.message(3)
@@ -636,7 +821,13 @@ private struct TableReader {
                     let parsed = NumbersCellStorage(bytes)
                     // A cell that can't be taken apart can't be rewritten
                     // either; guarding it like a formula keeps it as it is.
+                    if let key = parsed?.key(of: NumbersComments.field), worksheet.contains(address) {
+                        worksheet.comments[address] = comments[key] ?? nil
+                    }
                     if parsed?.hasFormula ?? true { protectedCells.insert(address) }
+                    if let key = parsed?.key(of: NumbersCellStorage.Field.control), menus[key] ?? nil != nil {
+                        menuCells[key, default: []].append(address)
+                    }
                     if let key = parsed?.formulaKey, let nodes = formulaNodes[key] { formulas[address] = nodes }
                     if parsed?.type == NumbersCellStorage.CellType.richText { hasRichText = true }
                     if let key = parsed?.key(of: NumbersConditionalFormats.cellField), let set = ruleSets[key] ?? nil {
@@ -661,10 +852,15 @@ private struct TableReader {
                         }
                     }
                     if formulas[address] != nil { results[address] = cell ?? Cell() }
-                    guard row < worksheet.rowCount, column < worksheet.columnCount, let cell, !cell.isEmptyEntirely else { continue }
+                    guard row < worksheet.rowCount, column < worksheet.columnCount, let cell else { continue }
                     worksheet[address] = cell
                 }
             }
+        }
+        for key in menuCells.keys.sorted() {
+            guard var rule = menus[key] ?? nil, let cells = menuCells[key] else { continue }
+            rule.ranges = NumbersConditionalFormats.ranges(covering: cells)
+            worksheet.dataValidations.append(rule)
         }
         formatHeadersAndFooters(&formatting)
 
@@ -708,6 +904,11 @@ private struct TableReader {
             resolver = NumbersStyles.Resolver { archive[$0]?.message }
         }
 
+        var partStyles: [CellStyle] {
+            guard regions.hasBodyStyles else { return [] }
+            return zip(regions.text, regions.cell).map { resolver.style(text: $0, cell: $1) }
+        }
+
         /// A cell's formatting: its own styles' where it has them, else its
         /// part of the table's, over `base`, which keeps the number format.
         mutating func style(row: Int, column: Int, text: UInt64?, cell: UInt64?, base: CellStyle) -> CellStyle {
@@ -742,7 +943,7 @@ private struct TableReader {
         for address in addresses where storage[address] == nil {
             var cell = worksheet[address]
             cell.style = formatting.style(row: address.row, column: address.column, text: nil, cell: nil, base: cell.style)
-            if !cell.isEmptyEntirely { worksheet[address] = cell }
+            worksheet[address] = cell
         }
     }
 

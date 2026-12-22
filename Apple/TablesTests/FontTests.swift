@@ -109,11 +109,8 @@ struct FontTests {
         #expect(drawn(CellStyle.systemFontName).familyName == systemFamily)
     }
 
-    @Test("Workbooks offer fonts; Numbers documents, which can't keep them, don't")
+    @Test("Workbook formatting includes typefaces and indentation")
     func formattingKinds() {
-        #expect(FormattingKinds.all.contains(.fonts))
-        // Every kind a Numbers table can keep, at most.
-        let numbersMost: FormattingKinds = [.numberFormats, .styles]
-        #expect(!numbersMost.contains(.fonts))
+        #expect(FormattingKinds.all.contains([.fonts, .indents]))
     }
 }

@@ -16,6 +16,7 @@ public final class CalculationEngine: FormulaContext {
     private typealias SpillMap = [Int: [CellAddress: CellRange]]
 
     private let workbook: Workbook
+    private lazy var externalValues = ExternalWorkbook.cachedValues(workbook.preservedPackage)
     private var sheetIndicesByName: [String: Int] = [:]
     /// Each formula's whole result, array and all.
     private var results: [Key: FormulaValue] = [:]
@@ -33,6 +34,7 @@ public final class CalculationEngine: FormulaContext {
     private let iterates: Bool
     /// Whether this pass ran into a formula that reads its own result.
     private var metCycle = false
+    private var usedSavedResult = false
     /// The formulas this pass works out, the rest answering with the value
     /// they hold. Nil when it works out all of them.
     private var dirty: Set<CalculationMemo.Place>?
@@ -60,6 +62,13 @@ public final class CalculationEngine: FormulaContext {
 
     public convenience init(workbook: Workbook) {
         self.init(workbook: workbook, hints: Self.storedSpills(of: workbook))
+    }
+
+    func resolvedReference(_ node: FormulaNode, sheetIndex: Int, at address: CellAddress) -> FormulaReference? {
+        let previous = activeSheetIndex
+        activeSheetIndex = sheetIndex
+        defer { activeSheetIndex = previous }
+        return FormulaEvaluator(context: self, currentAddress: address).reference(node)
     }
 
     private static func storedSpills(of workbook: Workbook) -> SpillMap {
@@ -199,10 +208,10 @@ public final class CalculationEngine: FormulaContext {
 
     private func collect(
         _ node: FormulaNode, sheet: Int, address: CellAddress?, bound: Set<String>, depth: Int,
-        into found: inout CalculationMemo.Dependencies
+        forSavedResult: Bool = false, into found: inout CalculationMemo.Dependencies
     ) -> Bool {
         func visit(_ child: FormulaNode, _ bound: Set<String>) -> Bool {
-            collect(child, sheet: sheet, address: address, bound: bound, depth: depth, into: &found)
+            collect(child, sheet: sheet, address: address, bound: bound, depth: depth, forSavedResult: forSavedResult, into: &found)
         }
         func index(_ name: String?) -> Int? {
             name.map { sheetIndicesByName[$0.lowercased()] } ?? sheet
@@ -215,12 +224,14 @@ public final class CalculationEngine: FormulaContext {
             }
         }
         func named(_ name: String, on scope: Int) -> Bool {
-            guard let definition = workbook.definedName(name, visibleFrom: workbook.sheets[scope].id),
-                  case .success(let inner) = parsed(definition.formula) else { return true }
+            guard let definition = workbook.definedName(name, visibleFrom: workbook.sheets[scope].id) else { return true }
+            if forSavedResult { found.definitions.append(definition.formula) }
+            guard case .success(let inner) = parsed(definition.formula) else { return true }
             guard depth < 6 else { return false }
             return collect(
-                inner, sheet: definition.scope.flatMap { workbook.index(of: $0) } ?? scope, address: nil,
-                bound: [], depth: depth + 1, into: &found)
+                inner, sheet: definition.scope.flatMap { workbook.index(of: $0) } ?? scope,
+                address: forSavedResult ? address : nil,
+                bound: [], depth: depth + 1, forSavedResult: forSavedResult, into: &found)
         }
         switch node {
         case .number, .text, .boolean, .errorLiteral, .missing:
@@ -231,8 +242,15 @@ public final class CalculationEngine: FormulaContext {
         case .range(let name, let start, let end):
             if let target = index(name) { add(CellRange(start: start, end: end), on: target) }
             return true
-        case .sheetSpan, .spill:
-            return false
+        case .sheetSpan(let first, let last, let start, let end):
+            guard forSavedResult, let a = index(first), let b = index(last) else { return false }
+            for target in min(a, b)...max(a, b) { add(CellRange(start: start, end: end), on: target) }
+            return true
+        case .spill(let child):
+            guard forSavedResult, let address, let ref = resolvedReference(node, sheetIndex: sheet, at: address),
+                  let target = index(ref.sheet) else { return false }
+            add(ref.range, on: target)
+            return visit(child, bound)
         case .structured(let table, let specifier):
             guard let address else { return false }
             let previous = activeSheetIndex
@@ -261,10 +279,17 @@ public final class CalculationEngine: FormulaContext {
         case .call(let name, let arguments):
             let upper = name.uppercased()
             let lowered = name.lowercased()
-            if Self.dynamicFunctions.contains(upper) { return false }
+            if Self.dynamicFunctions.contains(upper) {
+                guard forSavedResult else { return false }
+                if upper == "INDIRECT" || upper == "OFFSET", let address,
+                   let ref = resolvedReference(node, sheetIndex: sheet, at: address), let target = index(ref.sheet) {
+                    add(ref.range, on: target)
+                }
+            }
             if !FormulaFunctions.isKnown(name), !bound.contains(lowered) {
-                guard workbook.definedName(name, visibleFrom: workbook.sheets[sheet].id) != nil,
-                      named(name, on: sheet) else { return false }
+                if workbook.definedName(name, visibleFrom: workbook.sheets[sheet].id) != nil {
+                    guard named(name, on: sheet) else { return false }
+                } else if !forSavedResult { return false }
             }
             var inner = bound
             if upper == "LET" {
@@ -291,7 +316,13 @@ public final class CalculationEngine: FormulaContext {
         case .unary(_, let operand), .postfixPercent(let operand), .intersect(let operand):
             return visit(operand, bound)
         case .binary(let symbol, let lhs, let rhs):
-            return symbol != ":" && visit(lhs, bound) && visit(rhs, bound)
+            if symbol == ":" {
+                guard forSavedResult, let address else { return false }
+                if let ref = resolvedReference(node, sheetIndex: sheet, at: address), let target = index(ref.sheet) {
+                    add(ref.range, on: target)
+                }
+            }
+            return visit(lhs, bound) && visit(rhs, bound)
         case .array(let rows):
             return rows.allSatisfy { $0.allSatisfy { visit($0, bound) } }
         case .union(let parts):
@@ -400,6 +431,7 @@ public final class CalculationEngine: FormulaContext {
 
     private func apply(to workbook: Workbook) -> Workbook {
         var result = workbook
+        if usedSavedResult { result.unsupportedFeatures.record(.unreadFormulas, isPreserved: true) }
         let layouts = actualSpills()
         let pending = dirty.map { Dictionary(grouping: $0, by: \.sheet) }
         for (sheetIndex, sheet) in workbook.sheets.enumerated() {
@@ -658,11 +690,17 @@ public final class CalculationEngine: FormulaContext {
     }
 
     public func value(at address: CellAddress, sheetName: String?) -> CellValue {
+        if let name = sheetName, name.hasPrefix("["), let value = externalValues[name.lowercased()]?[address] {
+            return value
+        }
         guard let index = resolveSheetIndex(sheetName) else { return .error(.referenceError) }
         return value(at: address, sheetIndex: index)
     }
 
     public func bounds(forSheetNamed name: String?) -> (rows: Int, columns: Int)? {
+        if let name, name.hasPrefix("["), externalValues[name.lowercased()] != nil {
+            return (Worksheet.maximumRowCount, Worksheet.maximumColumnCount)
+        }
         guard let index = resolveSheetIndex(name) else { return nil }
         let sheet = workbook.sheets[index]
         var rows = sheet.rowCount
@@ -746,7 +784,7 @@ public final class CalculationEngine: FormulaContext {
     public func isRowFiltered(_ row: Int, sheetName: String?) -> Bool {
         guard let index = resolveSheetIndex(sheetName) else { return false }
         let sheet = workbook.sheets[index]
-        return sheet.hiddenRows.contains(row) && sheet.autoFilter?.filteredRows.contains(row) == true
+        return sheet.hiddenRows.contains(row) && sheet.isFilteredRow(row)
     }
 
     public func sheetNumber(named name: String?) -> Int? {
@@ -783,6 +821,40 @@ public final class CalculationEngine: FormulaContext {
 
     // MARK: - Evaluation
 
+    private func needsSavedPivotResult(_ node: FormulaNode, sheetIndex: Int) -> Bool {
+        func unsupported(_ pivot: PivotTable) -> Bool {
+            !pivot.hasResultAxes || workbook.pivotCache(pivot.cacheID)?.source.isExternalModel != false
+        }
+        let reference: FormulaReference
+        switch node {
+        case .reference(let name, let address):
+            reference = FormulaReference(sheet: name, range: CellRange(address))
+        case .range(let name, let start, let end):
+            reference = FormulaReference(sheet: name, range: CellRange(start: start, end: end))
+        default:
+            return workbook.pivotTables.isEmpty || workbook.pivotTables.contains(where: unsupported)
+        }
+        let index = reference.sheet.flatMap { sheetIndicesByName[$0.lowercased()] } ?? sheetIndex
+        guard let pivot = pivot(at: reference, sheetIndex: index) else {
+            return workbook.sheets[index].origins != nil || workbook.unsupportedFeatures.preserved.contains(.dataModel)
+        }
+        return unsupported(pivot)
+    }
+
+    private func pivot(at reference: FormulaReference, sheetIndex: Int) -> PivotTable? {
+        workbook.pivotTables.last {
+            $0.sheetID == workbook.sheets[sheetIndex].id && $0.location.intersects(reference.range)
+        }
+    }
+
+    func pivotValue(at reference: FormulaReference, name: String, criteria: [(String, CellValue)]) -> CellValue {
+        guard let index = resolveSheetIndex(reference.sheet),
+              let pivot = pivot(at: reference, sheetIndex: index), let cache = workbook.pivotCache(pivot.cacheID),
+              let cell = pivot.resultAddress(name: name, criteria: criteria, cache: cache) else { return .error(.referenceError) }
+        let result = value(at: cell, sheetIndex: index)
+        return result.isEmpty ? .number(0) : result
+    }
+
     private func resolveSheetIndex(_ name: String?) -> Int? {
         guard let name else { return workbook.sheets.indices.contains(activeSheetIndex) ? activeSheetIndex : nil }
         return sheetIndicesByName[name.lowercased()]
@@ -815,14 +887,6 @@ public final class CalculationEngine: FormulaContext {
         if let dirty, !dirty.contains(CalculationMemo.Place(sheet: sheetIndex, address: address)) {
             return .scalar(workbook.sheets[sheetIndex].cells[address]?.value ?? .empty)
         }
-        if let saved = savedResult(sheetIndex: sheetIndex, address: address, formula: formula) {
-            results[key] = saved
-            return saved
-        }
-        if let kept = keptApproximation(sheetIndex: sheetIndex, address: address, formula: formula) {
-            results[key] = kept
-            return kept
-        }
         guard !evaluating.contains(key) else {
             metCycle = true
             // Iterating, a formula met again inside its own cycle answers with
@@ -833,6 +897,15 @@ public final class CalculationEngine: FormulaContext {
         evaluating.insert(key)
         defer { evaluating.remove(key) }
 
+        if let saved = savedResult(sheetIndex: sheetIndex, address: address, formula: formula) {
+            usedSavedResult = true
+            results[key] = saved
+            return saved
+        }
+        if let kept = keptApproximation(sheetIndex: sheetIndex, address: address, formula: formula) {
+            results[key] = kept
+            return kept
+        }
         let previousSheet = activeSheetIndex
         activeSheetIndex = sheetIndex
         let result = evaluate(body: formula, sheetIndex: sheetIndex, at: address)
@@ -849,13 +922,40 @@ public final class CalculationEngine: FormulaContext {
     /// better than `#NAME?`, which is what evaluating it gives.
     private func savedResult(sheetIndex: Int, address: CellAddress, formula: String) -> FormulaValue? {
         let sheet = workbook.sheets[sheetIndex]
-        guard let cell = sheet.cells[address], !cell.value.isEmpty, cell.value != .error(.nameError) else { return nil }
-        // A formula Tables cannot read, such as a link into another workbook,
-        // keeps its result just as one calling an unknown function does.
+        guard let cell = sheet.cells[address] else { return nil }
+        let hasValue = !cell.value.isEmpty && cell.value != .error(.nameError)
+        let node: FormulaNode
         switch parsed(formula) {
-        case .failure: break
-        case .success(let node): guard callsUnknownFunction(formula, node) else { return nil }
+        case .success(let parsedNode):
+            guard callsUnknownFunction(formula, parsedNode, sheetIndex: sheetIndex) else { return nil }
+            node = parsedNode
+        case .failure:
+            let text = "=" + formula
+            let characters = text.contains("]") ? Array(text) : []
+            node = .union(FormulaReferenceScanner.references(in: text).compactMap { reference in
+                if !characters.isEmpty && characters[reference.range.lowerBound - 1] == "]" { return nil }
+                return .range(sheet: reference.sheetName, start: reference.cells.start, end: reference.cells.end)
+            })
         }
+        // Native Numbers formulas may rely on the last stock price or exchange rate Numbers fetched.
+        if sheet.origins == nil {
+            let key = Key.cell(sheet: sheetIndex, address: address)
+            guard hasValue, cell.savedResultInputs != Cell.invalidatedInputs else {
+                inputFingerprints[key] = .some(Cell.invalidatedInputs)
+                return nil
+            }
+            var hasher = Hasher()
+            hasher.combine(formula)
+            if hashInputs(node, sheetIndex: sheetIndex, address: address, into: &hasher) {
+                let signature = hasher.finalize()
+                if let recorded = cell.savedResultInputs, recorded != Cell.unverifiedInputs, recorded != signature {
+                    inputFingerprints[key] = .some(Cell.invalidatedInputs)
+                    return nil
+                }
+                inputFingerprints[key] = .some(signature)
+            }
+        }
+        guard hasValue else { return nil }
         let block: CellRange?
         if let extent = cell.arrayExtent {
             block = CellRange(start: address, end: CellAddress(row: address.row + extent.rows - 1,
@@ -872,6 +972,27 @@ public final class CalculationEngine: FormulaContext {
         })
     }
 
+    private func hashInputs(_ node: FormulaNode, sheetIndex: Int, address: CellAddress, into hasher: inout Hasher) -> Bool {
+        var inputs = CalculationMemo.Dependencies()
+        guard collect(node, sheet: sheetIndex, address: address, bound: [], depth: 0,
+                      forSavedResult: true, into: &inputs) else { return false }
+        for definition in inputs.definitions { hasher.combine(definition) }
+        for input in inputs.cells {
+            hasher.combine(value(at: input.address, sheetIndex: input.sheet))
+        }
+        for (index, range) in inputs.ranges {
+            let sheet = workbook.sheets[index]
+            hasher.combine(range)
+            for position in sheet.storedAddresses(in: range).sorted() {
+                let input = value(at: position, sheetIndex: index)
+                guard !input.isEmpty else { continue }
+                hasher.combine(position)
+                hasher.combine(input)
+            }
+        }
+        return true
+    }
+
     /// Fingerprints to store on cells once this pass is written back: the
     /// inputs a kept result stands for, or nil where it was recalculated.
     private var inputFingerprints: [Key: Int?] = [:]
@@ -881,14 +1002,20 @@ public final class CalculationEngine: FormulaContext {
     private func keptApproximation(sheetIndex: Int, address: CellAddress, formula: String) -> FormulaValue? {
         let key = Key.cell(sheet: sheetIndex, address: address)
         guard let cell = workbook.sheets[sheetIndex].cells[address], let recorded = cell.savedResultInputs,
-              case .success(let node) = parsed(formula) else { return nil }
-        // Fingerprint everything the approximated calls read.
+              recorded != Cell.invalidatedInputs, case .success(let node) = parsed(formula),
+              !callsUnknownFunction(formula, node, sheetIndex: sheetIndex) else { return nil }
+        let calls = FormulaFunctions.approximatedCalls(in: node)
+        guard !calls.isEmpty else {
+            inputFingerprints[key] = .some(nil)
+            return nil
+        }
         let previousSheet = activeSheetIndex
         activeSheetIndex = sheetIndex
         let evaluator = FormulaEvaluator(context: self, currentAddress: address)
         var hasher = Hasher()
         hasher.combine(formula)
-        for arguments in FormulaFunctions.approximatedCalls(in: node) {
+        _ = hashInputs(node, sheetIndex: sheetIndex, address: address, into: &hasher)
+        for arguments in calls {
             for argument in arguments { hasher.combine(evaluator.evaluate(argument)) }
         }
         activeSheetIndex = previousSheet
@@ -908,24 +1035,27 @@ public final class CalculationEngine: FormulaContext {
         })
     }
 
-    private var unknownCallCache: [String: Bool] = [:]
+    private var unknownCallCache: [Int: [String: Bool]] = [:]
 
-    private func callsUnknownFunction(_ formula: String, _ node: FormulaNode) -> Bool {
-        if let known = unknownCallCache[formula] { return known }
+    private func callsUnknownFunction(_ formula: String, _ node: FormulaNode, sheetIndex: Int) -> Bool {
+        if let known = unknownCallCache[sheetIndex]?[formula] { return known }
         let names = Set(workbook.definedNames.map { $0.name.lowercased() })
-        let found = Self.unknownCalls(in: node, bound: [], definedNames: names)
-        unknownCallCache[formula] = found
+        let found = unknownCalls(in: node, bound: [], definedNames: names, sheetIndex: sheetIndex)
+        unknownCallCache[sheetIndex, default: [:]][formula] = found
         return found
     }
 
     /// Whether anything in `node` calls a name that is neither a built-in
     /// function, a defined name, nor a LET or LAMBDA name in reach.
-    private static func unknownCalls(in node: FormulaNode, bound: Set<String>, definedNames: Set<String>) -> Bool {
+    private func unknownCalls(in node: FormulaNode, bound: Set<String>, definedNames: Set<String>, sheetIndex: Int) -> Bool {
         func visit(_ child: FormulaNode, _ bound: Set<String>) -> Bool {
-            unknownCalls(in: child, bound: bound, definedNames: definedNames)
+            unknownCalls(in: child, bound: bound, definedNames: definedNames, sheetIndex: sheetIndex)
         }
         switch node {
         case .call(let name, let arguments):
+            if name == "GETPIVOTDATA", arguments.count >= 2, needsSavedPivotResult(arguments[1], sheetIndex: sheetIndex) {
+                return true
+            }
             let lowered = name.lowercased()
             if !FormulaFunctions.isKnown(name), !bound.contains(lowered), !definedNames.contains(lowered) {
                 return true
@@ -978,7 +1108,15 @@ public final class CalculationEngine: FormulaContext {
         if let cached = parseCache[body] { return cached }
         let outcome: Result<FormulaNode, FormulaParseFailure>
         do {
-            outcome = .success(try FormulaParser.parse(body))
+            let external = ExternalFormula(body)
+            for ref in external?.references ?? [] {
+                guard let name = ref.sheetName, let values = externalValues[name.lowercased()],
+                      ref.cells.cellCount <= values.count else { throw FormulaParseFailure(message: "Missing linked cells") }
+                var complete = true
+                ref.cells.forEachAddress { if values[$0] == nil { complete = false } }
+                if !complete { throw FormulaParseFailure(message: "Missing linked cells") }
+            }
+            outcome = .success(try FormulaParser.parse(external?.body ?? body))
         } catch let error as FormulaParseError {
             outcome = .failure(FormulaParseFailure(message: error.message))
         } catch let error as FormulaLexError {

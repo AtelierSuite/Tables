@@ -43,6 +43,8 @@ public struct FormulaPlan: Sendable {
             xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray">
             """
         xml += "<metadataTypes count=\"\(types.count)\">\(types.joined())</metadataTypes>"
+        xml += values?.metadataStrings ?? ""
+        xml += values?.mdxMetadata ?? ""
         xml += (values?.futureMetadata ?? []).joined()
         if dynamicArrays, let dynamicType {
             xml += dynamicArrayFuture

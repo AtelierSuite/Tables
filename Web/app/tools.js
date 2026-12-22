@@ -1,6 +1,7 @@
 // The tools that work on a sheet's data from a form under the toolbar.
 
 import { t } from "./i18n.js";
+import { drawChart } from "./charts.js";
 import { dismissSheet } from "../design/sheets.js";
 import { columnName } from "./metrics.js";
 
@@ -251,6 +252,7 @@ const FILTER_CONDITIONS = [
   ["thisMonth", "ThisMonth"], ["lastMonth", "LastMonth"], ["nextMonth", "NextMonth"], ["thisQuarter", "ThisQuarter"], ["lastQuarter", "LastQuarter"],
   ["nextQuarter", "NextQuarter"], ["thisYear", "ThisYear"], ["lastYear", "LastYear"], ["nextYear", "NextYear"], ["yearToDate", "YearToDate"],
 ];
+const PAIR_CONDITIONS = FILTER_CONDITIONS.slice(0, 10);
 const VALUE_CONDITIONS = new Set(FILTER_CONDITIONS.slice(0, 12).map(([id]) => id));
 
 /** The condition the panel offers for one the file holds: Excel writes "contains" as an equality with wildcards. */
@@ -279,10 +281,13 @@ export function selectAllState(total, on) {
 }
 
 export async function showFilter(app) {
-  if (!app.engine.layout?.filter) await app.engine.call("toggleFilter");
-  const box = app.engine.layout?.filter?.range;
-  if (!box) return;
   let info = await app.engine.call("filterInfo", {});
+  if (!info) {
+    await app.engine.call("toggleFilter");
+    info = await app.engine.call("filterInfo", {});
+  }
+  const box = info?.range;
+  if (!box) return;
   const columns = [];
   for (let column = box[1]; column <= box[3]; column += 1) columns.push([column, t("Sort.ColumnName", columnName(column))]);
   const { backdrop, form, close, field } = openSheet(app, {
@@ -291,9 +296,15 @@ export async function showFilter(app) {
       <div class="app__tool-stack">
         <div class="ds-form">
           ${html.row(t("Filter.Column"), html.popup("column", t("Filter.Column"), columns, info.column))}
-          ${html.row(t("Filter.Condition.Kind"), html.popup("kind", t("Filter.Condition"), [["", t("Filter.Values")], ...FILTER_CONDITIONS.map(([id, key]) => [id, t(`Filter.Condition.${key}`)])]))}
+          ${html.row(t("Filter.Condition.Kind"), html.popup("kind", t("Filter.Condition"), [["", t("Filter.Values")], ...(info.valuesOnly ? [] : FILTER_CONDITIONS).map(([id, key]) => [id, t(`Filter.Condition.${key}`)])]))}
           <span class="ds-form__label" data-value-row>${escapeHTML(t("Filter.Condition.Value"))}</span>
           <span class="ds-form__control" data-value-row>${html.input("value", t("Filter.Condition.Value"))}</span>
+          <span class="ds-form__label" data-join>${escapeHTML(t("Filter.Condition.Join"))}</span>
+          <span class="ds-form__control" data-join>${html.popup("join", t("Filter.Condition.Join"), ["Single", "And", "Or"].map(id => [id, t(`Filter.Condition.${id}`)]))}</span>
+          <span class="ds-form__label" data-second>${escapeHTML(t("Filter.Condition.Kind"))}</span>
+          <span class="ds-form__control" data-second>${html.popup("secondKind", t("Filter.Condition.Kind"), PAIR_CONDITIONS.map(([id, key]) => [id, t(`Filter.Condition.${key}`)]))}</span>
+          <span class="ds-form__label" data-second>${escapeHTML(t("Filter.Condition.Value"))}</span>
+          <span class="ds-form__control" data-second>${html.input("secondValue", t("Filter.Condition.Value"))}</span>
         </div>
         <div class="app__tool-stack" data-values>
           ${html.input("search", t("Filter.Search"), "", `type="search" placeholder="${escapeHTML(t("Filter.Search"))}"`)}
@@ -326,6 +337,16 @@ export async function showFilter(app) {
   const drawKind = () => {
     const kind = field("kind").value;
     valuesPart.hidden = kind !== "";
+    const canCombine = PAIR_CONDITIONS.some(([id]) => id === kind);
+    const paired = canCombine && field("join").value !== "Single";
+    for (const part of backdrop.querySelectorAll("[data-join]")) part.hidden = !canCombine;
+    for (const part of backdrop.querySelectorAll("[data-second]")) part.hidden = !paired;
+    field("secondValue").required = paired;
+    field("value").required = VALUE_CONDITIONS.has(kind);
+    for (const name of ["value", "secondValue"]) {
+      field(name).disabled = !field(name).required;
+      field(name).pattern = ".*\\S.*";
+    }
     for (const part of backdrop.querySelectorAll("[data-value-row]")) part.hidden = !VALUE_CONDITIONS.has(kind);
   };
   const load = () => {
@@ -336,6 +357,10 @@ export async function showFilter(app) {
     field("kind").value = condition?.kind ?? "";
     if (field("kind").value !== (condition?.kind ?? "")) field("kind").value = "";
     field("value").value = condition?.value ?? "";
+    const second = shownCondition(info.second);
+    field("join").value = info.second ? (info.matchesBoth ? "And" : "Or") : "Single";
+    field("secondKind").value = second.kind;
+    field("secondValue").value = second.value;
     field("search").value = "";
     drawKind();
     drawValues();
@@ -347,6 +372,7 @@ export async function showFilter(app) {
     load();
   });
   field("kind").addEventListener("change", drawKind);
+  field("join").addEventListener("change", drawKind);
   field("search").addEventListener("input", drawValues);
   field("all").addEventListener("change", () => {
     checked = new Set(field("all").checked ? info.values : []);
@@ -372,7 +398,14 @@ export async function showFilter(app) {
   backdrop.querySelector("[data-clear]").addEventListener("click", () => apply({}));
   form.addEventListener("submit", () => {
     const kind = field("kind").value;
-    if (kind) return apply({ condition: kind, value: field("value").value });
+    if (kind) {
+      const args = { condition: kind, value: field("value").value };
+      if (field("secondValue").required) {
+        args.second = { condition: field("secondKind").value, value: field("secondValue").value };
+        args.matchesBoth = field("join").value === "And";
+      }
+      return apply(args);
+    }
     const everything = checked.size === info.values.length && (blanks || !info.hasBlanks) && !info.more;
     return apply(everything ? {} : { values: [...checked], blanks: blanks && info.hasBlanks });
   });
@@ -398,7 +431,7 @@ export async function showValidation(app) {
   const group = (title, body) => `<fieldset class="ds-group-box"><legend class="ds-group-box__title">${escapeHTML(title)}</legend><div class="ds-form">${body}</div></fieldset>`;
   const { backdrop, form, close, field } = openSheet(app, {
     title: t("DataValidation.Title"),
-    body: `
+    body: info.listsOnly ? `<div class="ds-form">${html.row(t("DataValidation.Source"), html.input("value1", t("DataValidation.Source"), rule.value1))}</div><p class="ds-caption">${escapeHTML(t("DataValidation.Menu.Footer"))}</p>` : `
       <div class="app__tool-stack">
         <div class="ds-form">
           ${html.row(t("DataValidation.Allow"), html.popup("kind", t("DataValidation.Allow"), VALIDATION_KINDS.map(([id, key]) => [id, t(`DataValidation.Kind.${key}`)]), rule.kind))}
@@ -430,6 +463,11 @@ export async function showValidation(app) {
       ${html.button(t("Common.Cancel"), "data-close")}
       ${html.primary(t("DataValidation.Done"))}`,
   });
+  if (info.listsOnly) {
+    backdrop.querySelector("[data-clear]")?.addEventListener("click", () => app.engine.call("clearValidation").then(close, fail(app)));
+    form.addEventListener("submit", () => app.engine.call("setValidation", { kind: "list", value1: field("value1").value }).then(close, fail(app)));
+    return;
+  }
   const show = (part, visible) => {
     for (const element of backdrop.querySelectorAll(`[data-part="${part}"]`)) element.hidden = !visible;
   };
@@ -608,6 +646,8 @@ function keepName(name) {
 
 /** The comment on the active cell: a note to edit, a conversation to reply to, or a new one of either. */
 export async function showComment(app, { note = true } = {}) {
+  const allowsNotes = !!app.engine.info?.allowsNotes;
+  if (!allowsNotes) note = false;
   const info = await app.engine.call("commentInfo");
   const cell = app.engine.state?.name ?? "";
   const area = (name, placeholder, value = "") =>
@@ -617,7 +657,7 @@ export async function showComment(app, { note = true } = {}) {
   let body, buttons;
   if (!info) {
     body = `
-      <div class="ds-form">${html.row(t("Comment.Kind"), html.popup("kind", t("Comment.Kind"), [["note", t("Comment.Kind.Note")], ["thread", t("Comment.Kind.Thread")]], note ? "note" : "thread"))}</div>
+      ${allowsNotes ? html.row(t("Comment.Kind"), html.popup("kind", t("Comment.Kind"), [["note", t("Comment.Kind.Note")], ["thread", t("Comment.Kind.Thread")]], note ? "note" : "thread")) : ""}
       ${area("text", t(note ? "Comment.NewNote.Placeholder" : "Comment.NewThread.Placeholder"))}
       ${author}`;
     buttons = `${cancel}${html.primary(t("Comment.Post"))}`;
@@ -634,7 +674,7 @@ export async function showComment(app, { note = true } = {}) {
       ${info.resolved ? `<p class="ds-caption app__tool-status">${escapeHTML(t("Comment.Resolved.Footer"))}</p>` : `${area("text", t("Comment.Reply.Placeholder"))}${author}`}`;
     buttons = `
       ${html.button(t("Comment.Delete"), "data-delete", "ds-button--danger")}
-      ${html.button(t(info.resolved ? "Comment.Reopen" : "Comment.Resolve"), "data-resolve")}
+      ${allowsNotes ? html.button(t(info.resolved ? "Comment.Reopen" : "Comment.Resolve"), "data-resolve") : ""}
       ${cancel}${info.resolved ? "" : html.primary(t("Comment.Reply"))}`;
   }
   const { backdrop, form, close, field } = openSheet(app, {
@@ -657,7 +697,7 @@ export async function showComment(app, { note = true } = {}) {
     if (!text) return;
     const name = field("author")?.value.trim() ?? "";
     if (field("author")) keepName(name);
-    const call = !info ? app.engine.call("addComment", { text, note: field("kind").value === "note", author: name })
+    const call = !info ? app.engine.call("addComment", { text, note: field("kind")?.value === "note", author: name })
       : info.note ? app.engine.call("updateNote", { text }) : app.engine.call("replyComment", { text, author: name });
     call.then(close, fail(app));
   });
@@ -886,9 +926,11 @@ export async function showPivotTable(app) {
       <div class="app__tool-stack">
         <fieldset class="ds-group-box"><legend class="ds-group-box__title">${escapeHTML(t("Pivot.Fields"))}</legend>
           <div class="ds-form">${pivot.fields.map((entry, index) => html.row(entry.name,
-            `${html.popup(`area${index}`, entry.name, areas, entry.area)} ${html.button("Σ", `data-add="${index}" title="${escapeHTML(t("Pivot.AddValue"))}" aria-label="${escapeHTML(t("Pivot.AddValue"))}"`)}`)).join("")}</div>
+            `${html.popup(`area${index}`, entry.name, entry.formula ? areas.slice(0, 1) : areas, entry.area)} ${html.button("Σ", `data-add="${index}" title="${escapeHTML(t("Pivot.AddValue"))}" aria-label="${escapeHTML(t("Pivot.AddValue"))}"`)}`)).join("")}</div>
         </fieldset>
         <fieldset class="ds-group-box"><legend class="ds-group-box__title">${escapeHTML(t("Pivot.Area.Values"))}</legend>
+          ${html.check("valuesOnRows", t("Pivot.ValuesOnRows"), pivot.valuesOnRows)}
+          <div class="ds-form" data-position></div>
           <div class="ds-form" data-values></div>
         </fieldset>
         ${pivot.fields.map((entry, index) => (entry.items.length ? `
@@ -914,9 +956,36 @@ export async function showPivotTable(app) {
     buttons: `${html.button(t("Pivot.Refresh"), "data-refresh")}${html.button(t("Common.Cancel"), "data-close")}${html.primary(t("Common.OK"))}`,
   });
   const list = form.querySelector("[data-values]");
+  const placed = (area) => pivot.fields.map((_, index) => index).filter((index) => field(`area${index}`).value === area);
+  // Fields keep the order they had in their area, with new ones after them.
+  const ordered = (area) => {
+    const now = placed(area);
+    const before = (pivot[area] ?? []).filter((index) => pivot.fields[index]?.area === area);
+    return [...before.filter((index) => now.includes(index)), ...now.filter((index) => !before.includes(index))];
+  };
+  const drawPosition = (reset = false) => {
+    const onRows = field("valuesOnRows").checked;
+    const names = ordered(onRows ? "rows" : "columns").map((index) => pivot.fields[index].name);
+    const current = field("valuesPosition");
+    const last = current && current.selectedIndex === current.options.length - 1;
+    const position = reset || last ? names.length : current ? Number(current.value) : pivot.valuesPosition ?? names.length;
+    const options = Array.from({ length: names.length + 1 }, (_, i) => {
+      const order = [...names];
+      order.splice(i, 0, t("Pivot.Area.Values"));
+      return [String(i), order.join(" → ")];
+    });
+    const container = form.querySelector("[data-position]");
+    container.hidden = !names.length || values.length < (onRows ? 1 : 2);
+    container.innerHTML = html.row(t("Pivot.ValuesPosition"),
+      html.popup("valuesPosition", t("Pivot.ValuesPosition"), options, String(Math.min(position, names.length))));
+  };
+  form.addEventListener("change", ({ target }) => {
+    if (target.name === "valuesOnRows" || target.name.startsWith("area")) drawPosition(target.name === "valuesOnRows");
+  });
   const drawValues = () => {
+    drawPosition();
     list.innerHTML = values.length ? values.map((value, index) => html.row(pivot.fields[value.field].name,
-      `${html.popup(`kind${index}`, t("Pivot.Summarize"), [...new Set([...(value.aggregation ? [] : [""]), ...kinds, value.aggregation])].map((kind) => [kind, kind ? kindLabel(kind) : t("NumberFormat.Preset.Automatic")]), value.aggregation)}
+      `${pivot.fields[value.field].formula ? escapeHTML(pivot.fields[value.field].formula) : html.popup(`kind${index}`, t("Pivot.Summarize"), [...new Set([...(value.aggregation ? [] : [""]), ...kinds, value.aggregation])].map((kind) => [kind, kind ? kindLabel(kind) : t("NumberFormat.Preset.Automatic")]), value.aggregation)}
        ${html.popup(`share${index}`, t("Pivot.ShowAs"), shares, value.share)}
        ${html.button("−", `data-remove="${index}" title="${escapeHTML(t("Pivot.RemoveValue"))}" aria-label="${escapeHTML(t("Pivot.RemoveValue"))}"`)}`)).join("")
       : `<p class="ds-sheet__message">${escapeHTML(t("Pivot.Values.Empty"))}</p>`;
@@ -937,15 +1006,8 @@ export async function showPivotTable(app) {
   });
   form.addEventListener("submit", () => {
     keepValues();
-    const placed = (area) => pivot.fields.map((_, index) => index).filter((index) => field(`area${index}`).value === area);
     const unchecked = (name) => [...form.querySelectorAll(`[name="${name}"]:not(:checked)`)].map((box) => Number(box.value));
     const checked = (name) => [...form.querySelectorAll(`[name="${name}"]:checked`)].map((box) => Number(box.value));
-    // Fields keep the order they had in their area, with new ones after them.
-    const ordered = (area) => {
-      const now = placed(area);
-      const before = (pivot[area] ?? []).filter((index) => pivot.fields[index]?.area === area);
-      return [...before.filter((index) => now.includes(index)), ...now.filter((index) => !before.includes(index))];
-    };
     const hidden = {};
     pivot.fields.forEach((entry, index) => {
       if (entry.items.length && field(`area${index}`).value === entry.area) hidden[index] = unchecked(`item${index}`);
@@ -955,6 +1017,7 @@ export async function showPivotTable(app) {
     app.engine.call("pivotApply", {
       id: pivot.id, rows: ordered("rows"), columns: ordered("columns"), filters: ordered("filters"),
       values: values.map((value) => ({ field: value.field, from: value.from ?? null, aggregation: value.aggregation || null, share: value.share || null })),
+      valuesOnRows: field("valuesOnRows").checked, valuesPosition: Number(field("valuesPosition").value),
       rowTotals: field("rowTotals").checked, columnTotals: field("columnTotals").checked, hidden, slicers,
       newSlicers: checked("newSlicer"),
     }).then(close, fail(app));
@@ -1208,5 +1271,72 @@ export async function showChart(app, id) {
     const args = { chart: id, kind: field("kind").value, grouping: field("grouping").value, legend: field("legend").value };
     if (field("title").value !== chart.title) args.title = field("title").value;
     app.engine.call("updateChart", args).then(close, fail(app));
+  });
+}
+
+export async function showNumbersChart(app) {
+  const { charts } = await app.engine.call("numbersCharts");
+  if (!charts.length) return;
+  const { field, form, close } = openSheet(app, {
+    title: t("Chart.Menu.Edit"),
+    body: `
+      <div class="ds-form">
+        ${html.row(t("Panel.Chart.Title"), html.popup("chart", t("Panel.Chart.Title"), charts.map((item, index) => [item.id, `${index + 1}. ${item.title}`])))}
+      </div>
+      <canvas width="720" height="396" style="width:100%;height:auto"></canvas>
+      <div class="ds-form">
+        ${html.row(t("Chart.Section.Title"), html.input("title", t("Chart.Section.Title")))}
+        ${html.row("", html.check("legend", t("Chart.Legend")))}
+        ${html.row(t("Object.AltText"), html.input("alt", t("Object.AltText")))}
+      </div>`,
+    buttons: html.button(t("Common.Cancel"), "data-close") + html.primary(t("DataValidation.Done")),
+  });
+  const canvas = form.querySelector("canvas");
+  const selected = () => charts[field("chart").selectedIndex];
+  const layout = document.createElement("div");
+  layout.className = "ds-form";
+  canvas.after(layout);
+  const dimensions = () => Array.from(layout.querySelectorAll("input"));
+  function render() {
+    const plot = selected().preview;
+    canvas.hidden = !plot;
+    if (!plot) return;
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(2, 0, 0, 2, 0, 0);
+    canvas.setAttribute("aria-label", field("alt").value || field("title").value);
+    drawChart(ctx, { ...plot, title: field("title").value, legend: field("legend").checked ? "b" : "" }, 360, 198, {
+      paper: "#fff", text: "#222", secondary: "#555", grid: "#ddd", emptyText: t("Chart.Empty"),
+    });
+  }
+  function load() {
+    const item = selected();
+    field("title").value = item.title;
+    field("alt").value = item.alt;
+    field("legend").checked = item.legend;
+    layout.innerHTML = (item.frame ? (item.canResize ? ["x", "y", "width", "height"] : ["x", "y"]) : []).map(key => {
+      const label = t("Chart.Frame." + key[0].toUpperCase() + key.slice(1));
+      return html.row(label, html.input(key, label, String(item.frame[key]), 'type="number" step="any" required'));
+    }).join("");
+    for (const input of dimensions()) input.disabled = !item.editable;
+    for (const name of ["title", "legend", "alt"]) field(name).disabled = !item.editable;
+    form.querySelector('[type="submit"]').disabled = !item.editable;
+    render();
+  }
+  field("chart").addEventListener("change", load);
+  form.addEventListener("input", event => {
+    if (event.target === field("chart")) return;
+    const item = selected();
+    field("chart").disabled = field("title").value !== item.title || field("alt").value !== item.alt ||
+      field("legend").checked !== item.legend || dimensions().some(input => input.valueAsNumber !== item.frame[input.name]);
+    form.querySelector('[type="submit"]').disabled = !item.editable || dimensions().some(input =>
+      !Number.isFinite(input.valueAsNumber) || (["width", "height"].includes(input.name) && input.valueAsNumber <= 0));
+    render();
+  });
+  load();
+  form.addEventListener("submit", () => {
+    const args = { chart: selected().id, title: field("title").value, legend: field("legend").checked, alt: field("alt").value };
+    if (!form.reportValidity()) return;
+    if (selected().frame) args.frame = Object.fromEntries(dimensions().map(input => [input.name, input.valueAsNumber]));
+    app.engine.call("updateNumbersChart", args).then(close, fail(app));
   });
 }

@@ -83,7 +83,7 @@ final class CommentViewController: NSViewController, NSTextViewDelegate, NSTextF
             trackingMode: .selectOne, target: self, action: #selector(pickKind(_:))
         )
         picker.selectedSegment = kind == .thread ? 0 : 1
-        stack.addArrangedSubview(picker)
+        if document?.state.isNumbersDocument != true { stack.addArrangedSubview(picker) }
         let (scroll, text) = textArea(height: 80)
         draft = text
         text.setAccessibilityIdentifier("comment.draft")
@@ -134,10 +134,12 @@ final class CommentViewController: NSViewController, NSTextViewDelegate, NSTextF
             reply.setAccessibilityIdentifier("comment.reply")
             buttons.addArrangedSubview(reply)
         }
-        buttons.addArrangedSubview(NSButton(
-            title: String(localized: thread.isResolved ? "Comment.Reopen" : "Comment.Resolve"),
-            target: self, action: #selector(toggleResolved(_:))
-        ))
+        if document?.state.isNumbersDocument != true {
+            buttons.addArrangedSubview(NSButton(
+                title: String(localized: thread.isResolved ? "Comment.Reopen" : "Comment.Resolve"),
+                target: self, action: #selector(toggleResolved(_:))
+            ))
+        }
         stack.addArrangedSubview(buttons)
     }
 

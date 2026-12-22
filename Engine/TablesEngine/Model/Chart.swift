@@ -64,9 +64,12 @@ public struct Chart: Identifiable, Hashable, Sendable {
     public var bubbleScale = 100
     /// Whether a bubble's value is its width rather than its area.
     public var bubbleSizeIsWidth = false
-    /// The line a stock chart draws from each day's low to its high.
-    public var hasHighLowLines = false
-    /// The bars a stock chart draws from open to close. `nil` when it has none.
+    public var dropLines: ChartGuideLine?
+    public var highLowLines: ChartGuideLine?
+    public var hasHighLowLines: Bool {
+        get { highLowLines != nil }
+        set { highLowLines = newValue ? (highLowLines ?? ChartGuideLine()) : nil }
+    }
     public var upDownBars: ChartUpDownBars?
     /// The file draws the chart in 3-D. It is drawn here as its 2-D
     /// equivalent, and saved as the 3-D chart it was.
@@ -186,8 +189,33 @@ public enum ChartRadarStyle: String, CaseIterable, Hashable, Sendable {
     case filled
 }
 
-/// A stock chart's open-to-close bars. The file's defaults are a white bar
-/// for a day that closed up and a black one for a day that closed down.
+public struct ChartGuideLine: Hashable, Sendable {
+    public enum Dash: String, Hashable, Sendable {
+        case solid, dot, dash, dashDot, lgDash, lgDashDot, lgDashDotDot, sysDash, sysDot, sysDashDot, sysDashDotDot
+
+        var pattern: [Double] {
+            switch self {
+            case .solid: return []
+            case .dot: return [1, 3]
+            case .dash: return [4, 3]
+            case .dashDot: return [4, 3, 1, 3]
+            case .lgDash: return [8, 3]
+            case .lgDashDot: return [8, 3, 1, 3]
+            case .lgDashDotDot: return [8, 3, 1, 3, 1, 3]
+            case .sysDash: return [3, 1]
+            case .sysDot: return [1, 1]
+            case .sysDashDot: return [3, 1, 1, 1]
+            case .sysDashDotDot: return [3, 1, 1, 1, 1, 1]
+            }
+        }
+    }
+
+    public var dash: Dash = .solid
+    public var colorHex: String?
+    public var width: Double?
+    public var isHidden = false
+}
+
 public struct ChartUpDownBars: Hashable, Sendable {
     /// The space between bars, as a percentage of a bar's width.
     public var gapWidth = 150

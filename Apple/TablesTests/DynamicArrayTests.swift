@@ -177,9 +177,127 @@ struct SavedResultTests {
         sheet[CellAddress(a1: "A3")!] = Cell(formula: "NOSUCHTHING(1)")
         var workbook = Workbook(sheets: [sheet])
         workbook.recalculate()
+        #expect(workbook.unsupportedFeatures.preserved.contains(.unreadFormulas))
         #expect(cell(workbook, "A1").value == .number(42))
         #expect(cell(workbook, "A2").value == .number(43))
         #expect(cell(workbook, "A3").value == .error(.nameError))
+    }
+
+    @Test("An unsupported formula retains its saved result only until an input changes")
+    func staleSavedResult() throws {
+        var data = Worksheet(name: "Input")
+        let a = CellAddress(a1: "A1")!
+        let b = CellAddress(a1: "B1")!
+        let c = CellAddress(a1: "C1")!
+        data[a] = Cell(value: .number(5))
+        var output = Worksheet(name: "Output")
+        output[a] = Cell(value: .number(25), formula: "ADDIN(Input!A1:A9)")
+        output[b] = Cell(value: .number(26), formula: "A1+1")
+        output[c] = Cell(value: .number(8), formula: "IF(Input!A1>0,ADDIN(Input!A1),42)")
+        let initial = Workbook(sheets: [data, output])
+        var book = try XLSXReader.workbook(from: XLSXWriter.data(from: initial))
+        book.renameSheet(book.sheets[0].id, to: "Source")
+        book.sheets[0][b] = Cell(value: .number(99))
+        book.recalculate()
+        #expect(book.sheets[1][b].value == .number(26))
+        book.sheets[0][CellAddress(a1: "A6")!] = Cell(value: .number(7))
+        book.recalculate()
+        #expect(book.sheets[1][a].value == .error(.nameError))
+        #expect(book.sheets[1][b].value == .error(.nameError))
+        #expect(book.sheets[1][c].value == .number(8))
+        book.sheets[0][a].value = .number(-1)
+        book.recalculate()
+        #expect(book.sheets[1][c].value == .number(42))
+        book.sheets[0][a].value = .number(1)
+        book.recalculate()
+        #expect(book.sheets[1][c].value == .error(.nameError))
+        let saved = try XLSXReader.workbook(from: XLSXWriter.data(from: book))
+        #expect(saved.sheets[1][a].value == .error(.nameError))
+        #expect(saved.sheets[1][a].formula == "ADDIN(Source!A1:A9)")
+    }
+
+    @Test("Unparsed cached formulas track quoted ranges and ignore addresses inside strings")
+    func scannedInputs() throws {
+        var source = Worksheet(name: "Q 1")
+        let a = CellAddress(a1: "A1")!
+        let b = CellAddress(a1: "B1")!
+        let formula = #"ADDIN('Q 1'!$A$1:$A$3,"B1""#
+        source[a] = Cell(value: .number(7))
+        var output = Worksheet(name: "Output")
+        output[a] = Cell(value: .number(14), formula: formula)
+        let initial = Workbook(sheets: [source, output])
+        var book = try XLSXReader.workbook(from: XLSXWriter.data(from: initial))
+        book.sheets[1][b] = Cell(value: .number(9))
+        book.sheets[1][CellAddress(a1: "A2")!] = Cell(value: .number(3))
+        book.recalculate()
+        #expect(book.sheets[1][a].value == .number(14))
+        book.sheets[0][CellAddress(a1: "A2")!] = Cell(value: .number(3))
+        book.recalculate()
+        #expect(book.sheets[1][a].value == .error(.nameError))
+        let again = try XLSXReader.workbook(from: XLSXWriter.data(from: book))
+        #expect(again.sheets[1][a].formula == formula)
+        #expect(again.sheets[1][a].value == .error(.nameError))
+    }
+
+    @Test("A dynamic range in an unsupported call tracks the cells between its endpoints")
+    func dynamicRangeInputs() {
+        var sheet = Worksheet(name: "Data")
+        let result = CellAddress(a1: "B1")!
+        sheet[result] = Cell(value: .number(15), formula: "ADDIN(A1:OFFSET(A1,2,0))")
+        var book = Workbook(sheets: [sheet])
+        book.recalculate()
+        book.sheets[0][CellAddress(a1: "A4")!] = Cell(value: .number(4))
+        book.recalculate()
+        #expect(book.sheets[0][result].value == .number(15))
+        book.sheets[0][CellAddress(a1: "A2")!] = Cell(value: .number(5))
+        book.recalculate()
+        #expect(book.sheets[0][result].value == .error(.nameError))
+    }
+
+    @Test("Unsupported calls track nested named ranges, indirect inputs and named constants")
+    func namedSavedInputs() throws {
+        var sheet = Worksheet(name: "Data")
+        let results = (0..<3).map { CellAddress(row: $0, column: 1) }
+        for (address, formula) in zip(results, ["ADDIN(SeriesData)", "ADDIN(Rate)", "ADDIN(SelectedValue)"]) {
+            sheet[address] = Cell(value: .number(15), formula: formula)
+        }
+        var book = Workbook(sheets: [sheet])
+        book.definedNames = [
+            DefinedName(name: "SeriesData", formula: "WindowData", scope: nil),
+            DefinedName(name: "WindowData", formula: "A1:OFFSET(A1,2,0)", scope: nil),
+            DefinedName(name: "Rate", formula: "2", scope: nil),
+            DefinedName(name: "SelectedValue", formula: #"INDIRECT("A2")"#, scope: sheet.id),
+        ]
+        book = try XLSXReader.workbook(from: XLSXWriter.data(from: book))
+        book.sheets[0][CellAddress(a1: "A4")!] = Cell(value: .number(4))
+        book.recalculate()
+        #expect(results.map { book.sheets[0][$0].value } == [.number(15), .number(15), .number(15)])
+        book.sheets[0][CellAddress(a1: "A2")!] = Cell(value: .number(5))
+        book.recalculate()
+        #expect(results.map { book.sheets[0][$0].value } == [.error(.nameError), .number(15), .error(.nameError)])
+        let rate = try #require(book.definedNames.firstIndex { $0.name == "Rate" })
+        book.definedNames[rate].formula = "3"
+        book.recalculate()
+        #expect(book.sheets[0][results[1]].value == .error(.nameError))
+        let saved = try XLSXReader.workbook(from: XLSXWriter.data(from: book))
+        #expect(results.allSatisfy { saved.sheets[0][$0].value == .error(.nameError) })
+    }
+
+    @Test("Dynamic inputs and cycles in unknown calls are bounded")
+    func dynamicSavedResults() {
+        var sheet = Worksheet(name: "Data")
+        let a = CellAddress(a1: "A1")!
+        let b = CellAddress(a1: "B1")!
+        let c = CellAddress(a1: "C1")!
+        sheet[a] = Cell(value: .number(5))
+        sheet[b] = Cell(value: .number(10), formula: #"ADDIN(INDIRECT("A1"))"#)
+        sheet[c] = Cell(value: .number(11), formula: "ADDIN(C1)")
+        var book = Workbook(sheets: [sheet])
+        book.recalculate()
+        #expect(book.sheets[0][b].value == .number(10))
+        book.sheets[0][a].value = .number(6)
+        book.recalculate()
+        #expect(book.sheets[0][b].value == .error(.nameError))
     }
 
     @Test("A saved spill stays where it was")

@@ -918,6 +918,7 @@ export class GridView extends EventTarget {
       if (this.onCanvas) ctx.rect(screen.x - 4, screen.y - 4, screen.width + 8, screen.height + 8);
       else ctx.rect(screen.x, screen.y, screen.width, screen.height);
       ctx.clip();
+      this.drawFilterButtons(ctx, pane);
       if (!this.unfocused) this.drawSelection(ctx, pane);
       if (!this.onCanvas) this.drawCharts(ctx, pane);
       ctx.restore();
@@ -975,6 +976,44 @@ export class GridView extends EventTarget {
       if (guide.vertical) ctx.fillRect(guide.at - left - 0.5, guide.start - top, 1, guide.end - guide.start);
       else ctx.fillRect(guide.start - left, guide.at - top - 0.5, guide.end - guide.start, 1);
     }
+  }
+
+  drawFilterButtons(ctx, pane) {
+    for (const filter of this.metrics.layout.filters ?? []) {
+      const row = filter.range[0];
+      const active = new Set(filter.active);
+      for (const column of filter.buttons) {
+        const button = this.metrics.filterButton(pane, row, column, this.zoom);
+        if (!button) continue;
+        const { x, y, size } = button;
+        if (x + size < pane.screen.x || x > pane.screen.x + pane.screen.width ||
+            y + size < pane.screen.y || y > pane.screen.y + pane.screen.height) continue;
+        ctx.fillStyle = active.has(column) ? this.palette.accent : this.palette.paper;
+        ctx.fillRect(x, y, size, size);
+        ctx.strokeStyle = this.palette.grid;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x, y, size, size);
+        ctx.fillStyle = active.has(column) ? "#fff" : this.palette.text;
+        ctx.beginPath();
+        ctx.moveTo(x + size * 0.25, y + size * 0.38);
+        ctx.lineTo(x + size * 0.75, y + size * 0.38);
+        ctx.lineTo(x + size * 0.5, y + size * 0.65);
+        ctx.fill();
+      }
+    }
+  }
+
+  filterHit(point) {
+    if (!this.metrics.layout.filters?.length) return null;
+    const pane = paneAt(this.panes(), point);
+    if (!pane) return null;
+    const sheet = this.toSheet(point.x, point.y);
+    const row = this.metrics.rowAt(sheet.y), column = this.metrics.columnAt(sheet.x);
+    if (!this.metrics.layout.filters.some((f) => f.range[0] === row && f.buttons.includes(column))) return null;
+    const button = this.metrics.filterButton(pane, row, column, this.zoom);
+    if (!button || point.x < button.x || point.x > button.x + button.size ||
+        point.y < button.y || point.y > button.y + button.size) return null;
+    return { kind: "filter", row, column };
   }
 
   /** Selection fills and outlines for one pane, in that pane's coordinates. */
@@ -1331,9 +1370,11 @@ export class GridView extends EventTarget {
     let spoken = "";
     const header = document.createElement("div");
     header.setAttribute("role", "row");
-    for (const name of found.names) {
+    header.setAttribute("aria-rowindex", 1);
+    for (const [offset, name] of found.names.entries()) {
       const cell = document.createElement("div");
       cell.setAttribute("role", "columnheader");
+      cell.setAttribute("aria-colindex", found.columns[offset] + 2);
       cell.textContent = name;
       header.append(cell);
     }
@@ -1341,32 +1382,35 @@ export class GridView extends EventTarget {
     for (const entry of found.rows) {
       const line = document.createElement("div");
       line.setAttribute("role", "row");
-      line.setAttribute("aria-rowindex", entry.row + 1);
+      line.setAttribute("aria-rowindex", entry.row + 2);
       const number = document.createElement("div");
       number.setAttribute("role", "rowheader");
+      number.setAttribute("aria-colindex", 1);
       number.textContent = entry.row + 1;
       line.append(number);
       entry.texts.forEach((text, offset) => {
-        const at = found.column + offset;
+        const at = found.columns[offset];
         const cell = document.createElement("div");
         cell.setAttribute("role", "gridcell");
-        cell.setAttribute("aria-colindex", at + 1);
+        cell.setAttribute("aria-colindex", at + 2);
         const selected = entry.row >= Math.min(activeRow, endRow) && entry.row <= Math.max(activeRow, endRow)
           && at >= Math.min(activeColumn, endColumn) && at <= Math.max(activeColumn, endColumn);
         cell.setAttribute("aria-selected", selected);
         const label = describe(`${found.names[offset]}${entry.row + 1}`, text);
-        cell.setAttribute("aria-label", label);
+        const formula = entry.formulas[offset];
+        const description = formula ? `${label}, ${this.t("Grid.Cell.Accessibility.Formula", formula)}` : label;
+        cell.setAttribute("aria-label", description);
         cell.textContent = text;
         if (entry.row === row && at === column) {
           cell.id = "grid-active-cell";
-          spoken = found.formula ? `${label}, ${this.t("Grid.Cell.Accessibility.Formula", found.formula)}` : label;
+          spoken = description;
         }
         line.append(cell);
       });
       lines.push(line);
     }
-    this.aria.setAttribute("aria-rowcount", this.metrics?.layout.rows ?? -1);
-    this.aria.setAttribute("aria-colcount", this.metrics?.layout.columns ?? -1);
+    this.aria.setAttribute("aria-rowcount", this.metrics ? this.metrics.layout.rows + 1 : -1);
+    this.aria.setAttribute("aria-colcount", this.metrics ? this.metrics.layout.columns + 1 : -1);
     this.aria.replaceChildren(...lines);
     if (spoken && !this.editing) {
       this.editor.ariaLabel = spoken;
@@ -1635,6 +1679,8 @@ export class GridView extends EventTarget {
     if (this.metrics.layout.chart) return { kind: "none" };
     const chart = this.chartAt(point);
     if (chart) return chart;
+    const filter = this.filterHit(point);
+    if (filter) return filter;
     if (!this.unfocused && this.fillHandleHit(point)) return { kind: "fillHandle" };
     const carried = this.unfocused ? null : this.selectionEdgeHit(point);
     if (carried) return carried;
@@ -1659,6 +1705,7 @@ export class GridView extends EventTarget {
       case "fillHandle": return "crosshair";
       case "selectionEdge": return "move";
       case "chart": return hit.corner ? "nwse-resize" : hit.id === this.selectedChart ? "move" : "default";
+      case "filter": return "pointer";
       case "cell": return "cell";
       case "otherTable": return "cell";
       case "tableName": return this.canLayOutTables ? "text" : "default";
@@ -1686,6 +1733,12 @@ export class GridView extends EventTarget {
     if (hit.kind !== "chart") this.selectChart(null);
 
     switch (hit.kind) {
+      case "filter":
+        event.preventDefault();
+        await this.commitIfEditing();
+        await this.engine.call("select", { row: hit.row, column: hit.column });
+        this.options.filterColumn?.();
+        break;
       case "corner":
         event.preventDefault();
         await this.commitIfEditing();

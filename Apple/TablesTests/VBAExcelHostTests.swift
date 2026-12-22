@@ -185,6 +185,33 @@ struct VBAExcelHostTests {
         #expect(cell(result, 0, "A1").value == .text("via code name"))
     }
 
+    @Test("Range fills follow relative references and remove duplicates using range-relative columns")
+    func fillsAndDuplicates() throws {
+        let (book, _) = try run("""
+        Sub Main()
+            Range("B1") = "Name": Range("C1") = "Value"
+            Range("B2") = "Pear": Range("C2") = 2
+            Range("B3") = "pear": Range("C3") = 2
+            Range("B4") = "Pear": Range("C4") = 5
+            Range("B1:C4").RemoveDuplicates Columns:=Array(1, 2), Header:=xlYes
+            Range("D2").Formula = "=C2*2"
+            Range("D2:D3").FillDown
+            Range("E2") = 2: Range("E3") = 4
+            Range("E2:E3").AutoFill Destination:=Range("E2:E5"), Type:=xlFillDefault
+            Range("E5:G5").FillRight
+            Range("F2:F5").FillUp
+            Range("E6") = 9: Range("C6:E6").FillLeft
+        End Sub
+        """)
+        #expect(cell(book, 0, "C3").value == .number(5))
+        #expect(cell(book, 0, "B4").value == .empty)
+        #expect(cell(book, 0, "D3").formula == "C3*2")
+        #expect(cell(book, 0, "D3").value == .number(10))
+        #expect(cell(book, 0, "F2").value == .number(8))
+        #expect(cell(book, 0, "G5").value == .number(8))
+        #expect(cell(book, 0, "C6").value == .number(9))
+    }
+
     @Test("Copy, clear, find, sort and whole-row insertion")
     func operations() throws {
         let (sorted, output) = try run("""
@@ -225,6 +252,19 @@ struct VBAExcelHostTests {
         #expect(printed == [" 16  9 ", " 3 ", " 1 ", " 30  1 ", " 1004 "])
     }
 
+    @Test("Application delegates worksheet functions including multi-criteria aggregates")
+    func applicationFunctions() throws {
+        let (_, printed) = try run("""
+        Sub Main()
+            Range("A1:A4").Value = 5
+            Range("A4").Value = 1
+            Debug.Print Application.SumIfs(Range("A1:A4"), Range("A1:A4"), ">2")
+            Debug.Print Application.Median(1, 8, 4)
+        End Sub
+        """)
+        #expect(printed == [" 15 ", " 4 "])
+    }
+
     @Test("Selection and ActiveCell follow Select and Activate")
     func selection() throws {
         let host = VBAExcelHost(workbook: workbook(), name: "Book1.xlsm")
@@ -243,9 +283,77 @@ struct VBAExcelHostTests {
         #expect(host.finishedWorkbook.sheets[1][CellAddress(a1: "C3")!].value == .number(1))
     }
 
+    @Test("AutoFilter combines columns and restores manually hidden rows when cleared")
+    func autoFilter() throws {
+        let (book, _) = try run("""
+        Sub Main()
+            Range("B1").Value = "Name"
+            Range("C1").Value = "Score"
+            Range("B2:B4").Value = "Red"
+            Range("B5").Value = "Blue"
+            Range("C2").Value = 10
+            Range("C3").Value = 20
+            Range("C4").Value = 30
+            Range("C5").Value = 20
+            Rows(2).Hidden = True
+            Range("B1").AutoFilter Field:=2, Criteria1:=">=20", Operator:=xlAnd, Criteria2:="<30"
+            Range("B1:C5").AutoFilter 1, Array("Red", "Green"), xlFilterValues
+        End Sub
+        """)
+        #expect(book.sheets[0].hiddenRows == [1, 3, 4])
+        #expect(book.sheets[0].autoFilter?.columns.count == 2)
+        let reopened = try XLSXReader.workbook(from: XLSXWriter.data(from: book))
+        #expect(reopened.sheets[0].autoFilter?.columns == book.sheets[0].autoFilter?.columns)
+        #expect(reopened.sheets[0].hiddenRows == [1, 3, 4])
+        let (cleared, _) = try run("""
+        Sub Main()
+            If ActiveSheet.FilterMode Then ActiveSheet.ShowAllData
+        End Sub
+        """, on: book)
+        #expect(cleared.sheets[0].hiddenRows == [1])
+        #expect(cleared.sheets[0].autoFilter?.isFiltering == false)
+        let (removed, _) = try run("""
+        Sub Main()
+            If ActiveSheet.AutoFilterMode Then ActiveSheet.AutoFilterMode = False
+        End Sub
+        """, on: cleared)
+        #expect(removed.sheets[0].autoFilter == nil)
+    }
+
+    @Test("AutoFilter toggles, ranks, matches wildcards and clears individual fields")
+    func filterCriteria() throws {
+        let (book, _) = try run("""
+        Sub Main()
+            Range("A2").Value = 20
+            Range("A3").Value = 40
+            Range("A4").Value = 10
+            Range("B2").Value = "Apple"
+            Range("B3").Value = "Blue"
+            Range("A1:B4").AutoFilter
+            Range("A1:B4").AutoFilter 1, "2", xlTop10Items
+            Range("A1:B4").AutoFilter Field:=2, Criteria1:="A*", VisibleDropDown:=False
+        End Sub
+        """)
+        #expect(book.sheets[0].hiddenRows == [2, 3])
+        #expect(book.sheets[0].autoFilter?.hiddenButtons == [1])
+        let (ranked, _) = try run("""
+        Sub Main()
+            Range("A1:B4").AutoFilter 2
+        End Sub
+        """, on: book)
+        #expect(ranked.sheets[0].hiddenRows == [3])
+        let (removed, _) = try run("""
+        Sub Main()
+            Range("A1:B4").AutoFilter
+        End Sub
+        """, on: ranked)
+        #expect(removed.sheets[0].autoFilter == nil)
+        #expect(removed.sheets[0].hiddenRows.isEmpty)
+    }
+
     @Test("Unsupported members fail with a clear error rather than doing the wrong thing")
     func unsupported() throws {
-        #expect(throws: VBAError.self) { _ = try run("Sub Main()\nRange(\"A1:B2\").AutoFilter\nEnd Sub") }
+        #expect(throws: VBAError.self) { _ = try run("Sub Main()\nRange(\"A1:B2\").AutoFilter Field:=3\nEnd Sub") }
         #expect(throws: VBAError.self) { _ = try run("Sub Main()\nRange(\"A1:B2\").Delete\nEnd Sub") }
         #expect(throws: VBAError.self) { _ = try run("Sub Main()\nApplication.OnTime Now, \"X\"\nEnd Sub") }
     }

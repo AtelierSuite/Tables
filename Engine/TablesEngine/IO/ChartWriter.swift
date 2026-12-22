@@ -145,6 +145,26 @@ public enum ChartWriter {
         let grouping = isOwn ? chart.grouping : .standard
         let labels = dataLabels(chart.dataLabels, kind: kind)
 
+        func guide(_ name: String, _ style: ChartGuideLine?) -> String {
+            guard let style else { return "" }
+            if style == ChartGuideLine() { return "<c:\(name)/>" }
+            let width = style.width.map { " w=\"\(Int((min(1584, max(0, $0)) * emusPerPoint).rounded()))\"" } ?? ""
+            let fill = style.isHidden ? "<a:noFill/>" : style.colorHex.map(solidFill) ?? ""
+            let dash = style.dash == .solid ? "" : "<a:prstDash val=\"\(style.dash.rawValue)\"/>"
+            return "<c:\(name)><c:spPr><a:ln\(width)>" + fill + dash + "</a:ln></c:spPr></c:\(name)>"
+        }
+        func verticalElements() -> String {
+            var xml = guide("hiLowLines", chart.highLowLines)
+            if let bars = chart.upDownBars {
+                // `CT_UpDownBars`: gapWidth, upBars, downBars.
+                xml += "<c:upDownBars><c:gapWidth val=\"\(bars.gapWidth)\"/>"
+                xml += "<c:upBars>" + (bars.upColorHex.map { "<c:spPr>" + solidFill($0) + "</c:spPr>" } ?? "") + "</c:upBars>"
+                xml += "<c:downBars>" + (bars.downColorHex.map { "<c:spPr>" + solidFill($0) + "</c:spPr>" } ?? "")
+                xml += "</c:downBars></c:upDownBars>"
+            }
+            return xml
+        }
+
         switch kind {
         case .column, .bar:
             // `CT_BarChart`: barDir, grouping, varyColors, ser*, dLbls, gapWidth,
@@ -170,12 +190,16 @@ public enum ChartWriter {
             // `CT_LineChart`: grouping, varyColors, ser*, dLbls, …, marker,
             // smooth, axId+.
             var xml = "<c:lineChart><c:grouping val=\"\(grouping.rawValue)\"/>" + varyColors + seriesXML + labels
+            if isOwn {
+                xml += guide("dropLines", chart.dropLines)
+                if !chart.series.contains(where: { $0.plotKind == .stock }) { xml += verticalElements() }
+            }
             xml += "<c:marker val=\"1\"/>"
             return xml + axisIDs + "</c:lineChart>"
         case .area:
             // `CT_AreaChart`: grouping, varyColors, ser*, dLbls, dropLines, axId+.
             let xml = "<c:areaChart><c:grouping val=\"\(grouping.rawValue)\"/>" + varyColors + seriesXML + labels
-            return xml + axisIDs + "</c:areaChart>"
+            return xml + (isOwn ? guide("dropLines", chart.dropLines) : "") + axisIDs + "</c:areaChart>"
         case .pie:
             // `CT_PieChart`: varyColors, ser*, dLbls, firstSliceAng.
             var xml = "<c:pieChart>" + varyColors + seriesXML + labels
@@ -206,14 +230,7 @@ public enum ChartWriter {
             // `CT_StockChart`: ser{3,4}, dLbls, dropLines, hiLowLines,
             // upDownBars, axId+.
             var xml = "<c:stockChart>" + seriesXML + labels
-            if chart.hasHighLowLines { xml += "<c:hiLowLines/>" }
-            if let bars = chart.upDownBars {
-                // `CT_UpDownBars`: gapWidth, upBars, downBars.
-                xml += "<c:upDownBars><c:gapWidth val=\"\(bars.gapWidth)\"/>"
-                xml += "<c:upBars>" + (bars.upColorHex.map { "<c:spPr>" + solidFill($0) + "</c:spPr>" } ?? "") + "</c:upBars>"
-                xml += "<c:downBars>" + (bars.downColorHex.map { "<c:spPr>" + solidFill($0) + "</c:spPr>" } ?? "")
-                xml += "</c:downBars></c:upDownBars>"
-            }
+            xml += guide("dropLines", chart.dropLines) + verticalElements()
             return xml + axisIDs + "</c:stockChart>"
         }
     }

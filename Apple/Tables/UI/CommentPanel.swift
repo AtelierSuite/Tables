@@ -55,7 +55,7 @@ struct CommentPanel: View {
         Section {
             Picker("Comment.Kind", selection: $state.newCommentKind) {
                 Text("Comment.Kind.Thread").tag(CellComment.Kind.thread)
-                Text("Comment.Kind.Note").tag(CellComment.Kind.note)
+                if !state.isNumbersDocument { Text("Comment.Kind.Note").tag(CellComment.Kind.note) }
             }
             .pickerStyle(.segmented)
             TextField(
@@ -115,8 +115,10 @@ struct CommentPanel: View {
                     .disabled(draft.trimmed.isEmpty)
                     .accessibilityIdentifier("comment.reply")
                 }
-                Button(thread.isResolved ? "Comment.Reopen" : "Comment.Resolve") {
-                    state.setResolved(!thread.isResolved, at: address, in: &workbook)
+                if !state.isNumbersDocument {
+                    Button(thread.isResolved ? "Comment.Reopen" : "Comment.Resolve") {
+                        state.setResolved(!thread.isResolved, at: address, in: &workbook)
+                    }
                 }
             }
         }

@@ -84,7 +84,9 @@ private struct PreviewCanvas {
     private static let nameHeight = 22.0
 
     init(workbook: Workbook, source: NumbersSource) {
-        let firstSheet = source.archive[NumbersReader.documentIdentifier]?.message.messages(1).first?.uint(1)
+        let original = source.archive[NumbersReader.documentIdentifier]?.message.messages(1).first?.uint(1)
+        guard source.tables.values.contains(where: { $0.sheetIdentifier == original }),
+              let firstSheet = workbook.sheets.first.flatMap({ source.tables[$0.id]?.sheetIdentifier }) else { return }
         for sheet in workbook.sheets {
             guard let table = source.tables[sheet.id], table.sheetIdentifier == firstSheet else { continue }
             // A table with no place recorded goes below the one before it.

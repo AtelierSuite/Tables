@@ -49,7 +49,7 @@ public struct PivotLayout: Hashable, Sendable {
     public var firstDataColumn: Int
     public var rowItems: [PivotParts.AxisItem]
     public var columnItems: [PivotParts.AxisItem]
-    /// The value field each column of values is for.
+    /// The measure for each entry on the values axis.
     public var valueFields: [Int] = []
 
     public var rowCount: Int { cells.count }
@@ -134,12 +134,35 @@ extension PivotTable {
     /// What stops the PivotTable being worked out, if anything does.
     public func blocker(in cache: PivotCache) -> PivotRefreshError? {
         guard case .worksheet = cache.source else { return .externalSource }
-        if cache.fields.contains(where: \.isDerived) { return .unsupported(.calculatedFields) }
-        if rowFields.contains(Self.valuesField) { return .unsupported(.valuesOnRows) }
-        if dataFields.contains(where: { $0.showDataAs != nil && $0.share == nil }) { return .unsupported(.showValuesAs) }
+        if cache.fields.contains(where: \.isDerived) {
+            let axes = rowFields + columnFields + filters.map(\.field)
+            guard !axes.contains(where: { cache.fields.indices.contains($0) && cache.fields[$0].isDerived }),
+                  !dataFields.contains(where: { cache.fields.indices.contains($0.field)
+                      && cache.fields[$0.field].isDerived && $0.aggregation != .sum }),
+                  PivotCalculations(fields: cache.fields) != nil else { return .unsupported(.calculatedFields) }
+        }
+        if valuesOnRows, dataFields.isEmpty || rowFields.filter({ $0 == Self.valuesField }).count > 1 {
+            return .unsupported(.valuesOnRows)
+        }
         let placed = rowFields + columnFields
-        if placed.contains(where: { fields.indices.contains($0) && fields[$0].hasCustomSubtotals }) {
+        for data in dataFields where data.showDataAs != nil && data.showDataAs != "index" && data.share == nil {
+            guard data.needsBase, fields.indices.contains(data.baseField), placed.contains(data.baseField),
+                  data.showDataAs == "runTotal" || data.baseItem == 1_048_828 || data.baseItem == 1_048_829
+                    || fields[data.baseField].items.indices.contains(data.baseItem) else { return .unsupported(.showValuesAs) }
+        }
+        func custom(_ axis: [Int]) -> Set<PivotAggregation> {
+            let groups = axis.filter { fields.indices.contains($0) }.dropLast()
+            return Set(groups.flatMap { fields[$0].customSubtotals })
+        }
+        let rowFunctions = custom(rowFields), columnFunctions = custom(columnFields)
+        if !rowFunctions.isEmpty && !columnFunctions.isEmpty && rowFunctions.union(columnFunctions).count > 1 {
             return .unsupported(.customSubtotals)
+        }
+        for data in dataFields where data.showDataAs != nil && !data.needsBase {
+            if data.share != .ofRow && !rowFunctions.subtracting([data.aggregation]).isEmpty
+                || data.share != .ofColumn && !columnFunctions.subtracting([data.aggregation]).isEmpty {
+                return .unsupported(.customSubtotals)
+            }
         }
         return nil
     }
@@ -158,7 +181,10 @@ extension PivotTable {
     public func layout(from cache: PivotCache) -> PivotLayout {
         let rows = rowFields.filter { $0 >= 0 }, columns = columnFields.filter { $0 >= 0 }
         let n = rows.count, m = columns.count, valueCount = dataFields.count
-        let spread = Swift.max(valueCount, 1)
+        let valuesOnRows = self.valuesOnRows && valueCount > 0
+        let rowPosition = valuesOnRows ? min(valuesPosition, n) : n
+        let columnPosition = !valuesOnRows && valueCount > 1 ? min(valuesPosition, m) : m
+        let spread = valuesOnRows ? 1 : Swift.max(valueCount, 1)
         let grandCaption = grandTotalCaption ?? "Grand Total"
 
         // Each field's items, by the value they stand for.
@@ -180,6 +206,8 @@ extension PivotTable {
             var row: [Int]
             var column: [Int]
         }
+        let calculations = cache.fields.contains(where: \.isDerived) ? PivotCalculations(fields: cache.fields) : nil
+        var sums: [Key: [Double]] = [:]
         var totals: [Key: [PivotAccumulator]] = [:]
         var rowPaths: Set<[Int]> = [], columnPaths: Set<[Int]> = []
         records: for record in cache.records {
@@ -206,8 +234,20 @@ extension PivotTable {
                         cell[index].add(record[data.field])
                     }
                     totals[key] = cell
+                    if let calculations {
+                        var group = sums[key] ?? Array(repeating: 0.0, count: calculations.sources.count)
+                        for (offset, field) in calculations.sources.enumerated() where record.indices.contains(field) {
+                            group[offset] += record[field].number ?? 0
+                        }
+                        sums[key] = group
+                    }
                 }
             }
+        }
+        // Excel evaluates calculated fields on group sums, including subtotals and the grand total.
+        let calculated = calculations.map { plan in sums.mapValues { plan.evaluate(sums: $0) } } ?? [:]
+        func result(_ key: Key, _ index: Int, _ aggregation: PivotAggregation) -> PivotValue {
+            calculated[key]?[dataFields[index].field] ?? totals[key]?[index].result(aggregation) ?? .blank
         }
         func sorted(_ paths: Set<[Int]>) -> [[Int]] { paths.sorted { $0.lexicographicallyPrecedes($1) } }
         func shared(_ left: [Int], _ right: [Int]) -> Int {
@@ -223,6 +263,8 @@ extension PivotTable {
             .text(label(field, position).label + " " + suffix)
         }
 
+        let functions = Dictionary(uniqueKeysWithValues: PivotAggregation.allCases.map { ($0.subtotalKind, $0) })
+
         // MARK: Rows
 
         struct Line {
@@ -235,6 +277,10 @@ extension PivotTable {
         /// successor shares its column.
         var labelColumn: [Int] = []
         for depth in 0..<n {
+            guard depth != rowPosition else {
+                labelColumn.append((labelColumn.last ?? -1) + 2)
+                continue
+            }
             guard depth > 0 else {
                 labelColumn.append(0)
                 continue
@@ -242,12 +288,21 @@ extension PivotTable {
             let outer = fields[rows[depth - 1]]
             labelColumn.append(labelColumn[depth - 1] + (outer.isCompact && outer.isOutline ? 0 : 1))
         }
-        let labelColumns = n > 0 ? (labelColumn.last ?? 0) + 1 : (m > 0 ? 1 : 0)
+        let rowLabelCount = n > 0 ? (labelColumn.last ?? 0) + 1 : 0
+        let valuesColumn = rowPosition < n ? labelColumn[rowPosition] - 1 : rowLabelCount
+        let labelColumns = valuesOnRows ? max(rowLabelCount, valuesColumn + 1) : max(rowLabelCount, m > 0 ? 1 : 0)
 
         var lines: [Line] = []
         var pending: [(column: Int, value: PivotValue)] = []
         var previous: [Int] = []
-        func emitRows(_ paths: ArraySlice<[Int]>, depth: Int) {
+        func emitRows(_ paths: ArraySlice<[Int]>, depth: Int, measure: Int? = nil) {
+            if depth == rowPosition, measure == nil, !paths.isEmpty {
+                for (index, data) in dataFields.enumerated() {
+                    pending.append((valuesColumn, .text(data.name)))
+                    emitRows(paths, depth: depth, measure: index)
+                }
+                return
+            }
             var start = paths.startIndex
             while start < paths.endIndex {
                 var end = start
@@ -255,30 +310,36 @@ extension PivotTable {
                 let path = Array(paths[start][...depth])
                 let field = fields[rows[depth]]
                 let own = (column: labelColumn[depth], value: label(rows[depth], path[depth]))
+                var axis = path
+                if let measure { axis.insert(measure, at: rowPosition) }
                 func item() -> PivotParts.AxisItem {
-                    let repeated = Swift.min(shared(previous, path), path.count - 1)
-                    previous = path
-                    return PivotParts.AxisItem(repeated: repeated, indexes: Array(path[repeated...]))
+                    let repeated = Swift.min(shared(previous, axis), axis.count - 1)
+                    previous = axis
+                    return PivotParts.AxisItem(repeated: repeated, indexes: Array(axis[repeated...]), dataIndex: measure ?? 0)
                 }
-                func subtotal() {
-                    lines.append(Line(
-                        path: path, labels: [(labelColumn[depth], totalLabel(rows[depth], path[depth]))], hasValues: true,
-                        item: PivotParts.AxisItem(kind: "default", repeated: depth, indexes: [path[depth]])))
-                    previous = path
+                func subtotals() {
+                    for kind in field.subtotalKinds {
+                        let title = totalLabel(rows[depth], path[depth], suffix: functions[kind]?.label ?? "Total")
+                        lines.append(Line(
+                            path: path, labels: [(labelColumn[depth], title)], hasValues: true,
+                            item: PivotParts.AxisItem(kind: kind, repeated: axis.count - 1,
+                                                      indexes: [path[depth]], dataIndex: measure ?? 0)))
+                        previous = axis
+                    }
                 }
                 if depth == n - 1 {
                     lines.append(Line(path: path, labels: pending + [own], hasValues: true, item: item()))
                     pending = []
                 } else if field.isOutline {
-                    let onTop = field.hasDefaultSubtotal && field.subtotalOnTop
+                    let onTop = field.customSubtotals.isEmpty && field.hasDefaultSubtotal && field.subtotalOnTop
                     lines.append(Line(path: path, labels: pending + [own], hasValues: onTop, item: item()))
                     pending = []
-                    emitRows(paths[start..<end], depth: depth + 1)
-                    if field.hasDefaultSubtotal && !field.subtotalOnTop { subtotal() }
+                    emitRows(paths[start..<end], depth: depth + 1, measure: measure)
+                    if !onTop { subtotals() }
                 } else {
                     pending.append(own)
-                    emitRows(paths[start..<end], depth: depth + 1)
-                    if field.hasDefaultSubtotal { subtotal() }
+                    emitRows(paths[start..<end], depth: depth + 1, measure: measure)
+                    subtotals()
                 }
                 start = end
             }
@@ -288,13 +349,30 @@ extension PivotTable {
             emitRows(paths[...], depth: 0)
             if showsColumnGrandTotals {
                 lines.append(Line(
-                    path: [], labels: [(0, .text(grandCaption))], hasValues: true,
+                    path: [], labels: [(labelColumn[0], .text(grandCaption))], hasValues: true,
                     item: PivotParts.AxisItem(kind: "grand", indexes: [0])))
             }
         } else {
             let name = valueCount == 1 ? dataFields[0].name : "Total"
             lines.append(Line(
                 path: [], labels: labelColumns > 0 ? [(0, .text(name))] : [], hasValues: true, item: PivotParts.AxisItem()))
+        }
+
+        if valuesOnRows {
+            lines = lines.flatMap { line -> [Line] in
+                guard line.hasValues, line.path.count <= rowPosition else { return [line] }
+                return dataFields.enumerated().map { index, data in
+                    var expanded = line
+                    if index > 0 || n == 0 { expanded.labels = [] }
+                    expanded.labels.append((valuesColumn, .text(data.name)))
+                    expanded.item.dataIndex = index
+                    if line.item.kind == nil {
+                        if index == 0 { expanded.item.indexes.append(index) }
+                        else { expanded.item = PivotParts.AxisItem(repeated: line.path.count, indexes: [index], dataIndex: index) }
+                    }
+                    return expanded
+                }
+            }
         }
 
         // MARK: Columns
@@ -309,25 +387,36 @@ extension PivotTable {
         /// column field when there are any, and the value fields' names
         /// when there are several.
         let itemRow = m > 0 ? 1 : 0
-        let namesRow = itemRow + m
-        let headerRows = m > 0 ? 1 + m + (valueCount > 1 ? 1 : 0) : 1
+        let namesRow = itemRow + columnPosition
+        let headerRows = m > 0 ? 1 + m + (spread > 1 ? 1 : 0) : 1
         var entries: [Entry] = []
         var pendingHeaders: [(row: Int, value: PivotValue)] = []
         previous = []
-        func emitColumns(_ paths: ArraySlice<[Int]>, depth: Int) {
+        func emitColumns(_ paths: ArraySlice<[Int]>, depth: Int, measure: Int? = nil) {
+            if depth == columnPosition, measure == nil, !paths.isEmpty {
+                for (index, data) in dataFields.enumerated() {
+                    pendingHeaders.append((namesRow, .text(data.name)))
+                    emitColumns(paths, depth: depth, measure: index)
+                }
+                return
+            }
+            let row = itemRow + depth + (measure == nil ? 0 : 1)
             var start = paths.startIndex
             while start < paths.endIndex {
                 var end = start
                 while end < paths.endIndex, paths[end][depth] == paths[start][depth] { end += 1 }
                 let path = Array(paths[start][...depth])
-                let own = (row: itemRow + depth, value: label(columns[depth], path[depth]))
+                let own = (row: row, value: label(columns[depth], path[depth]))
+                var axis = path
+                if let measure { axis.insert(measure, at: columnPosition) }
+                let indexes = measure.map { $0..<($0 + 1) } ?? (0..<spread)
                 if depth == m - 1 {
-                    let repeated = Swift.min(shared(previous, path), path.count - 1)
-                    previous = path
-                    for index in 0..<spread {
-                        var headers = index == 0 ? pendingHeaders + [own] : []
-                        var item = PivotParts.AxisItem(repeated: repeated, indexes: Array(path[repeated...]))
-                        if valueCount > 1 {
+                    let repeated = Swift.min(shared(previous, axis), axis.count - 1)
+                    previous = axis
+                    for index in indexes {
+                        var headers = index == indexes.lowerBound ? pendingHeaders + [own] : []
+                        var item = PivotParts.AxisItem(repeated: repeated, indexes: Array(axis[repeated...]), dataIndex: index)
+                        if spread > 1, measure == nil {
                             headers.append((namesRow, .text(dataFields[index].name)))
                             item = index == 0
                                 ? PivotParts.AxisItem(repeated: repeated, indexes: Array(path[repeated...]) + [0])
@@ -338,18 +427,18 @@ extension PivotTable {
                     pendingHeaders = []
                 } else {
                     pendingHeaders.append(own)
-                    emitColumns(paths[start..<end], depth: depth + 1)
-                    if fields[columns[depth]].hasDefaultSubtotal {
-                        for index in 0..<spread {
-                            let header = valueCount > 1
-                                ? totalLabel(columns[depth], path[depth], suffix: dataFields[index].name)
-                                : totalLabel(columns[depth], path[depth])
+                    emitColumns(paths[start..<end], depth: depth + 1, measure: measure)
+                    for kind in fields[columns[depth]].subtotalKinds {
+                        for index in indexes {
+                            let suffix = spread > 1 ? dataFields[index].name : "Total"
+                            let title = functions[kind].map { $0.label + (spread > 1 ? " " + suffix : "") } ?? suffix
+                            let header = totalLabel(columns[depth], path[depth], suffix: title)
                             entries.append(Entry(
-                                path: path, dataIndex: index, headers: [(itemRow + depth, header)],
+                                path: path, dataIndex: index, headers: [(row, header)],
                                 item: PivotParts.AxisItem(
-                                    kind: "default", repeated: depth, indexes: [path[depth]], dataIndex: index)))
+                                    kind: kind, repeated: axis.count - 1, indexes: [path[depth]], dataIndex: index)))
                         }
-                        previous = path
+                        previous = axis
                     }
                 }
                 start = end
@@ -360,7 +449,7 @@ extension PivotTable {
             emitColumns(paths[...], depth: 0)
             if showsRowGrandTotals {
                 for index in 0..<spread {
-                    let header = valueCount > 1 ? "Total " + dataFields[index].name : grandCaption
+                    let header = spread > 1 ? "Total " + dataFields[index].name : grandCaption
                     entries.append(Entry(
                         path: [], dataIndex: index, headers: [(itemRow, .text(header))],
                         item: PivotParts.AxisItem(kind: "grand", indexes: [0], dataIndex: index)))
@@ -370,8 +459,8 @@ extension PivotTable {
             for index in 0..<spread {
                 entries.append(Entry(
                     path: [], dataIndex: index,
-                    headers: valueCount > 0 ? [(0, .text(dataFields[index].name))] : [],
-                    item: valueCount > 1 ? PivotParts.AxisItem(indexes: [index], dataIndex: index) : PivotParts.AxisItem()))
+                    headers: !valuesOnRows && valueCount > 0 ? [(0, .text(dataFields[index].name))] : [],
+                    item: spread > 1 ? PivotParts.AxisItem(indexes: [index], dataIndex: index) : PivotParts.AxisItem()))
             }
         }
 
@@ -381,7 +470,7 @@ extension PivotTable {
             repeating: [PivotValue](repeating: .blank, count: labelColumns + entries.count),
             count: headerRows + lines.count)
         if m > 0 {
-            if valueCount == 1, n > 0 { cells[0][0] = .text(dataFields[0].name) }
+            if !valuesOnRows, valueCount == 1, n > 0 { cells[0][0] = .text(dataFields[0].name) }
             if fields[columns[0]].isCompact {
                 if labelColumns < cells[0].count { cells[0][labelColumns] = .text(columnHeaderCaption ?? "Column Labels") }
             } else {
@@ -397,17 +486,83 @@ extension PivotTable {
             if isCompact, depth > 0, labelColumn[depth - 1] == labelColumn[depth] { continue }
             cells[headerRows - 1][labelColumn[depth]] = .text(isCompact ? rowHeaderCaption ?? "Row Labels" : field.name)
         }
+        if valuesOnRows { cells[headerRows - 1][valuesColumn] = .text("Values") }
         for (offset, entry) in entries.enumerated() {
             for header in entry.headers { cells[header.row][labelColumns + offset] = header.value }
+        }
+        struct ComparisonKey: Hashable {
+            var field: Int
+            var function: PivotAggregation
+            var group: Key
+        }
+        var running: [ComparisonKey: Double] = [:]
+        var neighbors: [Int: [Int: Int]] = [:]
+        for (index, data) in dataFields.enumerated() where data.needsBase && data.showDataAs != "runTotal" {
+            guard data.baseItem == 1_048_828 || data.baseItem == 1_048_829 else { continue }
+            let axis = rows.contains(data.baseField) ? rows : columns
+            guard let depth = axis.firstIndex(of: data.baseField) else { continue }
+            let paths = rows.contains(data.baseField) ? rowPaths : columnPaths
+            let items = Set(paths.map { $0[depth] }).sorted()
+            for (previous, next) in zip(items, items.dropFirst()) {
+                if data.baseItem == 1_048_828 { neighbors[index, default: [:]][next] = previous }
+                else { neighbors[index, default: [:]][previous] = next }
+            }
         }
         for (offset, line) in lines.enumerated() {
             let row = headerRows + offset
             for label in line.labels { cells[row][label.column] = label.value }
             guard line.hasValues, valueCount > 0 else { continue }
             for (column, entry) in entries.enumerated() {
-                guard let cell = totals[Key(row: line.path, column: entry.path)] else { continue }
-                let data = dataFields[entry.dataIndex]
-                let value = cell[entry.dataIndex].result(data.aggregation)
+                let dataIndex = valuesOnRows ? line.item.dataIndex : entry.dataIndex
+                let key = Key(row: line.path, column: entry.path)
+                let data = dataFields[dataIndex]
+                let function = line.item.kind.flatMap { functions[$0] }
+                let aggregation = function ?? functions[entry.item.kind ?? ""] ?? data.aggregation
+                let value = result(key, dataIndex, aggregation)
+                if data.needsBase {
+                    let onRows = rows.contains(data.baseField)
+                    let axis = onRows ? rows : columns
+                    var path = onRows ? line.path : entry.path
+                    guard let depth = axis.firstIndex(of: data.baseField), path.indices.contains(depth) else {
+                        if data.showDataAs == "runTotal" { cells[row][labelColumns + column] = value }
+                        continue
+                    }
+                    let current = path[depth]
+                    func replacing(_ item: Int) -> Key {
+                        path[depth] = item
+                        return onRows ? Key(row: path, column: entry.path) : Key(row: line.path, column: path)
+                    }
+                    if data.showDataAs == "runTotal" {
+                        let group = ComparisonKey(field: dataIndex, function: aggregation, group: replacing(-1))
+                        if let number = value.number { running[group, default: 0] += number }
+                        if case .error = value { cells[row][labelColumns + column] = value }
+                        else if let total = running[group] { cells[row][labelColumns + column] = .number(total) }
+                        continue
+                    }
+                    let item = neighbors[dataIndex]?[current] ?? data.baseItem
+                    guard let part = value.number, item != current || data.showDataAs == "percent",
+                          let base = result(replacing(item), dataIndex, aggregation).number else { continue }
+                    let result: PivotValue
+                    if data.showDataAs == "difference" { result = .number(part - base) }
+                    else if base == 0 { result = .error(CellError.divideByZero.rawValue) }
+                    else { result = .number((data.showDataAs == "percent" ? part : part - base) / base) }
+                    cells[row][labelColumns + column] = result
+                    continue
+                }
+                guard value != .blank else { continue }
+                if data.showDataAs == "index" {
+                    func total(_ row: [Int], _ column: [Int]) -> Double? {
+                        result(Key(row: row, column: column), dataIndex, data.aggregation).number
+                    }
+                    guard let part = value.number, let grand = total([], []),
+                          let rowTotal = total(line.path, []), let columnTotal = total([], entry.path) else {
+                        cells[row][labelColumns + column] = value
+                        continue
+                    }
+                    cells[row][labelColumns + column] = rowTotal == 0 || columnTotal == 0
+                        ? .error(CellError.divideByZero.rawValue) : .number((part / rowTotal) * (grand / columnTotal))
+                    continue
+                }
                 guard let share = data.share else {
                     cells[row][labelColumns + column] = value
                     continue
@@ -419,14 +574,14 @@ extension PivotTable {
                 case .ofColumn: whole = Key(row: [], column: entry.path)
                 }
                 guard let part = value.number,
-                      let total = totals[whole]?[entry.dataIndex].result(data.aggregation).number else { continue }
+                      let total = result(whole, dataIndex, aggregation).number else { continue }
                 cells[row][labelColumns + column] = total == 0 ? .error(CellError.divideByZero.rawValue) : .number(part / total)
             }
         }
         return PivotLayout(
-            cells: cells, firstHeaderRow: m == 0 && valueCount > 1 ? 0 : 1, firstDataRow: headerRows,
+            cells: cells, firstHeaderRow: m == 0 && spread > 1 ? 0 : 1, firstDataRow: headerRows,
             firstDataColumn: labelColumns, rowItems: lines.map(\.item), columnItems: entries.map(\.item),
-            valueFields: entries.map(\.dataIndex))
+            valueFields: valuesOnRows ? lines.map { $0.item.dataIndex } : entries.map(\.dataIndex))
     }
 }
 
@@ -466,17 +621,44 @@ extension Workbook {
         guard let pivot = pivotTable(id), let at = pivotCaches.firstIndex(where: { $0.cacheID == pivot.cacheID })
         else { throw PivotRefreshError.missing }
         var copy = self
-        for other in pivotTables where other.cacheID == pivot.cacheID {
-            if let blocker = other.blocker(in: pivotCaches[at]) { throw blocker }
-        }
-        try copy.readPivotSource(cacheAt: at)
-        for index in copy.pivotTables.indices where copy.pivotTables[index].cacheID == pivot.cacheID {
-            try copy.applySlicers(toPivotAt: index, cacheAt: at)
-            try copy.layOutPivotTable(at: index, rewritesFilters: copy.pivotTables[index].hasChangedLayout)
-        }
-        try copy.writePivotCacheParts(at: at)
+        try copy.refreshPivotCache(at: at)
         copy.recalculate()
         self = copy
+    }
+
+    mutating func refreshPivotCache(at: Int, linkedWorkbook: Workbook? = nil) throws {
+        let cacheID = pivotCaches[at].cacheID
+        for other in pivotTables where other.cacheID == cacheID {
+            if let blocker = other.blocker(in: pivotCaches[at]) { throw blocker }
+        }
+        try readPivotSource(cacheAt: at, linkedWorkbook: linkedWorkbook)
+        for index in pivotTables.indices where pivotTables[index].cacheID == cacheID {
+            try applySlicers(toPivotAt: index, cacheAt: at)
+            try layOutPivotTable(at: index, rewritesFilters: pivotTables[index].hasChangedLayout,
+                                linkedWorkbook: linkedWorkbook)
+        }
+        try writePivotCacheParts(at: at)
+    }
+
+    public mutating func refreshChangedPivotSources(from old: Workbook) throws {
+        var seen: Set<Int> = []
+        var firstError: Error?
+        for pivot in pivotTables where seen.insert(pivot.cacheID).inserted {
+            guard let cache = pivotCache(pivot.cacheID), let previous = old.pivotCache(pivot.cacheID),
+                  cache == previous, let source = pivotSourceRange(of: cache),
+                  let before = old[source.sheetID], let after = self[source.sheetID],
+                  pivotTables.filter({ $0.cacheID == pivot.cacheID }).allSatisfy({
+                      pivotRefreshBlocker(for: $0) == nil && self[$0.sheetID]?.isProtected == false
+                  }) else { continue }
+            let range = source.range
+            guard old.pivotSourceRange(of: previous)?.range != range
+                || after.storedAddresses(in: range).contains(where: { after[$0].value != before[$0].value })
+                || before.storedAddresses(in: range).contains(where: { after[$0].value != before[$0].value })
+            else { continue }
+            do { try refreshPivotTable(pivot.id) }
+            catch { firstError = firstError ?? error }
+        }
+        if let firstError { throw firstError }
     }
 
     /// Refreshes every PivotTable, a cache at a time. Nothing changes when
@@ -559,13 +741,15 @@ extension Workbook {
 
     /// Reads the source's rows into the cache, matching its columns to the
     /// cache's fields by their headings.
-    mutating func readPivotSource(cacheAt at: Int) throws {
+    mutating func readPivotSource(cacheAt at: Int, linkedWorkbook: Workbook? = nil) throws {
         let cache = pivotCaches[at]
         guard case .worksheet = cache.source else { throw PivotRefreshError.externalSource }
-        guard let source = pivotSourceRange(of: cache), let sheet = self[source.sheetID] else {
+        let input = linkedWorkbook ?? self
+        guard let source = input.pivotSourceRange(of: cache), let sheet = input[source.sheetID] else {
             throw PivotRefreshError.sourceNotFound
         }
         let range = source.range
+        if linkedWorkbook != nil, range.cellCount > 1_048_576 { throw Workbook.LinkError.unsupported }
         var headings: [String] = []
         for column in range.columnRange {
             let heading = sheet[CellAddress(row: range.start.row, column: column)].value.stringValue
@@ -579,7 +763,7 @@ extension Workbook {
         var taken: Set<Int> = []
         for heading in headings {
             let old = cache.fields.indices.first {
-                !taken.contains($0) && cache.fields[$0].name.caseInsensitiveCompare(heading) == .orderedSame
+                cache.fields[$0].isStored && !taken.contains($0) && cache.fields[$0].name.caseInsensitiveCompare(heading) == .orderedSame
             }
             if let old {
                 taken.insert(old)
@@ -590,6 +774,15 @@ extension Workbook {
                 fields.append(PivotCacheField(name: heading))
             }
             origin.append(old)
+        }
+        let sourceCount = fields.count
+        for index in cache.fields.indices where cache.fields[index].formula != nil {
+            fields.append(cache.fields[index])
+            headings.append(cache.fields[index].name)
+            origin.append(index)
+        }
+        if fields.count > sourceCount, PivotCalculations(fields: fields) == nil {
+            throw PivotRefreshError.unsupported(.calculatedFields)
         }
         var records: [[PivotValue]] = []
         if range.start.row < range.end.row {
@@ -606,7 +799,9 @@ extension Workbook {
                     }
                 }
                 // A row with nothing in it is not a record.
-                if record.contains(where: { $0 != .blank }) { records.append(record) }
+                if record.contains(where: { $0 != .blank }) {
+                    records.append(record + Array(repeating: .blank, count: fields.count - sourceCount))
+                }
             }
         }
         pivotCaches[at].fields = fields
@@ -634,15 +829,17 @@ extension Workbook {
         }
         let rows = pivot.rowFields.filter { $0 >= 0 }, columns = pivot.columnFields.filter { $0 >= 0 }
         func isCompact(_ field: Int) -> Bool { pivot.fields[field].isCompact && pivot.fields[field].isOutline }
+        let firstLabel = range.start.column + (pivot.rowFields.first == PivotTable.valuesField ? 1 : 0)
         if pivot.rowHeaderCaption == nil, let first = rows.first, isCompact(first) {
-            pivotTables[index].rowHeaderCaption = text(range.start.row + pivot.firstDataRow - 1, range.start.column)
+            pivotTables[index].rowHeaderCaption = text(range.start.row + pivot.firstDataRow - 1, firstLabel)
         }
         if pivot.columnHeaderCaption == nil, let first = columns.first, pivot.fields[first].isCompact {
             pivotTables[index].columnHeaderCaption = text(range.start.row, range.start.column + pivot.firstDataColumn)
         }
         if pivot.grandTotalCaption == nil {
             if !rows.isEmpty, pivot.showsColumnGrandTotals {
-                pivotTables[index].grandTotalCaption = text(range.end.row, range.start.column)
+                let count = pivot.valuesOnRows ? max(1, pivot.dataFields.count) : 1
+                pivotTables[index].grandTotalCaption = text(range.end.row - count + 1, firstLabel)
             } else if !columns.isEmpty, pivot.showsRowGrandTotals, pivot.dataFields.count <= 1 {
                 pivotTables[index].grandTotalCaption = text(range.start.row + pivot.firstHeaderRow, range.end.column)
             }
@@ -683,8 +880,16 @@ extension Workbook {
                 data.sort { value($1).isOrdered(before: value($0)) }
             }
             var tail = subtotals
-            if tail.isEmpty, pivot.fields[field].hasDefaultSubtotal { tail = [PivotItem(sharedIndex: nil, kind: "default")] }
+            if tail.isEmpty || !pivot.fields[field].customSubtotals.isEmpty {
+                tail = pivot.fields[field].subtotalKinds.map { PivotItem(sharedIndex: nil, kind: $0) }
+            }
             pivotTables[index].fields[field].items = data + tail
+            for (position, measure) in pivot.dataFields.enumerated()
+            where measure.needsBase && measure.baseField == field && measure.showDataAs != "runTotal"
+                && pivot.fields[field].items.indices.contains(measure.baseItem) {
+                let base = pivot.fields[field].items[measure.baseItem].sharedIndex
+                pivotTables[index].dataFields[position].baseItem = data.firstIndex { $0.sharedIndex == base } ?? -1
+            }
             if let filter = pivotTables[index].filters.firstIndex(where: { $0.field == field }) {
                 pivotTables[index].filters[filter].selectedItem = selectedShared.flatMap { shared in
                     data.firstIndex { $0.sharedIndex == shared }
@@ -725,10 +930,13 @@ extension Workbook {
     }
 
     /// Works one PivotTable out and puts it on its sheet and into its part.
-    mutating func layOutPivotTable(at index: Int, rewritesFilters: Bool, previous: PivotTable? = nil) throws {
+    mutating func layOutPivotTable(
+        at index: Int, rewritesFilters: Bool, previous: PivotTable? = nil, linkedWorkbook: Workbook? = nil
+    ) throws {
         guard let at = pivotCaches.firstIndex(where: { $0.cacheID == pivotTables[index].cacheID }),
               let sheetIndex = self.index(of: pivotTables[index].sheetID) else { throw PivotRefreshError.missing }
         pivotTables[index].normalizeAreas()
+        if let blocker = pivotTables[index].blocker(in: pivotCaches[at]) { throw blocker }
         syncPivotItems(cacheAt: at, pivotAt: index)
         let old = previous ?? pivotTables[index]
         var pivot = pivotTables[index]
@@ -744,6 +952,8 @@ extension Workbook {
             throw PivotRefreshError.noRoom
         }
         pivot.location = CellRange(start: origin, end: end)
+        pivot.rowItems = layout.rowItems
+        pivot.columnItems = layout.columnItems
         pivot.firstHeaderRow = layout.firstHeaderRow
         pivot.firstDataRow = layout.firstDataRow
         pivot.firstDataColumn = layout.firstDataColumn
@@ -752,10 +962,11 @@ extension Workbook {
         for (row, values) in layout.cells.enumerated() {
             for (column, value) in values.enumerated() {
                 let isData = row >= layout.firstDataRow && column >= layout.firstDataColumn
-                let field = column - layout.firstDataColumn
+                let field = pivot.valuesOnRows
+                    ? row - layout.firstDataRow : column - layout.firstDataColumn
                 let isShare = isData && layout.valueFields.indices.contains(field)
                     && pivot.dataFields.indices.contains(layout.valueFields[field])
-                    && pivot.dataFields[layout.valueFields[field]].share != nil
+                    && pivot.dataFields[layout.valueFields[field]].isPercentage
                 writes.append((CellAddress(row: origin.row + row, column: origin.column + column), value, isData, isShare))
             }
         }
@@ -793,7 +1004,7 @@ extension Workbook {
         let firstData = CellAddress(
             row: old.location.start.row + old.firstDataRow, column: old.location.start.column + old.firstDataColumn)
         let template = old.location.contains(firstData) ? sheet[firstData].style : nil
-        let dateFormat = pivotDateFormats(of: cache)
+        let dateFormat = (linkedWorkbook ?? self).pivotDateFormats(of: cache)
         for range in cleared {
             for address in sheet.storedAddresses(in: range) {
                 var cell = sheet[address]
@@ -860,13 +1071,14 @@ extension Workbook {
 }
 
 extension PivotTable {
-    /// Keeps the stand-in for the value fields where a layout needs it: last
-    /// among the column fields when there are several value fields, and
-    /// nowhere otherwise. Values placed on rows are left as they are.
     mutating func normalizeAreas() {
-        guard !rowFields.contains(Self.valuesField) else { return }
+        let position = valuesPosition
         columnFields.removeAll { $0 == Self.valuesField }
-        if dataFields.count > 1 { columnFields.append(Self.valuesField) }
+        if rowFields.contains(Self.valuesField) {
+            if dataFields.isEmpty { rowFields.removeAll { $0 == Self.valuesField } }
+            return
+        }
+        if dataFields.count > 1 { columnFields.insert(Self.valuesField, at: min(position, columnFields.count)) }
     }
 
     /// Follows the cache's fields to their new places. `origin` gives, for
@@ -889,6 +1101,7 @@ extension PivotTable {
             guard let field = moved[data.field] else { return nil }
             var data = data
             data.field = field
+            if data.needsBase { data.baseField = moved[data.baseField] ?? -1 }
             return data
         }
         // What the file's formats pointed at may have moved or gone.
@@ -922,10 +1135,15 @@ extension PivotTable {
     public mutating func place(field: Int, in area: PivotArea, at position: Int? = nil, cache: PivotCache? = nil) {
         guard fields.indices.contains(field) else { return }
         func slot(_ count: Int) -> Int { Swift.min(Swift.max(position ?? count, 0), count) }
+        func axisSlot(_ axis: [Int]) -> Int {
+            let index = slot(axis.filter { $0 >= 0 }.count)
+            return axis.firstIndex(of: Self.valuesField).map { $0 < index ? index + 1 : index } ?? index
+        }
         switch area {
         case .values:
             let isNumeric = cache.map { cache in
-                cache.records.contains { $0.indices.contains(field) && $0[field].number != nil }
+                if cache.fields.indices.contains(field), cache.fields[field].formula != nil { return true }
+                return cache.records.contains { $0.indices.contains(field) && $0[field].number != nil }
                     && !cache.records.contains { record in
                         guard record.indices.contains(field) else { return false }
                         if case .text = record[field] { return true }
@@ -938,12 +1156,10 @@ extension PivotTable {
                 at: slot(dataFields.count))
         case .rows:
             remove(field: field)
-            let real = rowFields.filter { $0 >= 0 }.count
-            rowFields.insert(field, at: slot(real))
+            rowFields.insert(field, at: axisSlot(rowFields))
         case .columns:
             remove(field: field)
-            let real = columnFields.filter { $0 >= 0 }.count
-            columnFields.insert(field, at: slot(real))
+            columnFields.insert(field, at: axisSlot(columnFields))
         case .filters:
             remove(field: field)
             filters.insert(PivotFilter(field: field), at: slot(filters.count))

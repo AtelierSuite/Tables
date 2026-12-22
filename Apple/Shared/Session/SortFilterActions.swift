@@ -5,7 +5,12 @@ import TablesEngine
 extension EditorState {
     /// Whether the document keeps a filter: a workbook does, delimited text
     /// and a Numbers document do not.
-    var allowsFiltering: Bool { !isNumbersDocument && !formatting.isEmpty }
+    var allowsFiltering: Bool {
+        guard !formatting.isEmpty else { return false }
+        guard isNumbersDocument else { return true }
+        guard let source = numbersSource, let id = activeSheetID ?? source.imported.sheets.first?.id else { return false }
+        return source.tables[id]?.allowsQuickFilters == true
+    }
 
     /// The range a sort or a new filter would take from the selection, and
     /// whether its first row is a header.
@@ -69,31 +74,34 @@ extension EditorState {
     func toggleAutoFilter(in workbook: inout Workbook) {
         guard allowsFiltering else { return }
         let index = activeIndex(in: workbook)
-        if workbook.sheets[index].autoFilter != nil {
-            workbook.sheets[index].setAutoFilter(on: nil)
+        let range = dataRange(in: workbook).range
+        if let table = numbersSource?.tables[workbook.sheets[index].id] {
+            table.toggleQuickFilter(in: &workbook.sheets[index])
+        } else {
+            workbook.sheets[index].toggleFilter(in: range)
+        }
+        if let active = workbook.sheets[index].filter(at: selectedAddress)?.range {
+            filterColumn = min(max(selectedAddress.column, active.start.column), active.end.column)
+        } else {
             filterColumn = nil
             if presentedPanel == .filter { presentedPanel = nil }
-        } else {
-            let range = dataRange(in: workbook).range
-            workbook.sheets[index].setAutoFilter(on: range)
-            filterColumn = min(max(selectedAddress.column, range.start.column), range.end.column)
         }
         finishFilterEdit(in: &workbook)
     }
 
     func setFilter(_ criterion: AutoFilter.Criterion?, forColumn column: Int, in workbook: inout Workbook) {
-        workbook.sheets[activeIndex(in: workbook)].setFilter(criterion, forColumn: column)
+        workbook.sheets[activeIndex(in: workbook)].setFilter(criterion, forColumn: column, at: selectedAddress)
         finishFilterEdit(in: &workbook)
     }
 
     func setColorFilter(_ color: String?, isText: Bool, forColumn column: Int, in workbook: inout Workbook) {
-        workbook.setColorFilter(color, isText: isText, forColumn: column, onSheetAt: activeIndex(in: workbook))
+        workbook.setColorFilter(color, isText: isText, forColumn: column, onSheetAt: activeIndex(in: workbook), at: selectedAddress)
         finishFilterEdit(in: &workbook)
     }
 
     /// Shows every row again, keeping the filter's buttons.
     func clearFilters(in workbook: inout Workbook) {
-        workbook.sheets[activeIndex(in: workbook)].clearFilterCriteria()
+        workbook.sheets[activeIndex(in: workbook)].clearFilterCriteria(at: selectedAddress)
         finishFilterEdit(in: &workbook)
     }
 
@@ -101,7 +109,7 @@ extension EditorState {
     /// the selected cell's.
     func showFilter(forColumn column: Int? = nil, in workbook: Workbook) {
         guard allowsFiltering else { return }
-        if let range = activeSheet(in: workbook).autoFilter?.range {
+        if let range = activeSheet(in: workbook).filter(at: selectedAddress)?.range {
             let wanted = column ?? selectedAddress.column
             filterColumn = min(max(wanted, range.start.column), range.end.column)
         }
@@ -198,6 +206,8 @@ enum FilterConditionKind: String, CaseIterable, Identifiable {
     case thisQuarter, lastQuarter, nextQuarter, thisYear, lastYear, nextYear, yearToDate
 
     var id: String { rawValue }
+
+    var canCombine: Bool { dynamicFilter == nil && self != .top && self != .bottom }
 
     /// The filter that needs no value typed: one measured against the
     /// column's average, or against today.

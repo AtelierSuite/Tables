@@ -21,7 +21,7 @@ extension FormulaFunctions {
             var total = 0
             for index in 0..<call.count {
                 let value = call.value(index)
-                if call.isReference(index) || value.isMatrix {
+                if call.isCollection(index, value: value) {
                     total += value.flattened.filter(\.isNumber).count
                 } else if !call.isMissing(index), (try? value.single.coercedNumber()) != nil, !value.single.isError {
                     total += 1
@@ -33,7 +33,7 @@ extension FormulaFunctions {
             var total = 0
             for index in 0..<call.count where !call.isMissing(index) {
                 let value = call.value(index)
-                if call.isReference(index) || value.isMatrix {
+                if call.isCollection(index, value: value) {
                     total += value.flattened.filter { !$0.isEmpty }.count
                 } else {
                     total += 1

@@ -30,6 +30,16 @@ public enum XLSReader {
         return try reader.workbook()
     }
 
+    static func binaryFormula(
+        _ tokens: ArraySlice<UInt8>, at address: CellAddress?, extra: ArraySlice<UInt8> = [],
+        sheets: [String] = [], references: [(first: Int, last: Int)?] = [], name: ((Int) -> String?)? = nil
+    ) -> String? {
+        guard extra.count <= 1_048_576 else { return nil }
+        let record = Record(type: 0, data: Array(tokens) + extra)
+        let reader = Reader(bytes: [], sheets: sheets, references: references)
+        return reader.formula(in: record, at: 0, size: tokens.count, base: address, wide: true, name: name)
+    }
+
     // MARK: - Records
 
     private struct Record {
@@ -115,8 +125,10 @@ public enum XLSReader {
         private var names: [String] = []
         private var keptAsValues = false
 
-        init(bytes: [UInt8]) {
+        init(bytes: [UInt8], sheets: [String] = [], references: [(first: Int, last: Int)?] = []) {
             self.bytes = bytes
+            sheetNames = sheets
+            sheetReferences = references
         }
 
         mutating func workbook() throws -> Workbook {
@@ -192,11 +204,11 @@ public enum XLSReader {
                 let flags = record.word(0)
                 let length = record.byte(3), size = record.word(4), scope = record.word(8)
                 let name = record.text(at: 14, length: length)
-                guard flags & 0x2F == 0, !name.text.isEmpty, size > 0,
+                guard flags & 0x2E == 0, !name.text.isEmpty, size > 0,
                       let formula = formula(in: record, at: name.end, size: size, base: nil) else { continue }
                 let owner = scope > 0 ? kept[scope - 1].map { workbook.sheets[$0].id } : nil
                 guard scope == 0 || owner != nil else { continue }
-                workbook.definedNames.append(DefinedName(name: name.text, formula: formula, scope: owner))
+                workbook.definedNames.append(DefinedName(name: name.text, formula: formula, scope: owner, isHidden: flags & 1 != 0))
             }
             if keptAsValues { workbook.unsupportedFeatures.record(.formulasAsValues, isPreserved: false) }
             workbook.recalculate()
@@ -486,32 +498,86 @@ public enum XLSReader {
 
         // MARK: Formulas
 
+        private func arrayLiteral(in record: Record, at offset: inout Int, wide: Bool) -> String? {
+            guard offset + (wide ? 8 : 3) <= record.count else { return nil }
+            let columns = wide ? record.long(offset + 4) : record.byte(offset) + 1
+            let rows = wide ? record.long(offset) : record.word(offset + 1) + 1
+            offset += wide ? 8 : 3
+            guard (1...Worksheet.maximumColumnCount).contains(columns), (1...Worksheet.maximumRowCount).contains(rows),
+                  rows <= (record.count - offset) / (wide ? 2 : 4) / columns else { return nil }
+            var text = "{"
+            for index in 0..<(columns * rows) {
+                if index > 0 { text += index % columns == 0 ? ";" : "," }
+                let kind = record.byte(offset)
+                offset += 1
+                switch (wide, kind) {
+                case (false, 2), (true, 1):
+                    let length = record.word(offset)
+                    let flags = wide ? 1 : record.byte(offset + 2)
+                    offset += wide ? 2 : 3
+                    let end = offset + length * (flags + 1)
+                    guard flags <= 1, end <= record.count else { return nil }
+                    let value: String
+                    if wide {
+                        guard let string = String(bytes: record.data[offset..<end], encoding: .utf16LittleEndian) else { return nil }
+                        value = string
+                    } else {
+                        value = record.text(at: offset - 1, length: length).text
+                    }
+                    text += "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+                    offset = end
+                case (false, 1), (true, 0):
+                    let value = record.double(offset)
+                    guard value.isFinite else { return nil }
+                    text += value == value.rounded() && abs(value) < 1e15 ? String(Int64(value)) : String(value)
+                    offset += 8
+                case (false, 4), (true, 2):
+                    guard record.byte(offset) <= 1 else { return nil }
+                    text += record.byte(offset) == 1 ? "TRUE" : "FALSE"
+                    offset += wide ? 1 : 8
+                case (false, 16):
+                    text += XLSReader.error(record.byte(offset)).rawValue
+                    offset += 8
+                default: return nil
+                }
+                guard offset <= record.count else { return nil }
+            }
+            return text + "}"
+        }
+
         /// The tokens at `start` as a formula's text, or nil when they hold something Tables doesn't write.
-        private func formula(in record: Record, at start: Int, size: Int, base: CellAddress?) -> String? {
+        func formula(in record: Record, at start: Int, size: Int, base: CellAddress?, wide: Bool = false,
+                     name: ((Int) -> String?)? = nil) -> String? {
             var stack: [String] = []
             var at = start
             let end = start + size
             guard end <= record.count else { return nil }
+            var extra = end
 
+            let rowBytes = wide ? 4 : 2
+            let lastColumn = wide ? 0x3FFF : 0xFF
+            let lastRow = wide ? 0xFFFFF : 0xFFFF
+            func rowNumber(_ index: Int) -> Int { wide ? record.long(index) : record.word(index) }
             func columnName(_ index: Int) -> String { CellAddress.columnName(index) }
             func cell(row: Int, column: Int, relative: Bool) -> String? {
-                var r = row, c = column & 0xFF
+                guard (0...lastRow).contains(row) else { return nil }
+                var r = row, c = column & lastColumn
                 let rowRelative = column & 0x8000 != 0, columnRelative = column & 0x4000 != 0
                 if relative {
                     guard let base else { return nil }
-                    if rowRelative { r = (base.row + Int(Int16(truncatingIfNeeded: row))) & 0xFFFF }
-                    if columnRelative { c = (base.column + Int(Int8(truncatingIfNeeded: column & 0xFF))) & 0xFF }
+                    if rowRelative { r = (base.row + row) & lastRow }
+                    if columnRelative { c = (base.column + c) & lastColumn }
                 }
                 return (columnRelative ? "" : "$") + columnName(c) + (rowRelative ? "" : "$") + String(r + 1)
             }
             func area(_ offset: Int, relative: Bool) -> String? {
-                let top = record.word(offset), bottom = record.word(offset + 2)
-                let left = record.word(offset + 4), right = record.word(offset + 6)
-                if !relative, top == 0, bottom == 0xFFFF {
-                    return (left & 0x4000 != 0 ? "" : "$") + columnName(left & 0xFF) + ":"
-                        + (right & 0x4000 != 0 ? "" : "$") + columnName(right & 0xFF)
+                let top = rowNumber(offset), bottom = rowNumber(offset + rowBytes)
+                let left = record.word(offset + 2 * rowBytes), right = record.word(offset + 2 * rowBytes + 2)
+                if !relative, top == 0, bottom == lastRow {
+                    return (left & 0x4000 != 0 ? "" : "$") + columnName(left & lastColumn) + ":"
+                        + (right & 0x4000 != 0 ? "" : "$") + columnName(right & lastColumn)
                 }
-                if !relative, left & 0xFF == 0, right & 0xFF == 0xFF {
+                if !relative, left & lastColumn == 0, right & lastColumn == lastColumn {
                     return (left & 0x8000 != 0 ? "" : "$") + String(top + 1) + ":" + (right & 0x8000 != 0 ? "" : "$") + String(bottom + 1)
                 }
                 guard let first = cell(row: top, column: left, relative: relative),
@@ -566,6 +632,16 @@ public enum XLSReader {
                 case 0x16:
                     stack.append("")
                 case 0x17:
+                    if wide {
+                        let length = record.word(at)
+                        at += 2
+                        guard length <= (end - at) / 2, at <= end,
+                              let value = String(bytes: record.data[at..<(at + 2 * length)], encoding: .utf16LittleEndian)
+                        else { return nil }
+                        stack.append("\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\"")
+                        at += 2 * length
+                        continue
+                    }
                     let read = record.text(at: at + 1, length: record.byte(at))
                     stack.append("\"" + read.text.replacingOccurrences(of: "\"", with: "\"\"") + "\"")
                     at = read.end
@@ -588,13 +664,18 @@ public enum XLSReader {
                     guard value.isFinite else { return nil }
                     stack.append(value == value.rounded() && abs(value) < 1e15 ? String(Int64(value)) : String(value))
                     at += 8
+                case 0x20:
+                    at += wide ? 14 : 7
+                    guard at <= end, let literal = arrayLiteral(in: record, at: &extra, wide: wide) else { return nil }
+                    stack.append(literal)
                 case 0x21:
                     let index = record.word(at)
                     at += 2
                     guard let function = XLSReader.functions[index], function.count >= 0,
                           call(function.name, function.count) else { return nil }
                 case 0x22:
-                    let count = record.byte(at) & 0x7F, index = record.word(at + 1) & 0x7FFF
+                    let count = record.byte(at) & 0x7F, index = record.word(at + 1)
+                    guard index < 0x8000 else { return nil }
                     at += 3
                     if index == 255 {
                         // An add-in's function, named by the first of its arguments.
@@ -607,29 +688,40 @@ public enum XLSReader {
                         guard let function = XLSReader.functions[index], call(function.name, count) else { return nil }
                     }
                 case 0x23:
-                    // The index is two bytes; the two after it are unused.
-                    let index = record.word(at)
+                    let index = wide ? record.long(at) : record.word(at)
                     at += 4
-                    guard index >= 1, index <= names.count, !names[index - 1].isEmpty else { return nil }
-                    stack.append(names[index - 1])
+                    guard index >= 1 else { return nil }
+                    if wide {
+                        guard let text = name?(index - 1) else { return nil }
+                        stack.append(text)
+                    } else {
+                        guard index <= names.count, !names[index - 1].isEmpty else { return nil }
+                        stack.append(names[index - 1])
+                    }
                 case 0x24, 0x2C:
-                    guard let text = cell(row: record.word(at), column: record.word(at + 2), relative: kind == 0x2C) else { return nil }
+                    guard let text = cell(row: rowNumber(at), column: record.word(at + rowBytes), relative: kind == 0x2C) else { return nil }
                     stack.append(text)
-                    at += 4
+                    at += rowBytes + 2
                 case 0x25, 0x2D:
                     guard let text = area(at, relative: kind == 0x2D) else { return nil }
                     stack.append(text)
-                    at += 8
+                    at += 2 * rowBytes + 4
                 case 0x26, 0x27, 0x28:
+                    if kind == 0x26 {
+                        let count = wide ? record.long(extra) : record.word(extra)
+                        let width = wide ? 16 : 8
+                        extra += wide ? 4 : 2
+                        extra = count >= 0 && count <= (record.count - extra) / width ? extra + count * width : record.count
+                    }
                     at += 6
                 case 0x29, 0x2E, 0x2F:
                     at += 2
                 case 0x2A:
                     stack.append("#REF!")
-                    at += 4
+                    at += rowBytes + 2
                 case 0x2B:
                     stack.append("#REF!")
-                    at += 8
+                    at += 2 * rowBytes + 4
                 case 0x39:
                     let reference = record.word(at), index = record.word(at + 2)
                     at += 6
@@ -639,24 +731,24 @@ public enum XLSReader {
                     stack.append(books[book].names[index - 1])
                 case 0x3A:
                     guard let prefix = sheetPrefix(record.word(at)),
-                          let text = cell(row: record.word(at + 2), column: record.word(at + 4), relative: false) else { return nil }
+                          let text = cell(row: rowNumber(at + 2), column: record.word(at + 2 + rowBytes), relative: false) else { return nil }
                     stack.append(prefix + text)
-                    at += 6
+                    at += rowBytes + 4
                 case 0x3B:
                     guard let prefix = sheetPrefix(record.word(at)), let text = area(at + 2, relative: false) else { return nil }
                     stack.append(prefix + text)
-                    at += 10
+                    at += 2 * rowBytes + 6
                 case 0x3C:
                     stack.append("#REF!")
-                    at += 6
+                    at += rowBytes + 4
                 case 0x3D:
                     stack.append("#REF!")
-                    at += 10
+                    at += 2 * rowBytes + 6
                 default:
                     return nil
                 }
             }
-            guard stack.count == 1, let text = stack.first, !text.isEmpty,
+            guard at == end, stack.count == 1, let text = stack.first, !text.isEmpty,
                   (try? FormulaParser.parse(text)) != nil else { return nil }
             return text
         }
@@ -664,7 +756,7 @@ public enum XLSReader {
 
     // MARK: - Tables
 
-    private static func error(_ code: Int) -> CellError {
+    static func error(_ code: Int) -> CellError {
         switch code {
         case 0x00: return .nullError
         case 0x07: return .divideByZero
@@ -718,9 +810,9 @@ public enum XLSReader {
             (163, "MDETERM", 1), (164, "MINVERSE", 1), (165, "MMULT", 2), (167, "IPMT", -1), (168, "PPMT", -1),
             (169, "COUNTA", -1), (183, "PRODUCT", -1), (184, "FACT", 1), (189, "DPRODUCT", 3), (190, "ISNONTEXT", 1),
             (193, "STDEVP", -1), (194, "VARP", -1), (195, "DSTDEVP", 3), (196, "DVARP", 3), (197, "TRUNC", -1),
-            (198, "ISLOGICAL", 1), (199, "DCOUNTA", 3), (205, "FINDB", -1), (206, "SEARCHB", -1), (207, "REPLACEB", 4),
+            (198, "ISLOGICAL", 1), (199, "DCOUNTA", 3), (204, "USDOLLAR", -1), (205, "FINDB", -1), (206, "SEARCHB", -1), (207, "REPLACEB", 4),
             (208, "LEFTB", -1), (209, "RIGHTB", -1), (210, "MIDB", 3), (211, "LENB", 1), (212, "ROUNDUP", 2),
-            (213, "ROUNDDOWN", 2), (216, "RANK", -1), (219, "ADDRESS", -1), (220, "DAYS360", -1), (221, "TODAY", 0),
+            (213, "ROUNDDOWN", 2), (214, "ASC", 1), (215, "DBCS", 1), (216, "RANK", -1), (219, "ADDRESS", -1), (220, "DAYS360", -1), (221, "TODAY", 0),
             (222, "VDB", -1), (227, "MEDIAN", -1), (228, "SUMPRODUCT", -1), (229, "SINH", 1), (230, "COSH", 1),
             (231, "TANH", 1), (232, "ASINH", 1), (233, "ACOSH", 1), (234, "ATANH", 1), (235, "DGET", 3), (244, "INFO", 1),
             (247, "DB", -1), (252, "FREQUENCY", 2), (261, "ERROR.TYPE", 1), (269, "AVEDEV", -1), (270, "BETADIST", -1),
@@ -741,6 +833,30 @@ public enum XLSReader {
             (346, "COUNTIF", 2), (347, "COUNTBLANK", 1), (350, "ISPMT", 4), (351, "DATEDIF", 3), (354, "ROMAN", -1),
             (358, "GETPIVOTDATA", -1), (359, "HYPERLINK", -1), (361, "AVERAGEA", -1), (362, "MAXA", -1),
             (363, "MINA", -1), (364, "STDEVPA", -1), (365, "VARPA", -1), (366, "STDEVA", -1), (367, "VARA", -1),
+            (368, "BAHTTEXT", 1), (384, "HEX2BIN", -1), (385, "HEX2DEC", 1), (386, "HEX2OCT", -1),
+            (387, "DEC2BIN", -1), (388, "DEC2HEX", -1), (389, "DEC2OCT", -1), (390, "OCT2BIN", -1),
+            (391, "OCT2HEX", -1), (392, "OCT2DEC", 1), (393, "BIN2DEC", 1), (394, "BIN2OCT", -1),
+            (395, "BIN2HEX", -1), (396, "IMSUB", 2), (397, "IMDIV", 2), (398, "IMPOWER", 2), (399, "IMABS", 1),
+            (400, "IMSQRT", 1), (401, "IMLN", 1), (402, "IMLOG2", 1), (403, "IMLOG10", 1), (404, "IMSIN", 1),
+            (405, "IMCOS", 1), (406, "IMEXP", 1), (407, "IMARGUMENT", 1), (408, "IMCONJUGATE", 1),
+            (409, "IMAGINARY", 1), (410, "IMREAL", 1), (411, "COMPLEX", -1), (412, "IMSUM", -1),
+            (413, "IMPRODUCT", -1), (414, "SERIESSUM", 4), (415, "FACTDOUBLE", 1), (416, "SQRTPI", 1),
+            (417, "QUOTIENT", 2), (418, "DELTA", -1), (419, "GESTEP", -1), (420, "ISEVEN", 1), (421, "ISODD", 1),
+            (422, "MROUND", 2), (423, "ERF", -1), (424, "ERFC", 1), (425, "BESSELJ", 2), (426, "BESSELK", 2),
+            (427, "BESSELY", 2), (428, "BESSELI", 2), (429, "XIRR", -1), (430, "XNPV", 3), (431, "PRICEMAT", -1),
+            (432, "YIELDMAT", -1), (433, "INTRATE", -1), (434, "RECEIVED", -1), (435, "DISC", -1),
+            (436, "PRICEDISC", -1), (437, "YIELDDISC", -1), (438, "TBILLEQ", 3), (439, "TBILLPRICE", 3),
+            (440, "TBILLYIELD", 3), (441, "PRICE", -1), (442, "YIELD", -1), (443, "DOLLARDE", 2),
+            (444, "DOLLARFR", 2), (445, "NOMINAL", 2), (446, "EFFECT", 2), (447, "CUMPRINC", 6),
+            (448, "CUMIPMT", 6), (449, "EDATE", 2), (450, "EOMONTH", 2), (451, "YEARFRAC", -1),
+            (452, "COUPDAYBS", -1), (453, "COUPDAYS", -1), (454, "COUPDAYSNC", -1), (455, "COUPNCD", -1),
+            (456, "COUPNUM", -1), (457, "COUPPCD", -1), (458, "DURATION", -1), (459, "MDURATION", -1),
+            (460, "ODDLPRICE", -1), (461, "ODDLYIELD", -1), (462, "ODDFPRICE", -1), (463, "ODDFYIELD", -1),
+            (464, "RANDBETWEEN", 2), (465, "WEEKNUM", -1), (466, "AMORDEGRC", -1), (467, "AMORLINC", -1),
+            (469, "ACCRINT", -1), (470, "ACCRINTM", -1), (471, "WORKDAY", -1), (472, "NETWORKDAYS", -1),
+            (473, "GCD", -1), (474, "MULTINOMIAL", -1), (475, "LCM", -1), (476, "FVSCHEDULE", 2),
+            (480, "IFERROR", 2), (481, "COUNTIFS", -1), (482, "SUMIFS", -1), (483, "AVERAGEIF", -1),
+            (484, "AVERAGEIFS", -1),
         ]
         var table: [Int: (name: String, count: Int)] = [:]
         for (index, name, count) in list { table[index] = (name, count) }

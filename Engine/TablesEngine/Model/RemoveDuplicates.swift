@@ -37,7 +37,7 @@ extension Worksheet {
         moveLines(of: body, to: destination, isLeftToRight: false)
         spills = [:]
         removeDataTables(touching: body)
-        if autoFilter != nil { applyAutoFilter() }
+        reapplyFilters(intersecting: body)
         return removed
     }
 }

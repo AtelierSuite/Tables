@@ -9,6 +9,8 @@ using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -48,6 +50,11 @@ public sealed class SheetView : UserControl
     readonly ScrollBar vertical = new() { Orientation = Orientation.Vertical, IndicatorMode = ScrollingIndicatorMode.MouseIndicator };
     readonly ScrollBar horizontal = new() { Orientation = Orientation.Horizontal, IndicatorMode = ScrollingIndicatorMode.MouseIndicator };
     readonly Canvas overlay = new();
+    readonly Canvas accessibleCells = new() { IsHitTestVisible = false };
+    int speechVersion;
+    int chartRequest;
+    LineChart[] charts = [];
+    public event Action<string>? ChartRequested;
     readonly TextBox editor = new();
     readonly FormulaAssist assist;
     readonly OpPainter painter = new();
@@ -96,7 +103,9 @@ public sealed class SheetView : UserControl
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.Children.Add(canvas);
+        root.Children.Add(accessibleCells);
         root.Children.Add(overlay);
+        AutomationProperties.SetLiveSetting(editor, AutomationLiveSetting.Polite);
         Microsoft.UI.Xaml.Controls.Grid.SetColumn(vertical, 1);
         Microsoft.UI.Xaml.Controls.Grid.SetRow(horizontal, 1);
         root.Children.Add(vertical);
@@ -134,6 +143,7 @@ public sealed class SheetView : UserControl
         canvas.DoubleTapped += (_, e) =>
         {
             var point = e.GetPosition(canvas);
+            if (ChartAt(point) is string id) { ChartRequested?.Invoke(id); return; }
             if (point.X >= RowHeaderWidth && point.Y >= ColumnHeaderHeight) BeginEditing(state?.EditText ?? "");
         };
         vertical.ValueChanged += (_, e) => { if (!syncingScroll) { scrollY = e.NewValue; Scrolled(); } };
@@ -211,8 +221,7 @@ public sealed class SheetView : UserControl
         }
         DropTiles();
         UpdateScrollBars();
-        PlaceEditor();
-        canvas.Invalidate();
+        Scrolled();
     }
 
     public void SetZoom(double value)
@@ -221,8 +230,7 @@ public sealed class SheetView : UserControl
         if (value == zoom) return;
         zoom = value;
         UpdateScrollBars();
-        PlaceEditor();
-        canvas.Invalidate();
+        Scrolled();
         ZoomChanged?.Invoke(zoom);
     }
 
@@ -230,10 +238,82 @@ public sealed class SheetView : UserControl
     {
         var moved = state == null || next.ActiveRow != state.ActiveRow || next.ActiveColumn != state.ActiveColumn
             || next.Selection != state.Selection;
+        var announce = moved || next.Sheet != state?.Sheet || next.ContentVersion != state?.ContentVersion;
+        if (next.Sheet != state?.Sheet || next.ContentVersion != state?.ContentVersion)
+        {
+            if (next.Sheet != state?.Sheet) charts = [];
+            LoadCharts(next.Sheet, ++chartRequest);
+        }
         state = next;
+        if (announce) DescribeCells(next, ++speechVersion);
         if (moved && drag == DragKind.None) Reveal(next.Selection.Row2, next.Selection.Column2);
         PlaceEditor();
         canvas.Invalidate();
+    }
+
+    async void LoadCharts(string sheet, int request)
+    {
+        var response = await engine.Call("charts", new JsonObject { ["id"] = sheet, ["chartsOnly"] = true }, quiet: true);
+        if (request != chartRequest || !response.Ok) return;
+        charts = response.Result.GetProperty("charts").EnumerateArray().Where(LineChart.Supports).Select(c => new LineChart(c)).ToArray();
+        canvas.Invalidate();
+    }
+
+    Rect ChartFrame(LineChart chart, Pane pane) => chart.Frame is Rect frame ? ToScreen(pane, frame) : pane.Clip;
+
+    string? ChartAt(Point point)
+    {
+        if (metrics == null || metrics.Sheet != state?.Sheet) return null;
+        foreach (var pane in Panes())
+            if (pane.Clip.Contains(point)) return charts.LastOrDefault(chart => ChartFrame(chart, pane).Contains(point))?.Id;
+        return null;
+    }
+
+    async void DescribeCells(EngineState snapshot, int version)
+    {
+        accessibleCells.Children.Clear();
+        await System.Threading.Tasks.Task.Delay(120);
+        if (version != speechVersion || !IsLoaded || editing ||
+            !AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged)) return;
+        var result = await engine.Call("cellTexts", quiet: true);
+        if (!result.Ok || version != speechVersion || editing || !IsLoaded || metrics?.Sheet != snapshot.Sheet ||
+            result.Result.ValueKind != JsonValueKind.Object) return;
+        var grid = result.Result;
+        foreach (var entry in grid.GetProperty("rows").EnumerateArray())
+        {
+            int row = entry.GetProperty("row").GetInt32();
+            var texts = entry.GetProperty("texts");
+            for (int i = 0; i < texts.GetArrayLength(); i++)
+            {
+                int column = grid.GetProperty("columns")[i].GetInt32();
+                string address = grid.GetProperty("names")[i].GetString() + (row + 1);
+                string text = texts[i].GetString() ?? "";
+                string label = text.Length == 0 ? Loc.T("Grid.Cell.Accessibility.Empty", address)
+                    : Loc.T("Grid.Cell.Accessibility.Value", address, text);
+                string formula = entry.GetProperty("formulas")[i].GetString() ?? "";
+                if (formula.Length > 0) label += ", " + Loc.T("Grid.Cell.Accessibility.Formula", formula);
+                if (row == snapshot.ActiveRow && column == snapshot.ActiveColumn)
+                {
+                    if (snapshot.Selection.Top != snapshot.Selection.Bottom || snapshot.Selection.Left != snapshot.Selection.Right)
+                        label = snapshot.Name + ", " + label;
+                    AutomationProperties.SetName(editor, label);
+                    FrameworkElementAutomationPeer.FromElement(editor)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+                }
+                var frame = metrics.CellFrame(row, column);
+                foreach (var pane in Panes())
+                {
+                    var rect = ToScreen(pane, frame);
+                    if (rect.Left < pane.Clip.Left || rect.Top < pane.Clip.Top ||
+                        rect.Left >= pane.Clip.Right || rect.Top >= pane.Clip.Bottom) continue;
+                    var cell = new TextBlock { Width = rect.Width, Height = rect.Height, Text = label, Opacity = 0 };
+                    AutomationProperties.SetName(cell, label);
+                    Canvas.SetLeft(cell, rect.Left);
+                    Canvas.SetTop(cell, rect.Top);
+                    accessibleCells.Children.Add(cell);
+                    break;
+                }
+            }
+        }
     }
 
     void DropTiles()
@@ -244,6 +324,7 @@ public sealed class SheetView : UserControl
 
     void Scrolled()
     {
+        if (state != null) DescribeCells(state, ++speechVersion);
         PlaceEditor();
         canvas.Invalidate();
     }
@@ -388,6 +469,14 @@ public sealed class SheetView : UserControl
                 }
                 DrawFilterButtons(ds, pane);
                 DrawSelection(ds, pane, paper);
+                if (metrics.Sheet == state?.Sheet)
+                    foreach (var chart in charts)
+                    {
+                        var bounds = ChartFrame(chart, pane);
+                        if (bounds.Right > pane.Clip.Left && bounds.Left < pane.Clip.Right &&
+                            bounds.Bottom > pane.Clip.Top && bounds.Top < pane.Clip.Bottom)
+                            chart.Draw(ds, bounds, zoom);
+                    }
             }
         }
         DrawFrozenLines(ds);
@@ -507,39 +596,41 @@ public sealed class SheetView : UserControl
         }
     }
 
-    Rect FilterButton(Pane pane, int column)
+    Rect FilterButton(Pane pane, int row, int column)
     {
-        var cell = ToScreen(pane, metrics!.CellFrame(metrics.FilterRow, column));
+        var cell = ToScreen(pane, metrics!.CellFrame(row, column));
         var size = Math.Min(15 * zoom, Math.Max(cell.Height - 4, 4));
         return new Rect(cell.Right - size - 3, cell.Y + (cell.Height - size) / 2, size, size);
     }
 
     void DrawFilterButtons(CanvasDrawingSession ds, Pane pane)
     {
-        if (metrics == null || metrics.FilterRow < 0) return;
-        foreach (var column in metrics.FilterButtons)
+        if (metrics == null) return;
+        foreach (var (row, column, active) in metrics.FilterButtons)
         {
-            if (metrics.Columns.Length(column) <= 0 || metrics.Rows.Length(metrics.FilterRow) <= 0) continue;
-            var button = FilterButton(pane, column);
-            var active = metrics.FilterActive.Contains(column);
+            var button = FilterButton(pane, row, column);
             ds.FillRoundedRectangle(button, 3, 3, active ? palette.Accent : palette.Header);
             ds.DrawRoundedRectangle(button, 3, 3, active ? palette.Accent : palette.HeaderLine, 1);
             DrawArrow(ds, button, active ? palette.OnAccent : palette.SecondaryText);
         }
     }
 
-    int FilterColumnAt(Point point)
+    (int Row, int Column)? FilterButtonAt(Point point)
     {
-        if (metrics == null || metrics.FilterRow < 0) return -1;
+        if (metrics == null) return null;
         foreach (var pane in Panes())
         {
             if (!pane.Clip.Contains(point)) continue;
-            foreach (var column in metrics.FilterButtons)
-            {
-                if (FilterButton(pane, column).Contains(point)) return column;
-            }
+            foreach (var (row, column, _) in metrics.FilterButtons)
+                if (FilterButton(pane, row, column).Contains(point)) return (row, column);
         }
-        return -1;
+        return null;
+    }
+
+    async void OpenFilter(int row, int column)
+    {
+        var selection = await engine.Call("select", new JsonObject { ["row"] = row, ["column"] = column });
+        if (selection.Ok && selection.State?.HasFilter == true) FilterRequested?.Invoke(column);
     }
 
     void DrawFrozenLines(CanvasDrawingSession ds)
@@ -818,6 +909,18 @@ public sealed class SheetView : UserControl
                 BeginEditing("");
                 e.Handled = true;
                 return;
+            case VirtualKey.Space when shift && control:
+                _ = engine.Call("selectAll");
+                e.Handled = true;
+                return;
+            case VirtualKey.Space when shift || control:
+                var range = state.Selection;
+                _ = engine.Call(shift ? "selectRows" : "selectColumns", new JsonObject
+                {
+                    ["from"] = shift ? range.Top : range.Left, ["to"] = shift ? range.Bottom : range.Right
+                });
+                e.Handled = true;
+                return;
             case VirtualKey.Space when state.Checkbox:
                 _ = engine.Call("toggleCheckbox", new JsonObject { ["row"] = state.ActiveRow, ["column"] = state.ActiveColumn });
                 e.Handled = true;
@@ -947,6 +1050,7 @@ public sealed class SheetView : UserControl
         if (editing) CommitEditing(null);
         FocusGrid();
         var point = pointer.Position;
+        if (ChartAt(point) != null) return;
         var (kind, index) = HitTest(point);
         bool shift = IsDown(VirtualKey.Shift), control = IsDown(VirtualKey.Control);
         if (kind is Hit.RowHeader or Hit.ColumnHeader)
@@ -988,10 +1092,9 @@ public sealed class SheetView : UserControl
                 break;
             case Hit.Cell:
             {
-                var filtered = FilterColumnAt(point);
-                if (filtered >= 0)
+                if (FilterButtonAt(point) is { } filtered)
                 {
-                    FilterRequested?.Invoke(filtered);
+                    OpenFilter(filtered.Row, filtered.Column);
                     e.Handled = true;
                     return;
                 }

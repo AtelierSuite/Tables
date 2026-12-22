@@ -17,6 +17,7 @@ extension UTType {
     static let workbookTemplate = UTType(importedAs: "org.openxmlformats.spreadsheetml.template")
     static let macroEnabledWorkbookTemplate = UTType(importedAs: "org.openxmlformats.spreadsheetml.template.macroenabled")
     static let openDocumentSpreadsheet = UTType(importedAs: "org.oasis-open.opendocument.spreadsheet")
+    static let binaryWorkbook = UTType(importedAs: "com.microsoft.excel.xlsb")
     static let legacyWorkbook = UTType(importedAs: "com.microsoft.excel.xls")
 }
 
@@ -29,7 +30,7 @@ extension UTType {
 struct WorkbookFile {
     /// Kinds that are read but never written: a file of one stays as it was.
     static let importedContentTypes: [UTType] = [
-        .workbookTemplate, .macroEnabledWorkbookTemplate, .openDocumentSpreadsheet, .legacyWorkbook
+        .workbookTemplate, .macroEnabledWorkbookTemplate, .openDocumentSpreadsheet, .legacyWorkbook, .binaryWorkbook
     ]
     static let readableContentTypes: [UTType] = [
         .openXMLWorkbook, .macroEnabledWorkbook, .commaSeparatedText, .tabSeparatedText,
@@ -82,11 +83,16 @@ struct WorkbookFile {
     /// `NumbersEditPolicy` allows.
     var isNumbers: Bool { numbersSource != nil }
 
+    var numbersEditingSource: NumbersSource? {
+        guard let numbersSource else { return nil }
+        return (try? numbersSource.includingSheets(of: workbook)) ?? numbersSource
+    }
+
     /// Whether rows and columns can be inserted into and deleted from a sheet:
     /// in a Numbers document, only where nothing Tables can't move depends on
     /// where its cells are.
     func allowsMovingCells(in sheetID: Worksheet.ID?) -> Bool {
-        guard let source = numbersSource else { return true }
+        guard let source = numbersEditingSource else { return true }
         guard let sheetID, let table = source.tables[sheetID], let imported = source.imported[sheetID] else { return false }
         return NumbersEditPolicy.canMoveCells(in: table, imported: imported, source: source)
     }
@@ -95,7 +101,7 @@ struct WorkbookFile {
     /// document only what `NumbersEditPolicy` can save.
     func formatting(in sheetID: Worksheet.ID?) -> FormattingKinds {
         if isPlainText { return [] }
-        guard let source = numbersSource else { return .all }
+        guard let source = numbersEditingSource else { return .all }
         guard let sheetID, let table = source.tables[sheetID] else { return [] }
         return NumbersEditPolicy.formatting(in: table)
     }
@@ -197,8 +203,7 @@ struct WorkbookFile {
     /// as it writes the sheet at `exportSheetIndex`.
     func fileWrapper(contentType: UTType, existing: FileWrapper?, exportSheetIndex: Int) throws -> FileWrapper {
         if Self.isNumbers(contentType) {
-            // Only into the document it came from: Tables can patch a Numbers
-            // document but can't make one.
+            // Save preserves the original document. Sheet export creates a separate file.
             guard let numbersSource else { throw CocoaError(.fileWriteUnsupportedScheme) }
             return try NumbersWriter.fileWrapper(for: workbook, source: numbersSource, existing: existing)
         }

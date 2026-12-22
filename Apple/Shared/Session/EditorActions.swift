@@ -138,7 +138,7 @@ extension EditorState {
         let index = activeIndex(in: workbook)
         for address in selectedStoredAddresses(in: workbook.sheets[index]) {
             var cell = workbook.sheets[index][address]
-            cell.style = .default
+            cell.style = workbook.sheets[index].clearedStyle(at: address)
             workbook.sheets[index][address] = cell
         }
     }
@@ -657,7 +657,7 @@ extension EditorState {
     /// Keeps the first `rows` rows and `columns` columns in view while the
     /// rest scrolls; zero for both lets go.
     func freezePanes(rows: Int, columns: Int, in workbook: inout Workbook) {
-        guard allowsFreezingPanes else { return }
+        guard allowsHeaderFreeze else { return }
         let index = activeIndex(in: workbook)
         let sheet = workbook.sheets[index]
         workbook.sheets[index].frozenRows = min(max(0, rows), max(0, sheet.rowCount - 1))
@@ -763,7 +763,18 @@ extension EditorState {
             return
         }
         let wasActive = activeSheet(in: workbook).id == id
-        workbook.removeSheet(id)
+        if let numbersSource {
+            var proposed = workbook
+            guard proposed.removeSheet(id) else { return }
+            let checked = NumbersEditPolicy.reconcile(proposed, from: workbook, source: numbersSource)
+            if let violation = checked.violation {
+                errorMessage = violation.localizedDescription
+                return
+            }
+            workbook = checked.workbook
+        } else {
+            workbook.removeSheet(id)
+        }
         if wasActive, let first = workbook.visibleSheets.first {
             selectSheet(first.id, in: workbook)
         }

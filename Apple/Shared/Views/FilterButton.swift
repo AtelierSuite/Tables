@@ -28,13 +28,14 @@ enum FilterButton {
     static func buttons(
         in sheet: Worksheet, rows: Range<Int>, columns: Range<Int>
     ) -> [(address: CellAddress, isActive: Bool)] {
-        guard let filter = sheet.autoFilter, rows.contains(filter.range.start.row),
-              !sheet.hiddenRows.contains(filter.range.start.row) else { return [] }
-        return filter.range.columnRange.compactMap { column in
-            let address = CellAddress(row: filter.range.start.row, column: column)
-            guard columns.contains(column), !sheet.hiddenColumns.contains(column),
-                  sheet.hasFilterButton(at: address) else { return nil }
-            return (address, filter.columns[column - filter.range.start.column] != nil)
+        var result: [(CellAddress, Bool)] = []
+        for filter in sheet.filters where rows.contains(filter.range.start.row) && !sheet.hiddenRows.contains(filter.range.start.row) {
+            for column in filter.range.columnRange where columns.contains(column) && !sheet.hiddenColumns.contains(column) {
+                let offset = column - filter.range.start.column
+                guard !filter.hiddenButtons.contains(offset) else { continue }
+                result.append((CellAddress(row: filter.range.start.row, column: column), filter.columns[offset] != nil))
+            }
         }
+        return result
     }
 }

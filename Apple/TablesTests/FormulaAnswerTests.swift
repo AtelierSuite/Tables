@@ -33,6 +33,13 @@ struct FormulaAnswerTests {
         sheet.columnCount = max(sheet.columnCount, origin.column + 10)
         sheet[origin] = CellInputParser.cell(from: vector.formula, inheriting: .default)
         var workbook = Workbook(sheets: [sheet])
+        if vector.function == "GETPIVOTDATA" {
+            let id = try workbook.addPivotTable(from: .worksheet(sheet: sheet.name, reference: "A1:B3", name: nil))
+            try workbook.updatePivotTable(id) {
+                $0.rowFields = [0]
+                $0.dataFields = [PivotDataField(name: "Sum of Sales", field: 1, aggregation: .sum)]
+            }
+        }
         workbook.recalculate()
         let result = workbook.sheets[0]
         if let expected = vector.complexComponents {

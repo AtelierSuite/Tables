@@ -53,7 +53,7 @@ public struct IWAArchive: @unchecked Sendable {
             for segment in segments {
                 guard let identifier = segment.identifier else { continue }
                 let infos = segment.header.messages(2)
-                if infos.count > 1 || segment.header.bool(3) { patchedObjects.insert(identifier) }
+                if infos.count > 1 || segment.header.bool(3) || infos.first?.int(1) == 0 { patchedObjects.insert(identifier) }
                 // The first message is the object itself. A type of zero marks
                 // a patch to an object read earlier, which a reader after the
                 // stored values can do without.
@@ -84,7 +84,12 @@ public struct IWAArchive: @unchecked Sendable {
     }
 
     public var largestIdentifier: UInt64 {
-        objects.keys.max() ?? 0
+        max(objects.keys.max() ?? 0, patchedObjects.max() ?? 0)
+    }
+
+    func messageInfo(for identifier: UInt64) -> ProtobufMessage? {
+        guard let path = objects[identifier]?.path else { return nil }
+        return files[path]?.segments.first { $0.identifier == identifier }?.header.message(2)
     }
 
     // MARK: - Writing
@@ -99,16 +104,25 @@ public struct IWAArchive: @unchecked Sendable {
         for path: String,
         changing changes: [UInt64: ProtobufMessage],
         adding additions: [(identifier: UInt64, type: Int, message: ProtobufMessage)] = [],
-        references: [UInt64: [UInt64]] = [:]
+        references: [UInt64: [UInt64]] = [:],
+        messageInfo: [UInt64: ProtobufMessage] = [:],
+        removing removed: Set<UInt64> = [],
+        replacingReferences: [UInt64: [UInt64]] = [:]
     ) -> Data {
         var stream: [UInt8] = []
         if let file = files[path] {
             for segment in file.segments {
+                if let identifier = segment.identifier, removed.contains(identifier) { continue }
                 if let identifier = segment.identifier, let message = changes[identifier] {
                     var header = segment.header
                     var info = header.messages(2).first ?? ProtobufMessage()
                     let payload = message.encoded()
                     info.set(3, uint: UInt64(payload.count))
+                    if let targets = replacingReferences[identifier] {
+                        info.set(5, targets.map { .varint($0) })
+                    } else if !removed.isEmpty, info.has(5) {
+                        info.set(5, info.uints(5).filter { !removed.contains($0) }.map { .varint($0) })
+                    }
                     Self.addReferences(references[identifier] ?? [], to: &info)
                     header.set(2, messages: [info])
                     Self.appendSegment(header: header, payload: payload, to: &stream)
@@ -118,10 +132,10 @@ public struct IWAArchive: @unchecked Sendable {
             }
         }
         for addition in additions {
-            var info = ProtobufMessage()
+            var info = messageInfo[addition.identifier] ?? ProtobufMessage()
             let payload = addition.message.encoded()
             info.set(1, uint: UInt64(addition.type))
-            info.set(2, [.varint(1), .varint(0), .varint(5)])
+            if !info.has(2) { info.set(2, [.varint(1), .varint(0), .varint(5)]) }
             info.set(3, uint: UInt64(payload.count))
             Self.addReferences(references[addition.identifier] ?? [], to: &info)
             var header = ProtobufMessage()

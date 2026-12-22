@@ -45,6 +45,21 @@ struct WorkbookExport: Transferable, Sendable {
         .suggestedFileName { $0.name + ".tsv" }
     }
 
+    struct NumbersCells: Transferable, Sendable {
+        var export: WorkbookExport
+        var allSheets: Bool
+
+        static var transferRepresentation: some TransferRepresentation {
+            FileRepresentation(exportedContentType: .numbersDocument) { item in
+                SentTransferredFile(try item.export.write(extension: "numbers") {
+                    try item.allSheets ? NumbersWriter.exportWorkbook(item.export.workbook)
+                        : NumbersWriter.exportSheet(in: item.export.workbook, at: item.export.sheetIndex)
+                })
+            }
+            .suggestedFileName { $0.export.name + ".numbers" }
+        }
+    }
+
     var exportSheet: Worksheet { workbook.sheet(at: sheetIndex) }
 
     private func write(

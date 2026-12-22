@@ -23,7 +23,7 @@ enum CellSpeech {
     static func selection(_ selection: CellRange, anchor: CellAddress, in sheet: Worksheet) -> String {
         let cell = sheet.displayedCell(at: anchor)
         var spoken = description(of: cell, at: anchor)
-        if let hint = formulaHint(for: sheet[anchor]) { spoken += ", " + hint }
+        if !sheet.hidesFormula(at: anchor), let hint = formulaHint(for: sheet[anchor]) { spoken += ", " + hint }
         let box = selection.normalized
         if box.start != box.end, sheet.mergedRange(containing: anchor)?.normalized != box {
             spoken = String(format: rangeFormat, box.a1, spoken)

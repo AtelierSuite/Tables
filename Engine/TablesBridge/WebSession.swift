@@ -63,15 +63,21 @@ final class WebSession {
     var activeSheet: Worksheet { workbook.sheets[activeIndex] }
 
     var formatting: FormattingKinds { document.formatting(in: activeSheet.id) }
-    var allowsComments: Bool { !document.isPlainText && !document.isNumbers }
-    var allowsFreezingPanes: Bool { !document.isPlainText && !document.isNumbers }
+    var allowsComments: Bool {
+        document.numbersEditingSource?.allowsComments(in: activeSheet.id) ?? !document.isPlainText
+    }
+    var allowsFreezingPanes: Bool {
+        guard let source = document.numbersEditingSource else { return !document.isPlainText }
+        guard let table = source.tables[activeSheet.id] else { return false }
+        return !table.hasUnmergedChanges && (table.headerRows > 0 || table.headerColumns > 0)
+    }
     var allowsInsertingAndDeleting: Bool { document.allowsMovingCells(in: activeSheet.id) }
     /// Moving and naming the tables on a canvas, which Numbers documents keep
     /// too; delimited text has no tables to lay out.
     var allowsLayingOutTables: Bool { !document.isPlainText }
-    /// Putting sheets together on a canvas, or taking them off one, which
-    /// only workbooks can keep.
-    var allowsArrangingCanvases: Bool { !document.isPlainText && !document.isNumbers }
+    var allowsArrangingCanvases: Bool {
+        !document.isPlainText && (document.numbersSource?.allowsArrangingCanvases ?? true)
+    }
 
     func selectSheet(_ id: Worksheet.ID) {
         guard workbook[id] != nil else { return }
@@ -97,10 +103,18 @@ final class WebSession {
             workbook = allowed
             guard workbook != previous else { return }
         }
+        if let source = document.numbersSource {
+            let result = NumbersEditPolicy.reconcile(workbook, from: previous, source: source)
+            if let violation = result.violation { message = violation.localizedDescription }
+            workbook = result.workbook
+            guard workbook != previous else { return }
+        }
+        do { try workbook.refreshChangedPivotSources(from: previous) }
+        catch { message = (error as? PivotRefreshError)?.message ?? error.localizedDescription }
         undoStack.append(before)
         if undoStack.count > Self.undoLimit { undoStack.removeFirst() }
         redoStack.removeAll()
-        markChanged(layout: layout)
+        markChanged(layout: layout || previous.sheets.map(\.hiddenRows) != workbook.sheets.map(\.hiddenRows))
     }
 
     func markChanged(layout: Bool) {
@@ -364,7 +378,7 @@ final class WebSession {
         change {
             for address in selectedStoredAddresses() {
                 var cell = workbook.sheets[index][address]
-                cell.style = .default
+                cell.style = workbook.sheets[index].clearedStyle(at: address)
                 workbook.sheets[index][address] = cell
             }
         }
@@ -763,7 +777,7 @@ final class WebSession {
         }
         let wasActive = activeSheet.id == id
         change(layout: true) { _ = workbook.removeSheet(id) }
-        if wasActive, let first = workbook.visibleSheets.first { selectSheet(first.id) }
+        if wasActive, workbook[id] == nil, let first = workbook.visibleSheets.first { selectSheet(first.id) }
     }
 
     func renameSheet(_ id: Worksheet.ID, to name: String) {

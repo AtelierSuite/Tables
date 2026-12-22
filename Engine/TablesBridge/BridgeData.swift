@@ -10,7 +10,9 @@ extension Bridge {
         case "validationItems":
             return ["items": session.dropDownItems ?? []]
         case "setValidation":
-            session.setDataValidation(validation(from: r))
+            let rule = validation(from: r)
+            if session.document.isNumbers && !rule.supportsNumbersMenu { throw NumbersEditPolicy.Violation.structure }
+            session.setDataValidation(rule)
         case "clearValidation":
             session.setDataValidation(nil)
         case "enter":
@@ -31,7 +33,7 @@ extension Bridge {
     }
 
     private func validationInfo() -> [String: Any] {
-        var info: [String: Any] = ["allowed": session.allowsDataValidation]
+        var info: [String: Any] = ["allowed": session.allowsDataValidation, "listsOnly": session.document.isNumbers]
         guard let rule = session.selectedDataValidation else { return info }
         info["rule"] = [
             "kind": rule.kind.rawValue, "comparison": rule.comparison.rawValue,
@@ -73,7 +75,10 @@ extension Bridge {
 }
 
 extension WebSession {
-    var allowsDataValidation: Bool { !document.isPlainText && !document.isNumbers }
+    var allowsConditionalRules: Bool { !document.isPlainText && !document.isNumbers }
+    var allowsDataValidation: Bool {
+        allowsConditionalRules || document.numbersEditingSource?.allowsMenus(in: activeSheet.id) == true
+    }
 
     var selectedDataValidation: DataValidation? {
         guard allowsDataValidation else { return nil }

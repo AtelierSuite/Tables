@@ -171,13 +171,40 @@ final class WorkbookDocument: NSDocument {
 
     // MARK: - Exporting
 
+    @objc func refreshQueries(_ sender: Any?) {
+        guard !file.isLocked, !file.isImported else { return }
+        if state.editingAddress != nil { edit { state.commitEditing(in: &$0, then: nil) } }
+        do {
+            var copy = workbook
+            try copy.refreshQueries()
+            edit { $0 = copy }
+        } catch { presentError(error) }
+    }
+
+    @objc func refreshLink(_ sender: Any?) {
+        guard !file.isLocked, let window = windowControllers.first?.window else { return }
+        if state.editingAddress != nil { edit { state.commitEditing(in: &$0, then: nil) } }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.openXMLWorkbook, .macroEnabledWorkbook, .binaryWorkbook, .legacyWorkbook]
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let url = panel.url else { return }
+            do {
+                var copy = self.workbook
+                try copy.refreshLink(fileName: url.lastPathComponent, data: Data(contentsOf: url))
+                self.edit { $0 = copy }
+            } catch { self.presentError(error) }
+        }
+    }
+
     @objc func exportAsWorkbook(_ sender: Any?) { export(as: .openXMLWorkbook) }
+    @objc func exportNumbersWorkbook(_ sender: Any?) { export(as: .numbersDocument, allSheets: true) }
+    @objc func exportNumbersSheet(_ sender: Any?) { export(as: .numbersDocument) }
     @objc func exportAsCSV(_ sender: Any?) { export(as: .commaSeparatedText) }
     @objc func exportAsTSV(_ sender: Any?) { export(as: .tabSeparatedText) }
 
     /// Writes a copy in another format, leaving the document as it is. A
     /// delimited copy holds the sheet in front.
-    private func export(as type: UTType) {
+    private func export(as type: UTType, allSheets: Bool = false) {
         guard let window = windowControllers.first?.window else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [type]
@@ -185,9 +212,16 @@ final class WorkbookDocument: NSDocument {
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url, let self else { return }
             do {
-                let wrapper = try self.file.fileWrapper(
-                    contentType: type, existing: nil, exportSheetIndex: self.state.activeIndex(in: self.workbook)
-                )
+                let index = self.state.activeIndex(in: self.workbook)
+                let wrapper: FileWrapper
+                if type == .numbersDocument {
+                    guard !self.file.isLocked, self.file.password == nil else { throw CocoaError(.fileWriteNoPermission) }
+                    let data = try allSheets ? NumbersWriter.exportWorkbook(self.workbook)
+                        : NumbersWriter.exportSheet(in: self.workbook, at: index)
+                    wrapper = FileWrapper(regularFileWithContents: data)
+                } else {
+                    wrapper = try self.file.fileWrapper(contentType: type, existing: nil, exportSheetIndex: index)
+                }
                 try wrapper.write(to: url, options: .atomic, originalContentsURL: nil)
             } catch {
                 self.presentError(error, modalFor: window, delegate: nil, didPresent: nil, contextInfo: nil)
@@ -213,6 +247,18 @@ final class WorkbookDocument: NSDocument {
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(refreshQueries(_:)) {
+            return !file.isLocked && !file.isImported && workbook.hasQueryTables
+        }
+        if item.action == #selector(refreshLink(_:)) {
+            return !file.isLocked && !file.isImported && workbook.hasWorkbookLinks
+        }
+        if item.action == #selector(exportNumbersWorkbook(_:)) {
+            return !file.isLocked && file.password == nil && NumbersWriter.canExportWorkbook(workbook)
+        }
+        if item.action == #selector(exportNumbersSheet(_:)) {
+            return !file.isLocked && file.password == nil && !activeSheet.isChartSheet
+        }
         // Delimited text and Numbers documents have nowhere to keep them.
         if item.action == #selector(showDocumentProperties(_:)) || item.action == #selector(runPageLayout(_:))
             || item.action == #selector(setPassword(_:)) {
@@ -273,6 +319,8 @@ final class WorkbookDocument: NSDocument {
             if let violation { state.errorMessage = violation.localizedDescription }
             new = allowed
         }
+        do { try new.refreshChangedPivotSources(from: old) }
+        catch { state.errorMessage = (error as? PivotRefreshError)?.message ?? error.localizedDescription }
         file.workbook = new
         record(from: old, to: new)
         notify()
@@ -326,26 +374,28 @@ final class WorkbookDocument: NSDocument {
     /// workbook's first visible sheet.
     private func prepareSession() {
         if let id = file.workbook.openingSheetID { state.selectSheet(id, in: file.workbook) }
-        state.allowsComments = !file.isPlainText && !file.isNumbers
+        state.allowsComments = file.numbersEditingSource?.allowsComments(in: activeSheet.id) ?? !file.isPlainText
         state.allowsDefinedNames = !file.isPlainText && !file.isNumbers
         state.allowsFreezingPanes = !file.isPlainText && !file.isNumbers
         state.allowsDataValidation = !file.isPlainText && !file.isNumbers
-        state.allowsArrangingCanvases = !file.isPlainText && !file.isNumbers
+        state.allowsArrangingCanvases = !file.isPlainText && (file.numbersSource?.allowsArrangingCanvases ?? true)
         state.allowsLayingOutTables = !file.isPlainText
         state.isNumbersDocument = file.isNumbers
+        state.numbersSource = file.numbersSource
         refreshCapabilities()
     }
 
     /// What the active sheet can keep, which changes from sheet to sheet in a
     /// Numbers document.
     func refreshCapabilities() {
-        state.allowsComments = !file.isPlainText && !file.isNumbers
+        state.allowsComments = file.numbersEditingSource?.allowsComments(in: activeSheet.id) ?? !file.isPlainText
         state.allowsDefinedNames = !file.isPlainText && !file.isNumbers
         state.allowsFreezingPanes = !file.isPlainText && !file.isNumbers
         state.allowsDataValidation = !file.isPlainText && !file.isNumbers
-        state.allowsArrangingCanvases = !file.isPlainText && !file.isNumbers
+        state.allowsArrangingCanvases = !file.isPlainText && (file.numbersSource?.allowsArrangingCanvases ?? true)
         state.allowsLayingOutTables = !file.isPlainText
         state.isNumbersDocument = file.isNumbers
+        state.numbersSource = file.numbersSource
         state.allowsInsertingAndDeleting = file.allowsMovingCells(in: state.activeSheetID)
         state.formatting = file.formatting(in: state.activeSheetID)
     }

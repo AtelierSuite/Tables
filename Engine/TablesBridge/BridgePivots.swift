@@ -28,6 +28,9 @@ extension Bridge {
                   var pivot = session.workbook.pivotTable(id) else { return nil }
             let cache = session.workbook.pivotCache(pivot.cacheID)
             let valid = { (field: Int) in pivot.fields.indices.contains(field) }
+            let onRows = r["valuesOnRows"] as? Bool ?? pivot.valuesOnRows
+            let axis = onRows ? pivot.rowFields : pivot.columnFields
+            let position = Self.integer(r["valuesPosition"]) ?? axis.firstIndex(of: PivotTable.valuesField) ?? Int.max
             pivot.rowFields = Self.integers(r["rows"]).filter(valid)
             pivot.columnFields = Self.integers(r["columns"]).filter(valid)
             pivot.filters = Self.integers(r["filters"]).filter(valid).map { field in
@@ -45,8 +48,11 @@ extension Bridge {
                 }
                 let index = pivot.dataFields.count - 1
                 if let aggregation { pivot.setAggregation(aggregation, forValueAt: index) }
-                pivot.dataFields[index].share = (entry["share"] as? String).flatMap(PivotShare.init(rawValue:))
+                let share = (entry["share"] as? String).flatMap(PivotShare.init(rawValue:))
+                if share != pivot.dataFields[index].share { pivot.dataFields[index].share = share }
             }
+            pivot.valuesOnRows = onRows
+            pivot.valuesPosition = position
             pivot.showsRowGrandTotals = r["rowTotals"] as? Bool ?? pivot.showsRowGrandTotals
             pivot.showsColumnGrandTotals = r["columnTotals"] as? Bool ?? pivot.showsColumnGrandTotals
             for (key, value) in r["hidden"] as? [String: Any] ?? [:] {
@@ -103,6 +109,7 @@ extension Bridge {
 
     private func pivotInfo(_ pivot: PivotTable) -> [String: Any] {
         let workbook = session.workbook
+        let cache = workbook.pivotCache(pivot.cacheID)
         let fields = pivot.fields.indices.map { field -> [String: Any] in
             let area: String
             if pivot.rowFields.contains(field) {
@@ -121,7 +128,8 @@ extension Bridge {
                     return ["position": position, "label": label, "hidden": hidden]
                 }
             }
-            return ["name": pivot.fields[field].name, "area": area, "items": area == "none" ? [] : items]
+            return ["name": pivot.fields[field].name, "area": area, "items": area == "none" ? [] : items,
+                    "formula": cache?.formula(for: field) ?? ""]
         }
         let slicers = workbook.slicerCaches(for: pivot).map { slicer -> [String: Any] in
             let labels = workbook.slicerItemLabels(of: slicer)
@@ -140,6 +148,7 @@ extension Bridge {
                 ["name": data.name, "field": data.field, "aggregation": data.aggregation.rawValue,
                  "share": data.share?.rawValue ?? ""] as [String: Any]
             },
+            "valuesOnRows": pivot.valuesOnRows, "valuesPosition": pivot.valuesPosition,
             "rowTotals": pivot.showsRowGrandTotals, "columnTotals": pivot.showsColumnGrandTotals,
             "slicers": slicers, "sliceable": workbook.pivotFieldsWithoutSlicer(of: pivot),
             "shares": PivotShare.allCases.map { ["id": $0.rawValue, "label": $0.label] },

@@ -204,7 +204,7 @@ public enum FormulaLogic {
         var result: [Bool] = []
         for index in 0..<call.count where !call.isMissing(index) {
             let value = call.value(index)
-            if call.isReference(index) || value.isMatrix {
+            if call.isCollection(index, value: value) {
                 for cell in value.flattened {
                     switch cell {
                     case .boolean(let flag): result.append(flag)

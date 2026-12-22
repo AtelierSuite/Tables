@@ -103,8 +103,15 @@ struct WorkbookCommands: Commands {
                 Button("Mac.Menu.NewSheet") { edit { $0.addSheet(in: &$1) } }
                 Button("Toolbar.InsertFunction") { show(.functions) }
                     .disabled(!hasCells)
-                Button("Toolbar.InsertChart") { show(.chart) }
-                    .disabled(!hasCells)
+                Button("Pivot.Menu") { edit { $0.beginEditingPivotTable(in: &$1) } }
+                    .disabled(!hasCells || isEditing || state?.allowsDataValidation != true)
+                if state?.isNumbersDocument == true {
+                    Button("Chart.Menu.Edit") { show(.chart) }
+                        .disabled(sheet?.numbersCharts.isEmpty != false)
+                } else {
+                    Button("Toolbar.InsertChart") { show(.chart) }
+                        .disabled(!hasCells)
+                }
                 Divider()
                 Button("CellMenu.NewComment") {
                     guard let context else { return }
@@ -130,7 +137,7 @@ struct WorkbookCommands: Commands {
                 }
                 .disabled(!hasStyles || isEditing)
                 Divider()
-                Button("Panel.Format.Title") { show(.format) }
+                Button { show(.format) } label: { Text("\(Text("Panel.Format.Title"))…") }
                 Button("Toolbar.NumberFormat") { show(.numberFormat) }
                 Divider()
                 Button("Format.Merge.Merge") { edit { $0.mergeSelection(in: &$1) } }
@@ -192,7 +199,10 @@ struct WorkbookCommands: Commands {
                 Button("Mac.Menu.FreezeFirstColumn") { edit { $0.freezePanes(rows: 0, columns: 1, in: &$1) } }
                 Button("Mac.Menu.FreezeAtSelection") { edit { $0.freezePanesAtSelection(in: &$1) } }
                 Button("Mac.Menu.Unfreeze") { edit { $0.freezePanes(rows: 0, columns: 0, in: &$1) } }
-                Divider()
+            }
+            .disabled(state?.allowsHeaderFreeze != true || !hasCells)
+            Divider()
+            Group {
                 Toggle("View.GridLines", isOn: viewOption(\.showsGridLines))
                 Toggle("View.Headings", isOn: viewOption(\.showsHeadings))
                 Toggle("View.ShowFormulas", isOn: viewOption(\.showsFormulas))

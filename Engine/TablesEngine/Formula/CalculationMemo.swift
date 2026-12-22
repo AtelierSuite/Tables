@@ -8,6 +8,7 @@ final class CalculationMemo: @unchecked Sendable {
     }
 
     struct Dependencies: Sendable {
+        var definitions: [String] = []
         var cells: [Place] = []
         var ranges: [(sheet: Int, range: CellRange)] = []
     }

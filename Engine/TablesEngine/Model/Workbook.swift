@@ -256,6 +256,8 @@ public struct ValueMetadata: Hashable, Sendable {
     public var typeNames: [String]
     /// Each `<futureMetadata>` but the dynamic-array one, which Tables writes itself.
     public var futureMetadata: [String]
+    public var metadataStrings: String?
+    public var mdxMetadata: String?
     /// The `<valueMetadata>` element.
     public var blocks: String
     /// How many blocks it holds, so a `vm` past them is never written.
@@ -596,6 +598,46 @@ public struct Workbook: Hashable, Sendable {
         guard !trimmed.isEmpty, trimmed != sheets[index].name else { return }
         var candidate = self
         candidate.sheets.remove(at: index)
-        sheets[index].name = candidate.uniqueSheetName(basedOn: trimmed)
+        let previous = sheets[index].name
+        let updated = candidate.uniqueSheetName(basedOn: trimmed)
+        guard updated != previous else { return }
+        sheets[index].name = updated
+        let names = [previous.lowercased(): updated]
+        func rename(_ formula: String) -> String {
+            guard formula.contains("!") else { return formula }
+            return FormulaNameRewriter.rewrite(formula, sheets: names, tables: [:])
+        }
+        for i in sheets.indices {
+            for (address, cell) in sheets[i].cells {
+                guard let formula = cell.formula else { continue }
+                let rewritten = rename(formula)
+                if rewritten != formula {
+                    sheets[i].cells[address]?.formula = rewritten
+                    if cell.savedResultInputs != nil, cell.savedResultInputs != Cell.invalidatedInputs {
+                        sheets[i].cells[address]?.savedResultInputs = Cell.unverifiedInputs
+                    }
+                }
+            }
+            for j in sheets[i].conditionalRules.indices {
+                sheets[i].conditionalRules[j].formulas = sheets[i].conditionalRules[j].formulas.map(rename)
+            }
+            for j in sheets[i].dataValidations.indices {
+                sheets[i].dataValidations[j].formula1 = sheets[i].dataValidations[j].formula1.map(rename)
+                sheets[i].dataValidations[j].formula2 = sheets[i].dataValidations[j].formula2.map(rename)
+            }
+        }
+        for i in definedNames.indices { definedNames[i].formula = rename(definedNames[i].formula) }
+        for i in tables.indices {
+            for j in tables[i].columnDetails.indices {
+                tables[i].columnDetails[j].calculatedFormula = tables[i].columnDetails[j].calculatedFormula.map(rename)
+            }
+        }
+        for i in pivotCaches.indices {
+            if case .worksheet(let sheet?, let reference, let name) = pivotCaches[i].source,
+               sheet.caseInsensitiveCompare(previous) == .orderedSame {
+                pivotCaches[i].source = .worksheet(sheet: updated, reference: reference, name: name)
+            }
+        }
+        recalculate()
     }
 }

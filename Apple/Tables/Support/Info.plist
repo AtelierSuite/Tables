@@ -115,6 +115,18 @@
 				<string>com.microsoft.excel.xls</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Excel Binary Workbook</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.microsoft.excel.xlsb</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
@@ -332,6 +344,28 @@
 				<key>public.mime-type</key>
 				<array>
 					<string>application/vnd.ms-excel</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+				<string>public.spreadsheet</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Excel Binary Workbook</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.microsoft.excel.xlsb</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>xlsb</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/vnd.ms-excel.sheet.binary.macroEnabled.12</string>
 				</array>
 			</dict>
 		</dict>

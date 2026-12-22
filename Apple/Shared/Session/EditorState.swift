@@ -129,15 +129,12 @@ final class EditorState {
     /// has nowhere to keep styling, and in a Numbers document only what can be
     /// saved back into it.
     var formatting = FormattingKinds.all
-    /// False for delimited text and Numbers documents, which have nowhere to
-    /// keep comments and notes.
     var allowsComments = true
     /// False for delimited text and Numbers documents, which have nowhere to
     /// keep defined names.
     var allowsDefinedNames = true
-    /// False for delimited text and Numbers documents, which have nowhere to
-    /// keep frozen rows and columns.
     var allowsFreezingPanes = true
+    var allowsHeaderFreeze: Bool { allowsFreezingPanes || isNumbersDocument }
     /// False for delimited text and Numbers documents, which have nowhere to
     /// keep data validation rules.
     var allowsDataValidation = true
@@ -152,8 +149,6 @@ final class EditorState {
     /// Delimited text and Numbers documents have nowhere to keep grouped
     /// rows and columns either.
     var allowsOutlines: Bool { allowsFreezingPanes }
-    /// False for delimited text and Numbers documents, which can't keep
-    /// sheets laid out together on a canvas, or moved about on one.
     var allowsArrangingCanvases = true
     /// False for delimited text, which has no tables to lay out: moving and
     /// naming the tables on a canvas, which Numbers documents keep too.
@@ -162,6 +157,7 @@ final class EditorState {
     /// table leaves no table selected, as in Numbers — even the one table of a
     /// sheet with no others, which is shown as a grid rather than on a canvas.
     var isNumbersDocument = false
+    @ObservationIgnored weak var numbersSource: NumbersSource?
     /// False for a Numbers table that something Tables can't move along with
     /// its cells depends on — a chart, a filter, a merged cell: inserting or
     /// deleting rows and columns would leave it behind.

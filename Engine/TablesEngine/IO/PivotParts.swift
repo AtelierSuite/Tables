@@ -201,7 +201,8 @@ public enum PivotParts {
         var fields: [PivotCacheField] = []
         for element in root.firstChild(named: "cacheFields")?.children(named: "cacheField") ?? [] {
             var field = PivotCacheField(name: element.attribute("name") ?? "")
-            field.isStored = isOn(element.attribute("databaseField"), default: true)
+            if element.firstChild(named: "fieldGroup") == nil { field.formula = element.attribute("formula") }
+            field.isStored = isOn(element.attribute("databaseField"), default: field.formula == nil)
             field.isDerived = !field.isStored
                 || element.attribute("formula") != nil || element.firstChild(named: "fieldGroup") != nil
             field.sharedItems = element.firstChild(named: "sharedItems")?.children.compactMap(value(from:)) ?? []
@@ -251,10 +252,6 @@ public enum PivotParts {
         pivot.columnHeaderCaption = root.attribute("colHeaderCaption")
         pivot.grandTotalCaption = root.attribute("grandTotalCaption")
 
-        let customSubtotals = [
-            "sumSubtotal", "countASubtotal", "avgSubtotal", "maxSubtotal", "minSubtotal", "productSubtotal",
-            "countSubtotal", "stdDevSubtotal", "stdDevPSubtotal", "varSubtotal", "varPSubtotal",
-        ]
         for (index, element) in (root.firstChild(named: "pivotFields")?.children(named: "pivotField") ?? []).enumerated() {
             var field = PivotField(name: cache.fields.indices.contains(index) ? cache.fields[index].name : "")
             field.fileIndex = index
@@ -263,7 +260,10 @@ public enum PivotParts {
             field.isOutline = isOn(element.attribute("outline"), default: true)
             field.subtotalOnTop = isOn(element.attribute("subtotalTop"), default: true)
             field.sortType = element.attribute("sortType").flatMap { $0 == "manual" ? nil : $0 }
-            field.hasCustomSubtotals = customSubtotals.contains { isOn(element.attribute($0), default: false) }
+            field.customSubtotals = PivotAggregation.allCases.filter {
+                isOn(element.attribute($0.subtotalKind + "Subtotal"), default: false)
+            }
+            if !field.customSubtotals.isEmpty { field.hasDefaultSubtotal = false }
             field.items = element.firstChild(named: "items")?.children(named: "item").map { item in
                 PivotItem(
                     sharedIndex: item.attribute("t") == nil ? item.attribute("x").flatMap(Int.init) ?? 0 : nil,
@@ -274,6 +274,15 @@ public enum PivotParts {
         func axis(_ name: String) -> [Int] {
             root.firstChild(named: name)?.children(named: "field").map { $0.attribute("x").flatMap(Int.init) ?? 0 } ?? []
         }
+        func items(_ name: String) -> [AxisItem] {
+            root.firstChild(named: name)?.children(named: "i").map { line in
+                AxisItem(kind: line.attribute("t"), repeated: line.attribute("r").flatMap(Int.init) ?? 0,
+                         indexes: line.children(named: "x").map { $0.attribute("v").flatMap(Int.init) ?? 0 },
+                         dataIndex: line.attribute("i").flatMap(Int.init) ?? 0)
+            } ?? []
+        }
+        pivot.rowItems = items("rowItems")
+        pivot.columnItems = items("colItems")
         pivot.rowFields = axis("rowFields")
         pivot.columnFields = axis("colFields")
         pivot.filters = root.firstChild(named: "pageFields")?.children(named: "pageField").compactMap { element in
@@ -286,6 +295,8 @@ public enum PivotParts {
             var data = PivotDataField(
                 name: element.attribute("name") ?? "", field: field,
                 aggregation: PivotAggregation(rawValue: element.attribute("subtotal") ?? "sum") ?? .sum)
+            data.baseField = element.attribute("baseField").flatMap(Int.init) ?? 0
+            data.baseItem = element.attribute("baseItem").flatMap(Int.init) ?? 0
             data.showDataAs = element.attribute("showDataAs").flatMap { $0 == "normal" ? nil : $0 }
             if let subtotal = element.attribute("subtotal"), PivotAggregation(rawValue: subtotal) == nil {
                 data.showDataAs = subtotal
@@ -428,6 +439,10 @@ public enum PivotParts {
             } else {
                 element = XMLElement(name: "cacheField", attributes: ["name": field.name, "numFmtId": "0"])
             }
+            if let formula = field.formula {
+                element.setAttribute("formula", formula)
+                element.setAttribute("databaseField", "0")
+            }
             guard !field.isDerived, let items = XMLLite.fragment(sharedItems(for: field, values: values), namespaces: [:])
             else {
                 elements.append(element)
@@ -550,7 +565,7 @@ public enum PivotParts {
             var xml = "<dataField name=\"\(XMLLite.escape(data.name))\" fld=\"\(data.field)\""
             if data.aggregation != .sum { xml += " subtotal=\"\(data.aggregation.rawValue)\"" }
             if let shown = data.showDataAs { xml += " showDataAs=\"\(XMLLite.escape(shown))\"" }
-            xml += " baseField=\"0\" baseItem=\"0\""
+            xml += " baseField=\"\(data.baseField)\" baseItem=\"\(data.baseItem)\""
             if let format = data.numberFormatID { xml += " numFmtId=\"\(format)\"" }
             return xml + "/>"
         }))
@@ -576,6 +591,12 @@ public enum PivotParts {
                 axis = nil
             }
             element.setAttribute("axis", axis)
+            if !field.customSubtotals.isEmpty {
+                element.setAttribute("defaultSubtotal", "0")
+                for function in PivotAggregation.allCases {
+                    element.setAttribute(function.subtotalKind + "Subtotal", field.customSubtotals.contains(function) ? "1" : nil)
+                }
+            }
             element.setAttribute("dataField", pivot.dataFields.contains { $0.field == index } ? "1" : nil)
             var oldItems: [Int: XMLElement] = [:]
             if let items = element.firstChild(named: "items") {
@@ -604,6 +625,10 @@ public enum PivotParts {
             fieldList.insertChild(element, at: index)
         }
 
+        root.setAttribute("dataOnRows", pivot.rowFields.contains(PivotTable.valuesField) ? "1" : nil)
+        if root.attribute("dataPosition") != nil {
+            root.setAttribute("dataPosition", pivot.dataFields.isEmpty ? nil : String(pivot.valuesPosition))
+        }
         root.setAttribute("rowGrandTotals", pivot.showsRowGrandTotals ? nil : "0")
         root.setAttribute("colGrandTotals", pivot.showsColumnGrandTotals ? nil : "0")
         root.setAttribute("rowHeaderCaption", pivot.rowHeaderCaption)

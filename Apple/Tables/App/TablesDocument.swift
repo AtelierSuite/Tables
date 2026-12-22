@@ -43,6 +43,7 @@ struct TablesDocument: FileDocument {
     mutating func finishImport() { file.finishImport() }
 
     var numbersSource: NumbersSource? { file.numbersSource }
+    var numbersEditingSource: NumbersSource? { file.numbersEditingSource }
     var isNumbers: Bool { file.isNumbers }
     var unsupportedFeatures: UnsupportedFeatureReport { file.unsupportedFeatures }
 

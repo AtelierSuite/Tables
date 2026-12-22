@@ -130,7 +130,7 @@ extension Worksheet {
         rememberSort(state)
         // The rows a filter hides are the ones its criteria turn away, wherever
         // the sort put them.
-        if autoFilter != nil { applyAutoFilter() }
+        reapplyFilters(intersecting: body)
     }
 
     /// Moves the cells and notes of `body` a line at a time to where
@@ -172,7 +172,7 @@ extension Worksheet {
     }
 
     /// Whether a legacy array formula's block, wherever it starts, covers any of `range`.
-    func hasArrayFormula(reaching range: CellRange) -> Bool {
+    public func hasArrayFormula(reaching range: CellRange) -> Bool {
         cells.contains { address, cell in
             guard let extent = cell.arrayExtent else { return false }
             return CellRange(
@@ -300,9 +300,13 @@ extension Worksheet {
     /// the sorted rows are the filter's, as Excel does, and on the sheet
     /// itself otherwise.
     mutating func rememberSort(_ state: SortState) {
-        if let filter = autoFilter, let rows = filter.dataRows, filter.range.columnRange == state.range.columnRange,
+        if let filter = filter(at: state.range.start), let rows = filter.dataRows, filter.range.columnRange == state.range.columnRange,
            rows == state.range.rowRange {
-            autoFilter?.sortStateXML = state.xml
+            if tableFilters[filter.range] != nil {
+                tableFilters[filter.range]?.sortStateXML = state.xml
+            } else {
+                worksheetFilter?.sortStateXML = state.xml
+            }
             return
         }
         preservedElements.removeAll { $0.name == "sortState" }
