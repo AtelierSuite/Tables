@@ -60,6 +60,16 @@ struct NumberFormatFidelityTests {
         #expect(text(noonAndABit, "mm:ss.0") == "00:01.2")
     }
 
+    @Test("Numbers too large for an Int")
+    func hugeNumbers() {
+        #expect(text(1e20, "# ?/?") == "100000000000000000000")
+        #expect(text(-1e20, "?/8") == "-100000000000000000000/1")
+        #expect(text(1e18, "[h]:mm").hasPrefix("24000000000000000000:"))
+        #expect(text(-1e300, "[ss]").count > 300)
+        #expect(text(1.7e308, "ss.000") == "00.000")
+        #expect(text(1.3, "ss.00000000000000000000").count == 23)
+    }
+
     @Test("Japanese eras")
     func eras() {
         #expect(text(serial(2024, 1, 15), "ggge\"年\"m\"月\"d\"日\"") == "令和6年1月15日")
