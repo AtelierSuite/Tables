@@ -484,6 +484,7 @@ final class Bridge {
                 "textColor": style.textColorHex.map(Self.css) ?? NSNull(), "fill": style.fillColorHex.map(Self.css) ?? NSNull(),
                 "numberFormat": style.numberFormat, "indent": style.indent, "checkbox": style.showsCheckbox,
                 "fontName": style.displayFontName ?? NSNull(), "rotation": style.textRotation,
+                "inset": style.textInset ?? NSNull(),
             ] as [String: Any],
             "status": ["count": count, "numbers": numbers, "sum": sum, "average": numbers > 0 ? sum / Double(numbers) : 0],
             "canMerge": session.canMergeSelection,

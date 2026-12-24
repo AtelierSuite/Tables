@@ -305,7 +305,8 @@ private struct PreviewCanvas {
         if style.isStruckThrough { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         let string = NSAttributedString(string: text, attributes: attributes)
 
-        let box = frame.insetBy(dx: 4, dy: 2)
+        let padding = style.padding(in: frame)
+        let box = frame.insetBy(dx: padding.width, dy: padding.height)
         guard box.width > 0, box.height > 0 else { return }
         let measured = string.boundingRect(
             with: CGSize(width: style.wrapsText ? box.width : 100_000, height: 100_000),

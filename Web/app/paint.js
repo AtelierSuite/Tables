@@ -466,7 +466,8 @@ function drawText(ctx, op, palette) {
   let lineHeight = ascent + set.descent;
 
   // The same padding the cell editor has, so opening it does not shift the text.
-  let box = [frame[0] + 6, frame[1] + 2, frame[2] - 12, frame[3] - 4];
+  const [padX, padY] = op.pad ?? [6, 2];
+  let box = [frame[0] + padX, frame[1] + padY, frame[2] - 2 * padX, frame[3] - 2 * padY];
   const indent = op.ind ?? 0;
   if (indent > 0) {
     if (op.h !== "r" || op.indb) box[0] += indent;
@@ -493,7 +494,7 @@ function drawText(ctx, op, palette) {
   const wraps = Boolean(op.wrap);
   let room = box[2];
   if (op.ov && !wraps) {
-    const reach = [op.ov[0] + 6, op.ov[1], op.ov[2] - 12, op.ov[3]];
+    const reach = [op.ov[0] + padX, op.ov[1], op.ov[2] - 2 * padX, op.ov[3]];
     const boxMaxX = box[0] + box[2], reachMaxX = reach[0] + reach[2];
     if (op.h === "r") room = boxMaxX - reach[0];
     else if (op.h === "c") room = 2 * Math.min(box[0] + box[2] / 2 - reach[0], reachMaxX - (box[0] + box[2] / 2));

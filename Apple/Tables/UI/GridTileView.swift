@@ -499,7 +499,7 @@ enum CellPainter {
             let row = painted.address.row
             guard let reach = Worksheet.overflowReach(
                 of: painted.address.column, within: span, textWidth: width,
-                alignment: CellFormatter.alignment(for: painted.cell), padding: 6 * zoom, indent: style.indentPoints * zoom,
+                alignment: CellFormatter.alignment(for: painted.cell), padding: (style.textInset ?? CellStyle.standardPadding.width) * zoom, indent: style.indentPoints * zoom,
                 selection: painted.selection, columnWidth: { metrics.frame(for: CellAddress(row: row, column: $0)).width }
             ) else { continue }
             for column in reach.lowerBound..<reach.upperBound {
@@ -584,8 +584,9 @@ enum CellPainter {
         // The box the glyphs get. The in-cell editor pads to match, so opening
         // it does not shift the text the cell was already showing.
         // Indent pads the edge the text is aligned to, matching Excel.
+        let padding = style.padding(in: frame, zoom: zoom)
         let box = TextFitting.indented(
-            frame.insetBy(dx: 6 * zoom, dy: 2 * zoom), by: style.indentPoints * zoom,
+            frame.insetBy(dx: padding.width, dy: padding.height), by: style.indentPoints * zoom,
             alignment: horizontal, spread: style.horizontalSpread
         )
         guard box.width > 0, box.height > 0 else { return }
@@ -612,7 +613,7 @@ enum CellPainter {
         // The width the text has, out to the far edge of its overflow.
         var room = box.width
         if let overflow, !wraps {
-            let reach = overflow.insetBy(dx: 6 * zoom, dy: 0)
+            let reach = overflow.insetBy(dx: padding.width, dy: 0)
             switch horizontal {
             case .trailing: room = box.maxX - reach.minX
             case .center: room = 2 * min(box.midX - reach.minX, reach.maxX - box.midX)

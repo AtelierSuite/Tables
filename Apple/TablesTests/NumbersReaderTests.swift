@@ -157,12 +157,57 @@ struct NumbersReaderTests {
         var table = NumbersDocumentBuilder.Table(name: "Table 1", rows: [[.text("A")], [], []])
         table.defaultRowHeight = 23
         table.hasStyles = true
+        document.bodyFontName = "HiraKakuProN-W3"
         document.addSheet("Sheet 1", tables: [table])
         let sheet = try NumbersReader.workbook(from: document.singleFile()).sheets[0]
 
         #expect(sheet.rowHeights.isEmpty)
-        #expect(sheet.standardRowHeight == 18, "a line of 10-point text and its padding")
+        #expect(sheet.standardRowHeight == 18, "a line of 10-point text without its gap, and its padding")
         #expect(sheet.totalHeight == 18 * Double(sheet.rowCount))
+    }
+
+    @Test("Without fitted heights, a row is as tall as its lines and the padding its style sets")
+    func paddedRows() throws {
+        var document = NumbersDocumentBuilder()
+        document.bodyFontName = "HiraKakuProN-W3"
+        document.bodyPadding = 10
+        let long = String(repeating: "wrapped ", count: 60)
+        var table = NumbersDocumentBuilder.Table(name: "Table 1", rows: [[.text("A")], [.text("B\nC")], [.text(long)], []])
+        table.hasStyles = true
+        document.addSheet("Sheet 1", tables: [table])
+        let sheet = try NumbersReader.workbook(from: document.singleFile()).sheets[0]
+
+        #expect(sheet.height(ofRow: 0) == 30)
+        #expect(sheet.height(ofRow: 1) == 40)
+        #expect(sheet.height(ofRow: 2) >= 50)
+        #expect(sheet.height(ofRow: 3) == 30, "a row with nothing in it is a line tall")
+    }
+
+    @Test("Cells keep the padding their style sets, or Numbers' own where it sets none")
+    func cellPadding() throws {
+        func inset(_ padding: Float?) throws -> Double? {
+            var document = NumbersDocumentBuilder()
+            document.bodyPadding = padding
+            var table = NumbersDocumentBuilder.Table(name: "Table 1", rows: [[.text("A")], []])
+            table.hasStyles = true
+            document.addSheet("Sheet 1", tables: [table])
+            let sheet = try NumbersReader.workbook(from: document.singleFile()).sheets[0]
+            #expect(sheet[CellAddress(row: 1, column: 0)].style.textInset == sheet[CellAddress(row: 0, column: 0)].style.textInset)
+            return sheet[CellAddress(row: 0, column: 0)].style.textInset
+        }
+        #expect(try inset(8) == 8)
+        #expect(try inset(nil) == 4)
+        #expect(try inset(0) == 0, "a padding with no sides given is none")
+    }
+
+    @Test("Text is set in from the cell's edges by its style's padding, and less in a row too short for it")
+    func paddingInFrame() {
+        var style = CellStyle()
+        let frame = CGRect(x: 0, y: 0, width: 100, height: 60)
+        #expect(style.padding(in: frame, zoom: 2) == CGSize(width: 12, height: 4))
+        style.textInset = 8
+        #expect(style.padding(in: frame, zoom: 2) == CGSize(width: 16, height: 16))
+        #expect(style.padding(in: CGRect(x: 0, y: 0, width: 100, height: 11)) == CGSize(width: 8, height: 5))
     }
 
     @Test("Rows and columns hidden by hand or filtered out, which Numbers keeps by UUID")
@@ -436,6 +481,9 @@ struct NumbersDocumentBuilder {
     /// Types of object stored that way, wherever they are.
     var patchedTypes: Set<Int> = []
     private var stylesheet: Styles?
+    /// The font and padding of the body's styles, which leave them out when nil.
+    var bodyFontName: String?
+    var bodyPadding: Float?
 
     /// The document's styles, made by the first table that has them.
     struct Styles {
@@ -716,14 +764,22 @@ struct NumbersDocumentBuilder {
         }
         let black = ProtobufWriter().varint(1, 1).float(3, 0).float(4, 0).float(5, 0).float(6, 1)
         let grey = ProtobufWriter().varint(1, 1).float(3, 192 / 255).float(4, 192 / 255).float(5, 192 / 255).float(6, 1)
+        let bodyCharacter = ProtobufWriter().float(3, 10).message(7, black)
         let bodyText = add(type: 2022, ProtobufWriter().message(1, base("Body"))
-            .message(11, ProtobufWriter().float(3, 10).message(7, black)).message(12, ProtobufWriter().varint(1, 4)))
+            .message(11, bodyFontName.map { bodyCharacter.string(5, $0) } ?? bodyCharacter).message(12, ProtobufWriter().varint(1, 4)))
         let headerText = add(type: 2022, ProtobufWriter().message(1, base("Header", parent: bodyText))
             .message(11, ProtobufWriter().bool(1, true)))
         let boldText = add(type: 2022, ProtobufWriter().message(1, base(nil, parent: bodyText, variation: true))
             .varint(10, 1).message(11, ProtobufWriter().bool(1, true)).message(12, ProtobufWriter()))
+        var cellProperties = ProtobufWriter().bool(3, true).varint(8, 0)
+        if let bodyPadding {
+            // As Numbers does, a padding of nothing is written with no sides.
+            let sides = bodyPadding == 0 ? ProtobufWriter()
+                : (1...4).reduce(ProtobufWriter()) { $0.float($1, bodyPadding) }
+            cellProperties = cellProperties.message(9, sides)
+        }
         let bodyCell = add(type: 6004, ProtobufWriter().message(1, base("Body Cell"))
-            .message(11, ProtobufWriter().bool(3, true).varint(8, 0)))
+            .message(11, cellProperties))
         let headerCell = add(type: 6004, ProtobufWriter().message(1, base("Header Cell", parent: bodyCell))
             .message(11, ProtobufWriter().message(1, ProtobufWriter().message(1, grey))))
         let all = [bodyText, headerText, boldText, bodyCell, headerCell]

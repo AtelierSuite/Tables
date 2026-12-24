@@ -1754,7 +1754,7 @@ struct SheetGridView: View {
                 // so opening the editor neither grows the box nor shifts the
                 // glyphs. A field too narrow to hold what is being typed scrolls
                 // its own contents, which is what a spreadsheet does anyway.
-                .padding(.horizontal, 6 * metrics.zoom)
+                .padding(.horizontal, activeSheet[address].style.padding(in: frame, zoom: metrics.zoom).width)
                 .frame(width: frame.width, height: height, alignment: .leading)
                 .background(Color.sheetBackground)
                 .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Color.accentColor, lineWidth: 2.5))

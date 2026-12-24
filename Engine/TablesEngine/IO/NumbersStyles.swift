@@ -52,6 +52,9 @@ public enum NumbersStyles {
         public static let fill = 1
         public static let wraps = 3
         public static let verticalAlignment = 8
+        /// A `TSWP.PaddingArchive`, whose sides Numbers always sets alike.
+        public static let padding = 9
+        public static let paddingLeft = 1
     }
 
     // MARK: - What can be edited
@@ -238,7 +241,14 @@ public enum NumbersStyles {
             style.fillGradient = fill?.message(2).flatMap(NumbersStyles.gradient)
             style.wrapsText = cellValue(flag(Number.wraps)) ?? true
             style.verticalAlignment = Self.verticalAlignment(cellValue { $0.uint(Number.verticalAlignment) })
+            // A side the padding leaves out is zero.
+            let padding = cellValue { $0.message(Number.padding).map { $0.float(Number.paddingLeft) ?? 0 } }
+            style.textInset = padding.flatMap { $0.isFinite ? min(max(Double($0), 0), 200) : nil }
+                ?? Self.defaultPadding
         }
+
+        /// The padding of a cell whose styles set none.
+        static let defaultPadding = 4.0
 
         public static func horizontalAlignment(_ value: UInt64?) -> HorizontalTextAlignment {
             switch value {

@@ -1435,6 +1435,8 @@ export class GridView extends EventTarget {
     style.fontWeight = state.style.bold ? "bold" : "normal";
     style.fontFamily = state.style.fontName ? familyFor(state.style.fontName) : "";
     style.fontStyle = state.style.italic ? "italic" : "normal";
+    const inset = state.style.inset;
+    style.padding = inset == null ? "" : `${Math.min(inset, frame.height / z / 2) * z}px ${inset * z}px`;
     if (this.editing) {
       // Grow with the text, as far as the window allows.
       style.width = "0px";

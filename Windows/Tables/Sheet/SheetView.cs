@@ -754,8 +754,9 @@ public sealed class SheetView : UserControl
         {
             "center" => TextAlignment.Center, "trailing" => TextAlignment.Right, _ => TextAlignment.Left,
         };
-        var inset = Math.Max(6 * zoom - 0.5, 0);
-        editor.Padding = new Thickness(inset, 1.5 * zoom, inset, 1.5 * zoom);
+        var inset = Math.Max((state.TextInset ?? 6) * zoom - 0.5, 0);
+        var insetY = Math.Max((state.TextInset ?? 2) - 0.5, 0) * zoom;
+        editor.Padding = new Thickness(inset, insetY, inset, insetY);
         Reveal(state.ActiveRow, state.ActiveColumn);
         PlaceEditor();
         if (focus) FocusGrid();
