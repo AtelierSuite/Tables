@@ -92,6 +92,8 @@ final class WorkbookDocument: NSDocument {
 
     private func write(ofType typeName: String) throws -> FileWrapper {
         guard let type = UTType(typeName) else { throw CocoaError(.fileWriteUnsupportedScheme) }
+        // A change after this has to mark the document as edited again, so it can't join a step from before.
+        lastScope = nil
         // A Numbers document is patched rather than rewritten, from the
         // document as it is on disk.
         let existing = WorkbookFile.isNumbers(type) ? fileURL.flatMap { try? FileWrapper(url: $0) } : nil
