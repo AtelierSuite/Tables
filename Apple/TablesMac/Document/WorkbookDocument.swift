@@ -31,6 +31,8 @@ final class WorkbookDocument: NSDocument {
     private static let coalescingInterval: TimeInterval = 1
     private var lastScope: EditScope?
     private var lastChange = Date.distantPast
+    /// Ends an edit's undo step with the edit, not with the event it is made in.
+    var endsStepAtOnce = false
 
     override init() {
         super.init()
@@ -88,8 +90,6 @@ final class WorkbookDocument: NSDocument {
 
     private func write(ofType typeName: String) throws -> FileWrapper {
         guard let type = UTType(typeName) else { throw CocoaError(.fileWriteUnsupportedScheme) }
-        // What is still being typed belongs in what is saved.
-        if state.editingAddress != nil { edit { state.commitEditing(in: &$0, then: nil) } }
         // A Numbers document is patched rather than rewritten, from the
         // document as it is on disk.
         let existing = WorkbookFile.isNumbers(type) ? fileURL.flatMap { try? FileWrapper(url: $0) } : nil
@@ -371,7 +371,9 @@ final class WorkbookDocument: NSDocument {
            now.timeIntervalSince(lastChange) < Self.coalescingInterval {
             return
         }
-        register(restoring: old, named: scope.actionName)
+        let register = { self.register(restoring: old, named: scope.actionName) }
+        if endsStepAtOnce, (try? undoManager.asOwnStep(register)) != nil { return }
+        register()
     }
 
     /// Registers putting `target` back. Run from inside an undo, the inverse

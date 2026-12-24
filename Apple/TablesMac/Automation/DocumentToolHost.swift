@@ -79,13 +79,12 @@ final class DocumentToolHost: MCPWorkbookHost {
 
     func save(_ id: ObjectIdentifier) async throws {
         let document = try document(id)
-        guard let url = document.fileURL, let type = document.fileType else {
+        guard document.fileURL != nil, document.fileType != nil else {
             throw MCPTools.Failure("The workbook hasn't been saved before. The person has to choose where with File > Save.")
         }
         guard document.undoManager?.groupingLevel ?? 0 == 0 else { throw MCPTools.StepUnfinished() }
-        guard document.isDocumentEdited else { return }
-        guard document.state.editingAddress == nil else { throw WorkbookDocument.beingEdited }
-        try await document.save(to: url, ofType: type, for: .saveOperation)
+        guard document.state.editingAddress == nil || !document.isDocumentEdited else { throw WorkbookDocument.beingEdited }
+        try await document.saveInTurn()
     }
 
     func edit<T>(_ id: ObjectIdentifier, _ kind: MCPChange, _ change: (inout Workbook) throws -> T) throws -> T {
