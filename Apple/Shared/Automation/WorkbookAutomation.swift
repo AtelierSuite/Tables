@@ -17,6 +17,7 @@ enum WorkbookAutomation {
         case outsideSheet(String)
         case noSaveLocation
         case noWorkbooks
+        case unsortable(SortFailure)
 
         var errorDescription: String? {
             switch self {
@@ -38,6 +39,10 @@ enum WorkbookAutomation {
                 return String(localized: "Automation.Error.NoSaveLocation")
             case .noWorkbooks:
                 return String(localized: "Automation.Error.NoWorkbooks")
+            case .unsortable(.mergedCells):
+                return String(localized: "Sort.Failed.MergedCells")
+            case .unsortable(.arrayFormula):
+                return String(localized: "Sort.Failed.ArrayFormula")
             }
         }
     }
@@ -546,29 +551,19 @@ enum WorkbookAutomation {
         workbook.recalculate()
     }
 
-    /// Sorts a range's rows by one of its columns. Cells move whole, style and
-    /// all; formulas are kept as written.
+    /// Sorts a range's rows by one of its columns, as the app's own sort does:
+    /// cells move whole, and formulas follow their rows.
     static func sort(
         _ range: CellRange, by column: Int, ascending: Bool, hasHeader: Bool, sheet: Int, in workbook: inout Workbook
     ) throws {
         guard range.columnRange.contains(column) else {
             throw Failure.invalidColumn(CellAddress.columnName(column))
         }
-        let firstRow = range.start.row + (hasHeader ? 1 : 0)
-        guard firstRow < range.end.row else { return }
-        let source = workbook.sheets[sheet]
-        let rows = Array(firstRow...range.end.row)
-        let keys = rows.map { source[CellAddress(row: $0, column: column)].value }
-        let order = FormulaArrays.stableSorted(rows.indices.map { [CellValue.number(Double($0))] },
-                                               keys: [(keys, ascending ? 1 : -1)])
-        let lines = order.map { line -> [Cell] in
-            guard case .number(let index) = line[0] else { return [] }
-            return range.columnRange.map { source[CellAddress(row: rows[Int(index)], column: $0)] }
-        }
-        for (offset, line) in lines.enumerated() {
-            for (position, cell) in line.enumerated() {
-                workbook.sheets[sheet][CellAddress(row: firstRow + offset, column: range.start.column + position)] = cell
-            }
+        do {
+            try workbook.sheets[sheet].sortRows(
+                in: range, by: [SortKey(column: column, isAscending: ascending)], hasHeader: hasHeader)
+        } catch {
+            throw Failure.unsortable(error)
         }
         workbook.recalculate()
     }
