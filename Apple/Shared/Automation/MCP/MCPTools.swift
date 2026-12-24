@@ -40,9 +40,12 @@ protocol MCPWorkbookHost: AnyObject, Sendable {
     /// path leads anywhere else.
     func open(path: String) async throws -> MCPWorkbook?
     func create() throws -> MCPWorkbook
+    /// Throws `MCPTools.StepUnfinished`, as `edit` does, while one of the person's undo steps is open.
     func save(_ id: ObjectIdentifier) async throws
     /// Makes a change as one undoable step, or throws and leaves the workbook as it was.
     func edit<T>(_ id: ObjectIdentifier, _ kind: MCPChange, _ change: (inout Workbook) throws -> T) throws -> T
+    /// Gives an open undo step a moment to finish.
+    func letStepFinish() async throws
 }
 
 struct MCPTools: Sendable {
@@ -53,6 +56,9 @@ struct MCPTools: Sendable {
         init(_ message: String) { self.message = message }
         var errorDescription: String? { message }
     }
+
+    /// The person's last change is still being finished, so nothing was done.
+    struct StepUnfinished: Error {}
 
     static let instructions = """
         Tables is a spreadsheet app. These tools read and change the workbooks open in it, on this Mac. \
@@ -66,11 +72,28 @@ struct MCPTools: Sendable {
     static let rowLimit = 500
     static let matchLimit = 200
     static let headingLimit = 50
+    static let patience = Duration.seconds(2)
 
     typealias Arguments = [String: JSONValue]
 
-    func call(_ tool: Tool, _ arguments: Arguments) async throws -> JSONValue {
+    /// Starts over whenever the person's change is unfinished, so what they did meanwhile is taken into account.
+    func call(_ tool: Tool, _ arguments: Arguments, patience: Duration = patience) async throws -> JSONValue {
         try tool.check(arguments)
+        let deadline = ContinuousClock.now + patience
+        while true {
+            do {
+                return try await run(tool, arguments)
+            } catch is StepUnfinished {
+                guard ContinuousClock.now < deadline else {
+                    throw Failure("The person is in the middle of a change to this workbook. Try again in a moment.")
+                }
+                try await host.letStepFinish()
+                try Task.checkCancellation()
+            }
+        }
+    }
+
+    private func run(_ tool: Tool, _ arguments: Arguments) async throws -> JSONValue {
         if tool.changesWorkbooks, await host.isReadOnly {
             throw Failure("Tables is in read-only mode, so \(tool.rawValue) isn't available. "
                 + "The person can turn Read-Only Mode off in Tables > Settings > MCP.")

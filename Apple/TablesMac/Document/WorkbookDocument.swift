@@ -340,6 +340,16 @@ final class WorkbookDocument: NSDocument {
         notify()
     }
 
+    /// Makes an assistant's change, which never joins a run of the person's changes or starts one.
+    func editAsOwnStep(_ change: (inout Workbook) -> Void) throws {
+        guard let undoManager else { return edit(change) }
+        try undoManager.asOwnStep {
+            lastScope = nil
+            edit(change)
+            lastScope = nil
+        }
+    }
+
     /// A change to the editing session alone, such as moving the selection.
     func notify() {
         NotificationCenter.default.post(name: .workbookDocumentDidChange, object: self)

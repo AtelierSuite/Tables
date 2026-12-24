@@ -16,6 +16,8 @@ private final class StubHost: MCPWorkbookHost {
     var documents: [Document]
     var isReadOnly = false
     var folders = ["/Allowed"]
+    var unfinished = 0
+    var whileFinishing: () -> Void = {}
     init(_ documents: [Document]) { self.documents = documents }
 
     private func describe(_ document: Document) -> MCPWorkbook {
@@ -45,8 +47,14 @@ private final class StubHost: MCPWorkbookHost {
         let document = try #require(documents.first { ObjectIdentifier($0) == id })
         var copy = document.workbook
         let value = try change(&copy)
+        guard unfinished == 0 else { throw MCPTools.StepUnfinished() }
         document.workbook = copy
         return value
+    }
+    func letStepFinish() async throws {
+        unfinished -= 1
+        whileFinishing()
+        await Task.yield()
     }
 }
 
@@ -303,6 +311,97 @@ struct MCPToolsTests {
             await #expect(throws: MCPTools.Failure.self) { try await self.call(host, .calculate, arguments) }
         }
         await #expect(throws: MCPTools.Failure.self) { try await self.call(host, .readRange, ["content": "raw"]) }
+    }
+}
+
+@MainActor
+@Suite("Assistants' undo steps")
+struct AssistantUndoTests {
+    private final class Text { var value = "" }
+
+    private func append(_ letter: String, to text: Text, with manager: UndoManager) {
+        let old = text.value
+        text.value += letter
+        register(old, text, manager)
+    }
+
+    private func register(_ old: String, _ text: Text, _ manager: UndoManager) {
+        manager.registerUndo(withTarget: text) { text in
+            MainActor.assumeIsolated {
+                let current = text.value
+                text.value = old
+                register(current, text, manager)
+            }
+        }
+    }
+
+    private func finish(_ manager: UndoManager) async throws {
+        for _ in 0..<200 where manager.groupingLevel > 0 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(manager.groupingLevel == 0)
+    }
+
+    @Test("An assistant's change never closes or joins the person's step")
+    func separateSteps() async throws {
+        let (manager, text) = (UndoManager(), Text())
+        append("a", to: text, with: manager)
+        #expect(throws: MCPTools.StepUnfinished.self) {
+            try manager.asOwnStep { append("X", to: text, with: manager) }
+        }
+        #expect(text.value == "a" && manager.groupingLevel == 1)
+        try await finish(manager)
+
+        for letter in ["B", "C"] { try manager.asOwnStep { append(letter, to: text, with: manager) } }
+        #expect(manager.groupingLevel == 0 && manager.groupsByEvent)
+        append("d", to: text, with: manager)
+        try await finish(manager)
+
+        for expected in ["aBC", "aB", "a", ""] {
+            manager.undo()
+            #expect(text.value == expected)
+        }
+        #expect(!manager.canUndo)
+        for expected in ["a", "aB", "aBC", "aBCd"] {
+            manager.redo()
+            #expect(text.value == expected)
+        }
+        #expect(!manager.canRedo)
+        try await finish(manager)
+    }
+
+    private let write: MCPTools.Arguments = ["sheet": "Expenses", "start": "A1", "rows": [["Changed"]]]
+
+    @Test("A tool waits for the person's step and starts over from what they left")
+    func waiting() async throws {
+        let document = try expenses()
+        let host = StubHost([document])
+        host.unfinished = 2
+        host.whileFinishing = { document.workbook.sheets[0][CellAddress(a1: "B1")!] = Cell(value: .text("Typed")) }
+        _ = try await MCPTools(host: host).call(.writeCells, write)
+        #expect(document.workbook.sheets[0][CellAddress(a1: "A1")!].value == .text("Changed"))
+        #expect(document.workbook.sheets[0][CellAddress(a1: "B1")!].value == .text("Typed"))
+
+        host.unfinished = 1
+        host.whileFinishing = { host.isReadOnly = true }
+        await #expect(throws: MCPTools.Failure.self) { try await MCPTools(host: host).call(.clearRange, ["range": "A1", "sheet": "Expenses"]) }
+        #expect(document.workbook.sheets[0][CellAddress(a1: "A1")!].value == .text("Changed"))
+    }
+
+    @Test("A tool gives up when the step stays open or the call is cancelled")
+    func givingUp() async throws {
+        let document = try expenses()
+        let before = document.workbook
+        let host = StubHost([document])
+        host.unfinished = .max
+        await #expect(throws: MCPTools.Failure.self) {
+            try await MCPTools(host: host).call(.writeCells, write, patience: .milliseconds(20))
+        }
+        let call = Task { try await MCPTools(host: host).call(.writeCells, write) }
+        host.whileFinishing = {
+            host.unfinished = 0
+            call.cancel()
+        }
+        await #expect(throws: CancellationError.self) { try await call.value }
+        #expect(document.workbook == before)
     }
 }
 

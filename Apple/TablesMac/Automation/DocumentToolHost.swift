@@ -82,6 +82,7 @@ final class DocumentToolHost: MCPWorkbookHost {
         guard let url = document.fileURL, let type = document.fileType else {
             throw MCPTools.Failure("The workbook hasn't been saved before. The person has to choose where with File > Save.")
         }
+        guard document.undoManager?.groupingLevel ?? 0 == 0 else { throw MCPTools.StepUnfinished() }
         guard document.isDocumentEdited else { return }
         guard document.state.editingAddress == nil else { throw WorkbookDocument.beingEdited }
         try await document.save(to: url, ofType: type, for: .saveOperation)
@@ -89,6 +90,16 @@ final class DocumentToolHost: MCPWorkbookHost {
 
     func edit<T>(_ id: ObjectIdentifier, _ kind: MCPChange, _ change: (inout Workbook) throws -> T) throws -> T {
         try document(id).automate(kind, change)
+    }
+
+    /// AppKit ends the step when its event loop turns, which it may not do on its own while the app is idle.
+    func letStepFinish() async throws {
+        if let event = NSEvent.otherEvent(
+            with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            subtype: 0, data1: 0, data2: 0) {
+            NSApp.postEvent(event, atStart: false)
+        }
+        try await Task.sleep(for: .milliseconds(10))
     }
 }
 
@@ -121,30 +132,15 @@ extension WorkbookDocument {
         if let source = file.numbersSource,
            let violation = NumbersEditPolicy.reconcile(new, from: old, source: source).violation { throw violation }
 
-        asUndoStep {
-            edit { book in
-                book = new
-                if state.activeSheetID.flatMap({ new[$0] }) == nil, let first = new.visibleSheets.first {
-                    state.selectSheet(first.id, in: new)
-                }
-                state.clampSelection(to: state.activeSheet(in: new))
-                state.refreshMetrics(in: new)
+        try editAsOwnStep { book in
+            book = new
+            if state.activeSheetID.flatMap({ new[$0] }) == nil, let first = new.visibleSheets.first {
+                state.selectSheet(first.id, in: new)
             }
+            state.clampSelection(to: state.activeSheet(in: new))
+            state.refreshMetrics(in: new)
         }
         refreshCapabilities()
         return value
-    }
-
-    /// Undo steps end with the event that made them, and a tool's change
-    /// comes with none: left open, the step would swallow the next change and
-    /// the document would not count as edited.
-    private func asUndoStep(_ change: () -> Void) {
-        guard let undoManager else { return change() }
-        while undoManager.groupingLevel > 0 { undoManager.endUndoGrouping() }
-        undoManager.groupsByEvent = false
-        undoManager.beginUndoGrouping()
-        change()
-        undoManager.endUndoGrouping()
-        undoManager.groupsByEvent = true
     }
 }
