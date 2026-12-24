@@ -16,10 +16,19 @@ extension WorkbookDocument {
 
     /// After a document's first change AppKit checks its file for a moment, which needs the main thread, so blocking it
     /// to wait for that, as saving and quitting do, would hang.
-    func whenIdle(_ work: @escaping @MainActor () -> Void) {
+    private func whenIdle(_ work: @escaping @MainActor () -> Void) {
         performActivity(withSynchronousWaiting: false) { done in
             done()
             MainActor.assumeIsolated(work)
+        }
+    }
+
+    /// Waits for the same without blocking the main thread, unless a sheet has to be answered first.
+    func waitUntilIdle() {
+        var isIdle = false
+        whenIdle { isIdle = true }
+        while !isIdle, windowForSheet?.attachedSheet == nil {
+            RunLoop.main.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.02))
         }
     }
 
