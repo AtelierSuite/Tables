@@ -446,19 +446,20 @@ public enum NumbersReader {
     ///
     /// Numbers keeps the heights it fitted them to with the table's drawable,
     /// a row apiece, and those are used where they are there. Otherwise a row
-    /// is as tall as a line of the table's most common font and the padding
-    /// round it. The table's default row height is not what Numbers draws
-    /// them at, and the tables on a sheet are placed by what it does draw.
+    /// is as tall as its tallest cell's text and the padding round it. The
+    /// table's default row height counts the gap its font asks for between
+    /// lines, which Numbers doesn't draw, and the tables on a sheet are placed
+    /// by what it does draw.
     private static func fitRows(of worksheet: inout Worksheet, to info: ProtobufMessage) {
         let fitted = info.message(TableInfoField.fittedRowHeights)?.message(1)?.messages(1)
             .compactMap { $0.float(2).map(Double.init) } ?? []
         guard fitted.count == worksheet.rowCount, fitted.allSatisfy({ $0 > 0 }) else {
-            worksheet.standardRowHeight = singleLineRowHeight(of: worksheet)
+            fitUnmeasuredRows(of: &worksheet)
             return
         }
         // The usual height is the standard one, kept off each row so evenly
         // spaced rows stay on the grid's fast path.
-        let rounded = fitted.map { ($0 * 4).rounded() / 4 }
+        let rounded = fitted.map(hundredths)
         let counts = Dictionary(rounded.map { ($0, 1) }, uniquingKeysWith: +)
         let usual = counts.max { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }?.key
             ?? NumbersSource.defaultRowHeight
@@ -468,19 +469,41 @@ public enum NumbersReader {
         }
     }
 
-    /// How tall Numbers fits a row of one line of text: the line, at the
-    /// size most of the table's cells are in, and the padding above and
-    /// below it.
-    static func singleLineRowHeight(of worksheet: Worksheet) -> Double {
-        let sizes = worksheet.cells.values.lazy.filter { !$0.isBlank }.prefix(1_000).map(\.style.fontSize)
-        let counts = Dictionary(sizes.map { ($0, 1) }, uniquingKeysWith: +)
-        let size = counts.max { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }?.key
-            ?? numbersFontSize
-        return (size * 1.2 + 6).rounded()
+    /// Sizes every row Numbers kept no height for as it would fit it: to its
+    /// tallest cell, the empty ones among them.
+    private static func fitUnmeasuredRows(of worksheet: inout Worksheet) {
+        let body = worksheet.tablePartStyles.last ?? CellStyle()
+        let usual = hundredths(
+            body.numbersLineHeight + 2 * (body.textInset ?? NumbersStyles.Resolver.defaultPadding)
+        )
+        worksheet.standardRowHeight = usual
+
+        // Cells of one line in the same style are all as tall.
+        var singleLines: [CellStyle: Double] = [:]
+        var tallest: [Int: (height: Double, cells: Int)] = [:]
+        for (address, cell) in worksheet.cells
+        where worksheet.rowHeights[address.row] == nil && !worksheet.hiddenColumns.contains(address.column) {
+            let inset = cell.style.textInset ?? NumbersStyles.Resolver.defaultPadding
+            let height: Double?
+            if cell.isBlank, !worksheet.mergedRanges.contains(where: { $0.contains(address) }) {
+                height = singleLines[cell.style] ?? worksheet.numbersHeight(of: cell, at: address, inset: inset)
+                singleLines[cell.style] = height
+            } else {
+                height = worksheet.numbersHeight(of: cell, at: address, inset: inset)
+            }
+            guard let height else { continue }
+            let row = tallest[address.row] ?? (0, 0)
+            tallest[address.row] = (max(row.height, height), row.cells + 1)
+        }
+        let columns = (0..<worksheet.columnCount).count { !worksheet.hiddenColumns.contains($0) }
+        for (row, fit) in tallest {
+            // A column without a cell of its own is an empty one of the body's.
+            let height = hundredths(fit.cells < columns ? max(fit.height, usual) : fit.height)
+            if height != usual { worksheet.rowHeights[row] = height }
+        }
     }
 
-    /// The size of Numbers' text when a table's styles don't say.
-    static let numbersFontSize = 10.0
+    private static func hundredths(_ height: Double) -> Double { (height * 100).rounded() / 100 }
 
     /// Where a table's top-left corner sits on its sheet, from the geometry
     /// of the `TST.TableInfoArchive` drawable that places it.

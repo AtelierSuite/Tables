@@ -157,12 +157,30 @@ struct NumbersReaderTests {
         var table = NumbersDocumentBuilder.Table(name: "Table 1", rows: [[.text("A")], [], []])
         table.defaultRowHeight = 23
         table.hasStyles = true
+        document.bodyFontName = "HiraKakuProN-W3"
         document.addSheet("Sheet 1", tables: [table])
         let sheet = try NumbersReader.workbook(from: document.singleFile()).sheets[0]
 
         #expect(sheet.rowHeights.isEmpty)
-        #expect(sheet.standardRowHeight == 18, "a line of 10-point text and its padding")
+        #expect(sheet.standardRowHeight == 18, "a line of 10-point text without its gap, and its padding")
         #expect(sheet.totalHeight == 18 * Double(sheet.rowCount))
+    }
+
+    @Test("Without fitted heights, a row is as tall as its lines and the padding its style sets")
+    func paddedRows() throws {
+        var document = NumbersDocumentBuilder()
+        document.bodyFontName = "HiraKakuProN-W3"
+        document.bodyPadding = 10
+        let long = String(repeating: "wrapped ", count: 60)
+        var table = NumbersDocumentBuilder.Table(name: "Table 1", rows: [[.text("A")], [.text("B\nC")], [.text(long)], []])
+        table.hasStyles = true
+        document.addSheet("Sheet 1", tables: [table])
+        let sheet = try NumbersReader.workbook(from: document.singleFile()).sheets[0]
+
+        #expect(sheet.height(ofRow: 0) == 30)
+        #expect(sheet.height(ofRow: 1) == 40)
+        #expect(sheet.height(ofRow: 2) >= 50)
+        #expect(sheet.height(ofRow: 3) == 30, "a row with nothing in it is a line tall")
     }
 
     @Test("Cells keep the padding their style sets, or Numbers' own where it sets none")
@@ -463,7 +481,8 @@ struct NumbersDocumentBuilder {
     /// Types of object stored that way, wherever they are.
     var patchedTypes: Set<Int> = []
     private var stylesheet: Styles?
-    /// The padding of the body's cell style, which leaves it out when nil.
+    /// The font and padding of the body's styles, which leave them out when nil.
+    var bodyFontName: String?
     var bodyPadding: Float?
 
     /// The document's styles, made by the first table that has them.
@@ -745,8 +764,9 @@ struct NumbersDocumentBuilder {
         }
         let black = ProtobufWriter().varint(1, 1).float(3, 0).float(4, 0).float(5, 0).float(6, 1)
         let grey = ProtobufWriter().varint(1, 1).float(3, 192 / 255).float(4, 192 / 255).float(5, 192 / 255).float(6, 1)
+        let bodyCharacter = ProtobufWriter().float(3, 10).message(7, black)
         let bodyText = add(type: 2022, ProtobufWriter().message(1, base("Body"))
-            .message(11, ProtobufWriter().float(3, 10).message(7, black)).message(12, ProtobufWriter().varint(1, 4)))
+            .message(11, bodyFontName.map { bodyCharacter.string(5, $0) } ?? bodyCharacter).message(12, ProtobufWriter().varint(1, 4)))
         let headerText = add(type: 2022, ProtobufWriter().message(1, base("Header", parent: bodyText))
             .message(11, ProtobufWriter().bool(1, true)))
         let boldText = add(type: 2022, ProtobufWriter().message(1, base(nil, parent: bodyText, variation: true))
