@@ -21,6 +21,7 @@ final class WorkbookViewController: NSViewController {
     private var findBarHeight: NSLayoutConstraint?
     /// A chart sheet shows its one chart in the grid's place.
     private let chartSheet = ChartContentView()
+    private let chartSheetPage = ChartSheetPage()
     private var columnHeader: HeaderRulerView?
     /// The frozen rows, columns and their corner, over the grid.
     private let frozenPanes = [FrozenPaneView(part: .corner), FrozenPaneView(part: .rows), FrozenPaneView(part: .columns)]
@@ -92,14 +93,16 @@ final class WorkbookViewController: NSViewController {
         frozenPaneContainer.clipsToBounds = true
         grid.panes = frozenPanes
 
-        chartSheet.isHidden = true
+        chartSheet.translatesAutoresizingMaskIntoConstraints = false
+        chartSheetPage.addSubview(chartSheet)
+        chartSheetPage.isHidden = true
         formulaBar.grid = grid
         grid.formulaBarField = { [weak self] in self?.formulaBar.formulaField }
 
         findBar.isHidden = true
         findBar.onClose = { [weak self] in self?.setFindBarShown(false) }
         runningOverlay.onStop = { [weak self] in self?.document?.macroRunner.stop() }
-        for view in [formulaBar, findBar, scrollView, frozenPaneContainer, chartSheet, tabBar, runningOverlay] as [NSView] {
+        for view in [formulaBar, findBar, scrollView, frozenPaneContainer, chartSheetPage, tabBar, runningOverlay] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
@@ -121,9 +124,13 @@ final class WorkbookViewController: NSViewController {
             frozenPaneContainer.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
             frozenPaneContainer.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
             frozenPaneContainer.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
-            chartSheet.topAnchor.constraint(equalTo: formulaBar.bottomAnchor, constant: 16),
-            chartSheet.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
-            chartSheet.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
+            chartSheetPage.topAnchor.constraint(equalTo: scrollView.topAnchor),
+            chartSheetPage.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
+            chartSheetPage.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
+            chartSheetPage.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
+            chartSheet.topAnchor.constraint(equalTo: chartSheetPage.topAnchor, constant: 16),
+            chartSheet.leadingAnchor.constraint(equalTo: chartSheetPage.leadingAnchor, constant: 16),
+            chartSheet.trailingAnchor.constraint(equalTo: chartSheetPage.trailingAnchor, constant: -16),
             chartSheet.bottomAnchor.constraint(equalTo: tabBar.topAnchor, constant: -16),
             tabBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             tabBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -138,6 +145,11 @@ final class WorkbookViewController: NSViewController {
         height.isActive = true
         findBarHeight = height
         view = root
+        adoptDocumentAppearance()
+
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(documentAppearanceDidChange(_:)), name: DocumentAppearance.didChange, object: nil
+        )
 
         NotificationCenter.default.addObserver(
             self, selector: #selector(gridDidScroll(_:)),
@@ -150,20 +162,33 @@ final class WorkbookViewController: NSViewController {
         )
     }
 
+    /// The sheet, its headers and the charts on it; the bars around them follow the system.
+    private func adoptDocumentAppearance() {
+        for canvas in [scrollView, frozenPaneContainer, chartSheetPage] as [NSView] {
+            canvas.appearance = DocumentAppearance.canvas
+        }
+        chartSheetPage.needsDisplay = true
+    }
+
+    @objc private func documentAppearanceDidChange(_ notification: Notification) {
+        adoptDocumentAppearance()
+        refresh()
+    }
+
     private func connect() {
         guard let document else { return }
         grid.document = document
         canvasView.document = document
-        canvasView.tableMenu = { [weak self] _ in self?.canvasTableMenu() }
-        canvasView.lineMenu = { [weak self] isColumn in self?.headerMenu(forColumns: isColumn) }
+        canvasView.tableMenu = { [weak self] _ in self?.canvasTableMenu().inAppAppearance() }
+        canvasView.lineMenu = { [weak self] isColumn in self?.headerMenu(forColumns: isColumn).inAppAppearance() }
         formulaBar.document = document
         findBar.document = document
         tabBar.document = document
         columnHeader?.document = document
         rowHeader?.document = document
-        grid.cellMenu = { [weak self] address in self?.cellMenu(for: address) }
-        columnHeader?.lineMenu = { [weak self] isColumn, _ in self?.headerMenu(forColumns: isColumn) }
-        rowHeader?.lineMenu = { [weak self] isColumn, _ in self?.headerMenu(forColumns: isColumn) }
+        grid.cellMenu = { [weak self] address in self?.cellMenu(for: address).inAppAppearance() }
+        columnHeader?.lineMenu = { [weak self] isColumn, _ in self?.headerMenu(forColumns: isColumn).inAppAppearance() }
+        rowHeader?.lineMenu = { [weak self] isColumn, _ in self?.headerMenu(forColumns: isColumn).inAppAppearance() }
         tabBar.tabMenu = { [weak self] _ in self?.sheetMenu() }
         refresh()
     }
@@ -179,7 +204,7 @@ final class WorkbookViewController: NSViewController {
         let sheet = document.activeSheet
         let isChartSheet = sheet.isChartSheet
         scrollView.isHidden = isChartSheet
-        chartSheet.isHidden = !isChartSheet
+        chartSheetPage.isHidden = !isChartSheet
         if isChartSheet, let chart = sheet.charts.first {
             chartSheet.show(chart, data: chart.resolved(in: document.workbook), zoom: 1)
         }
@@ -331,6 +356,7 @@ final class WorkbookViewController: NSViewController {
         popover.contentViewController = controller
         popover.behavior = .transient
         popover.delegate = self
+        popover.appearance = NSApp.effectiveAppearance
         grid.reveal(address)
         popover.show(relativeTo: rect, of: host, preferredEdge: .maxX)
         commentPopover = popover
@@ -424,5 +450,14 @@ extension WorkbookViewController: NSPopoverDelegate {
             document.notify()
         }
         view.window?.makeFirstResponder(grid)
+    }
+}
+
+/// The margin around a chart sheet's chart: the window's own, unless workbooks are kept light.
+private final class ChartSheetPage: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        guard appearance != nil else { return }
+        NSColor.windowBackgroundColor.setFill()
+        dirtyRect.fill()
     }
 }

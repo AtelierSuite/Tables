@@ -72,6 +72,8 @@ final class FloatingObjectView: NSView {
         chrome.frame = bounds
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? { menu?.inAppAppearance() }
+
     /// The content is shown, not used: clicks belong to the frame.
     override func hitTest(_ point: NSPoint) -> NSView? {
         frame.contains(point) ? self : nil

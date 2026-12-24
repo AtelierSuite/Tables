@@ -35,6 +35,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
 
+    @objc func showSettings(_ sender: Any?) {
+        SettingsWindowController.shared.showWindow(sender)
+    }
+
     @objc func showFunctionReference(_ sender: Any?) {
         FunctionReferenceWindowController.shared.showWindow(sender)
     }
