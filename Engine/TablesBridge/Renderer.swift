@@ -311,6 +311,10 @@ struct Renderer {
         )
         if indented != frame { operation["ind"] = style.indentPoints }
         if style.horizontalSpread == .distributed, style.indentPoints > 0 { operation["indb"] = true }
+        if style.textInset != nil {
+            let padding = style.padding(in: frame)
+            operation["pad"] = [Double(padding.width), Double(padding.height)]
+        }
         if let overflow { operation["ov"] = frameArray(overflow) }
         if let parts = CellFormatter.filledText(for: cell) { operation["parts"] = [parts.leading, parts.trailing] }
         if let pieces = cell.styledPieces(of: string) { operation["runs"] = pieces.map(run) }

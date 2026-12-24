@@ -232,7 +232,7 @@ struct CellRenderer {
         ).size().width
         if let reach = Worksheet.overflowReach(
             of: address.column, within: span, textWidth: width,
-            alignment: CellFormatter.alignment(for: cell), padding: 6 * zoom, indent: style.indentPoints * zoom,
+            alignment: CellFormatter.alignment(for: cell), padding: (style.textInset ?? CellStyle.standardPadding.width) * zoom, indent: style.indentPoints * zoom,
             selection: sheet.centerAcrossSpan(of: address),
             columnWidth: { metrics.frame(for: CellAddress(row: address.row, column: $0)).width }
         ) {
@@ -475,8 +475,9 @@ struct CellRenderer {
 
         // The same padding the in-cell editor has, so opening it does not
         // shift the text.
+        let padding = style.padding(in: frame, zoom: zoom)
         var box = TextFitting.indented(
-            frame.insetBy(dx: 6 * zoom, dy: 2 * zoom), by: style.indentPoints * zoom,
+            frame.insetBy(dx: padding.width, dy: padding.height), by: style.indentPoints * zoom,
             alignment: horizontal, spread: style.horizontalSpread
         )
         guard box.width > 0, box.height > 0 else { return }
@@ -488,7 +489,7 @@ struct CellRenderer {
         let wraps = ((style.wrapsText || style.spreadsText) && !isNumber) || style.isTextStacked
         var room = box.width
         if let overflow, !wraps {
-            let reach = overflow.insetBy(dx: 6 * zoom, dy: 0)
+            let reach = overflow.insetBy(dx: padding.width, dy: 0)
             switch horizontal {
             case .trailing: room = box.maxX - reach.minX
             case .center: room = 2 * min(box.midX - reach.minX, reach.maxX - box.midX)

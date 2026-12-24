@@ -283,6 +283,9 @@ public struct CellStyle: Hashable, Sendable {
     public var diagonalBorder: DiagonalBorder?
     /// Indent steps, each roughly three characters of padding on the text's leading edge.
     public var indent: Int = 0
+    /// The room a Numbers style leaves on every side of the cell's text, in
+    /// points. `nil` leaves the standard padding.
+    public var textInset: Double?
     /// OOXML text rotation: 0–90 is counter-clockwise degrees, 91–180 is
     /// clockwise as `value - 90`, and 255 means the glyphs stack vertically.
     public var textRotation: Int = 0
@@ -617,19 +620,19 @@ extension CellStyle {
     /// Where a checkbox sits in its cell: a square, centred unless the cell
     /// is aligned to one side, and never larger than the cell leaves room for.
     public func checkboxFrame(in frame: CGRect, zoom: Double) -> CGRect {
-        let padding = 6 * zoom
-        let side = min(Self.checkboxSize * zoom, frame.height - 4 * zoom, frame.width - 2 * padding)
+        let padding = padding(in: frame, zoom: zoom)
+        let side = min(Self.checkboxSize * zoom, frame.height - 4 * zoom, frame.width - 2 * padding.width)
         guard side > 0 else { return .zero }
         let x: Double
         switch horizontalAlignment {
-        case .leading: x = frame.minX + padding
-        case .trailing: x = frame.maxX - padding - side
+        case .leading: x = frame.minX + padding.width
+        case .trailing: x = frame.maxX - padding.width - side
         default: x = frame.midX - side / 2
         }
         let y: Double
         switch verticalAlignment {
-        case .top: y = frame.minY + 2 * zoom
-        case .bottom: y = frame.maxY - 2 * zoom - side
+        case .top: y = frame.minY + min(padding.height, (frame.height - side) / 2)
+        case .bottom: y = frame.maxY - min(padding.height, (frame.height - side) / 2) - side
         default: y = frame.midY - side / 2
         }
         return CGRect(x: x, y: y, width: side, height: side)

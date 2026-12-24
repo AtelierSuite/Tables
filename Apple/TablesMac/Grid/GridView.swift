@@ -874,12 +874,12 @@ final class GridView: NSView, NSTextFieldDelegate {
         field.font = isFormula
             ? .monospacedSystemFont(ofSize: 13 * metrics.zoom, weight: .regular)
             : CellRenderer.font(for: style, zoom: metrics.zoom)
-        field.padding = 6 * metrics.zoom
+        field.padding = style.padding(in: frame, zoom: metrics.zoom).width
         field.textColor = .labelColor
         // At least the cell, and wide enough for what is typed, as Excel's
         // editor grows over its neighbours.
         if field.stringValue != state.editingText { field.stringValue = state.editingText }
-        let needed = field.attributedStringValue.size().width + 12 * metrics.zoom + 4
+        let needed = field.attributedStringValue.size().width + field.padding * 2 + 4
         field.frame = CGRect(x: frame.minX, y: frame.minY, width: max(frame.width, min(needed, 600)), height: frame.height)
         // A frozen cell is edited in the pane that shows it, which shares
         // the sheet's coordinates; the grid beneath would be covered.

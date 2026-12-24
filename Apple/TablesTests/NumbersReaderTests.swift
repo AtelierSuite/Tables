@@ -165,6 +165,33 @@ struct NumbersReaderTests {
         #expect(sheet.totalHeight == 18 * Double(sheet.rowCount))
     }
 
+    @Test("Cells keep the padding their style sets, or Numbers' own where it sets none")
+    func cellPadding() throws {
+        func inset(_ padding: Float?) throws -> Double? {
+            var document = NumbersDocumentBuilder()
+            document.bodyPadding = padding
+            var table = NumbersDocumentBuilder.Table(name: "Table 1", rows: [[.text("A")], []])
+            table.hasStyles = true
+            document.addSheet("Sheet 1", tables: [table])
+            let sheet = try NumbersReader.workbook(from: document.singleFile()).sheets[0]
+            #expect(sheet[CellAddress(row: 1, column: 0)].style.textInset == sheet[CellAddress(row: 0, column: 0)].style.textInset)
+            return sheet[CellAddress(row: 0, column: 0)].style.textInset
+        }
+        #expect(try inset(8) == 8)
+        #expect(try inset(nil) == 4)
+        #expect(try inset(0) == 0, "a padding with no sides given is none")
+    }
+
+    @Test("Text is set in from the cell's edges by its style's padding, and less in a row too short for it")
+    func paddingInFrame() {
+        var style = CellStyle()
+        let frame = CGRect(x: 0, y: 0, width: 100, height: 60)
+        #expect(style.padding(in: frame, zoom: 2) == CGSize(width: 12, height: 4))
+        style.textInset = 8
+        #expect(style.padding(in: frame, zoom: 2) == CGSize(width: 16, height: 16))
+        #expect(style.padding(in: CGRect(x: 0, y: 0, width: 100, height: 11)) == CGSize(width: 8, height: 5))
+    }
+
     @Test("Rows and columns hidden by hand or filtered out, which Numbers keeps by UUID")
     func hiddenStates() throws {
         var document = NumbersDocumentBuilder()
@@ -436,6 +463,8 @@ struct NumbersDocumentBuilder {
     /// Types of object stored that way, wherever they are.
     var patchedTypes: Set<Int> = []
     private var stylesheet: Styles?
+    /// The padding of the body's cell style, which leaves it out when nil.
+    var bodyPadding: Float?
 
     /// The document's styles, made by the first table that has them.
     struct Styles {
@@ -722,8 +751,15 @@ struct NumbersDocumentBuilder {
             .message(11, ProtobufWriter().bool(1, true)))
         let boldText = add(type: 2022, ProtobufWriter().message(1, base(nil, parent: bodyText, variation: true))
             .varint(10, 1).message(11, ProtobufWriter().bool(1, true)).message(12, ProtobufWriter()))
+        var cellProperties = ProtobufWriter().bool(3, true).varint(8, 0)
+        if let bodyPadding {
+            // As Numbers does, a padding of nothing is written with no sides.
+            let sides = bodyPadding == 0 ? ProtobufWriter()
+                : (1...4).reduce(ProtobufWriter()) { $0.float($1, bodyPadding) }
+            cellProperties = cellProperties.message(9, sides)
+        }
         let bodyCell = add(type: 6004, ProtobufWriter().message(1, base("Body Cell"))
-            .message(11, ProtobufWriter().bool(3, true).varint(8, 0)))
+            .message(11, cellProperties))
         let headerCell = add(type: 6004, ProtobufWriter().message(1, base("Header Cell", parent: bodyCell))
             .message(11, ProtobufWriter().message(1, ProtobufWriter().message(1, grey))))
         let all = [bodyText, headerText, boldText, bodyCell, headerCell]

@@ -128,6 +128,7 @@ public sealed class EngineState
     public string? TextColor, Fill;
     public int Indent, Rotation;
     public double FontSize = 11;
+    public double? TextInset;
     public string? FontName;
     public string NumberFormat = "";
     public int Count, Numbers;
@@ -168,6 +169,7 @@ public sealed class EngineState
         state.HorizontalAlignment = style.GetProperty("h").GetString() ?? "automatic";
         state.VerticalAlignment = style.GetProperty("v").GetString() ?? "bottom";
         state.Indent = style.GetProperty("indent").GetInt32();
+        if (style.TryGetProperty("inset", out var textInset) && textInset.ValueKind == JsonValueKind.Number) state.TextInset = textInset.GetDouble();
         if (style.TryGetProperty("checkbox", out var checkbox)) state.Checkbox = checkbox.ValueKind == JsonValueKind.True;
         if (style.TryGetProperty("rotation", out var rotation)) state.Rotation = rotation.GetInt32();
         if (style.TryGetProperty("textColor", out var textColor) && textColor.ValueKind == JsonValueKind.String) state.TextColor = textColor.GetString();

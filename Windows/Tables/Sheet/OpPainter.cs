@@ -364,7 +364,8 @@ public sealed class OpPainter
         var number = Flag(op, "num");
 
         // The same padding the cell editor has, so opening it does not shift the text.
-        float[] box = [frame[0] + 6, frame[1] + 2, frame[2] - 12, frame[3] - 4];
+        float[] pad = op.TryGetProperty("pad", out _) ? Floats(op, "pad") : [6, 2];
+        float[] box = [frame[0] + pad[0], frame[1] + pad[1], frame[2] - 2 * pad[0], frame[3] - 2 * pad[1]];
         var indent = (float)Num(op, "ind");
         var indentBoth = Flag(op, "indb");
         if (indent > 0)
@@ -379,7 +380,7 @@ public sealed class OpPainter
         var room = box[2];
         if (overflow != null && !wraps)
         {
-            float reachX = overflow[0] + 6, reachMaxX = overflow[0] + overflow[2] - 6;
+            float reachX = overflow[0] + pad[0], reachMaxX = overflow[0] + overflow[2] - pad[0];
             var middle = box[0] + box[2] / 2;
             if (h == "r") room = box[0] + box[2] - reachX;
             else if (h == "c") room = 2 * Math.Min(middle - reachX, reachMaxX - middle);
