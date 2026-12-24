@@ -41,6 +41,20 @@ final class WorkbookDocument: NSDocument {
 
     override class var autosavesInPlace: Bool { true }
 
+    /// What gives access to the file when an assistant opened it, needed to save it until the document closes.
+    private var heldAccess: URL?
+
+    /// Takes over an access already started, and ends it on closing.
+    func holdAccess(to url: URL) {
+        heldAccess?.stopAccessingSecurityScopedResource()
+        heldAccess = url
+    }
+
+    override func close() {
+        super.close()
+        heldAccess?.stopAccessingSecurityScopedResource()
+        heldAccess = nil
+    }
 
     override func makeWindowControllers() {
         addWindowController(WorkbookWindowController())

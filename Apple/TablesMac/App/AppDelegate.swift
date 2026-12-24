@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Ahead of the first window: the document controller has to exist
         // before anything asks for `NSDocumentController.shared`.
         _ = DocumentController.shared
+        MCPServerManager.shared.startIfEnabled()
         // A plain launch should begin with the standard document picker.
         // Defer until AppKit has finished restoring or opening launch items.
         DispatchQueue.main.async { [weak self] in

@@ -324,6 +324,82 @@ enum WorkbookAutomation {
 
     // MARK: - Changing
 
+    /// Something to put in a cell: text entered as if typed, or a value as it
+    /// is, which no regional setting can read differently.
+    enum CellEntry: Equatable, Sendable {
+        case typed(String)
+        case value(CellValue)
+
+        func cell(replacing existing: Cell) -> Cell {
+            switch self {
+            case .typed(let text): return CellInputParser.cell(from: text, replacing: existing)
+            case .value(let value):
+                var cell = Cell(value: value, formula: nil, style: existing.styleWithoutRuns)
+                cell.style.hasQuotePrefix = false
+                return cell
+            }
+        }
+    }
+
+    /// Enters a block of cells from `start` rightwards and down, leaving
+    /// alone those whose entry is nil. Returns the range it covers.
+    @discardableResult
+    static func enter(_ rows: [[CellEntry?]], at start: CellAddress, sheet: Int, in workbook: inout Workbook) throws
+        -> CellRange {
+        let width = rows.map(\.count).max() ?? 0
+        let end = CellAddress(row: start.row + max(rows.count, 1) - 1, column: start.column + max(width, 1) - 1)
+        try grow(&workbook.sheets[sheet], toReach: end)
+        for (row, line) in rows.enumerated() {
+            for (column, entry) in line.enumerated() {
+                guard let entry else { continue }
+                let address = CellAddress(row: start.row + row, column: start.column + column)
+                workbook.sheets[sheet][address] = entry.cell(replacing: workbook.sheets[sheet][address])
+            }
+        }
+        workbook.recalculate()
+        return CellRange(start: start, end: end)
+    }
+
+    /// Inserts empty rows or columns before a line, numbered from 0, with
+    /// formulas and charts following the cells they point at.
+    static func insertLines(_ count: Int, at line: Int, axis: FormulaReferenceShifter.Axis, sheet: Int,
+                            in workbook: inout Workbook) throws {
+        let source = workbook.sheets[sheet]
+        let (total, limit) = axis == .row
+            ? (source.rowCount, Worksheet.maximumRowCount) : (source.columnCount, Worksheet.maximumColumnCount)
+        guard line <= total, total + count <= limit else { throw Failure.outsideSheet(name(of: line, axis: axis)) }
+        let snapshot = workbook
+        if axis == .row {
+            workbook.sheets[sheet].insertRows(count, at: line)
+        } else {
+            workbook.sheets[sheet].insertColumns(count, at: line)
+        }
+        workbook.chartsFollow(.insert(index: line, count: count), axis: axis, on: source.id, before: snapshot)
+        workbook.recalculate()
+    }
+
+    /// Deletes rows or columns, numbered from 0, leaving at least one.
+    static func deleteLines(_ lines: ClosedRange<Int>, axis: FormulaReferenceShifter.Axis, sheet: Int,
+                            in workbook: inout Workbook) throws {
+        let source = workbook.sheets[sheet]
+        let total = axis == .row ? source.rowCount : source.columnCount
+        guard lines.upperBound < total, lines.count < total else {
+            throw Failure.outsideSheet(name(of: lines.upperBound, axis: axis))
+        }
+        let snapshot = workbook
+        if axis == .row {
+            workbook.sheets[sheet].removeRows(lines)
+        } else {
+            workbook.sheets[sheet].removeColumns(lines)
+        }
+        workbook.chartsFollow(.remove(range: lines), axis: axis, on: source.id, before: snapshot)
+        workbook.recalculate()
+    }
+
+    private static func name(of line: Int, axis: FormulaReferenceShifter.Axis) -> String {
+        axis == .row ? String(line + 1) : CellAddress.columnName(line)
+    }
+
     /// Enters text into a cell as if typed: numbers, dates and formulas
     /// (starting with `=`) are read as such, everything else is text.
     static func setCell(_ text: String, at address: CellAddress, sheet: Int, in workbook: inout Workbook) throws {
@@ -354,6 +430,14 @@ enum WorkbookAutomation {
     /// Columns left empty whose row above holds a formula get that formula,
     /// filled down. Returns the new row's one-based number.
     static func addRecord(_ values: [String], sheet index: Int, in workbook: inout Workbook) throws -> Int {
+        let row = try addRecord(values.map { $0.isEmpty ? nil : .typed($0) }, sheet: index, in: &workbook)
+        workbook.recalculate()
+        return row
+    }
+
+    /// The same for entries of any kind, nil for a column left empty,
+    /// without working the workbook's formulas out again.
+    static func addRecord(_ values: [CellEntry?], sheet index: Int, in workbook: inout Workbook) throws -> Int {
         let source = workbook.sheets[index]
         let heading = headerRow(of: source)
         let hasContent = source.cells.values.contains { !$0.isBlank }
@@ -381,9 +465,8 @@ enum WorkbookAutomation {
             let address = CellAddress(row: row, column: column)
             try grow(&workbook.sheets[index], toReach: address)
             let existing = workbook.sheets[index][address]
-            let value = column < values.count ? values[column] : ""
-            if !value.isEmpty {
-                workbook.sheets[index][address] = CellInputParser.cell(from: value, replacing: existing)
+            if let entry = column < values.count ? values[column] : nil {
+                workbook.sheets[index][address] = entry.cell(replacing: existing)
             } else if row - 1 > (heading ?? -1),
                       let formula = workbook.sheets[index][CellAddress(row: row - 1, column: column)].formula {
                 var filled = existing
@@ -392,7 +475,6 @@ enum WorkbookAutomation {
                 workbook.sheets[index][address] = filled
             }
         }
-        workbook.recalculate()
         return row + 1
     }
 
