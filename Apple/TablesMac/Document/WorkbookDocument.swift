@@ -33,6 +33,8 @@ final class WorkbookDocument: NSDocument {
     private var lastChange = Date.distantPast
     /// Ends an edit's undo step with the edit, not with the event it is made in.
     var endsStepAtOnce = false
+    /// Whether AppKit has yet to mark the document as edited for its latest change, as it does a moment after.
+    var isChangeUnmarked = false
 
     override init() {
         super.init()
@@ -380,6 +382,7 @@ final class WorkbookDocument: NSDocument {
     /// it registers lands on the redo stack, and the other way round.
     private func register(restoring target: Workbook, named name: String) {
         guard let undoManager else { return }
+        isChangeUnmarked = true
         undoManager.registerUndo(withTarget: self) { document in
             MainActor.assumeIsolated {
                 let current = document.file.workbook

@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let shared = AppDelegate()
 
     static func main() {
-        let application = NSApplication.shared
+        let application = Application.shared
         application.delegate = shared
         application.mainMenu = MainMenu.make()
         application.run()
@@ -46,6 +46,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showMacroHelp(_ sender: Any?) {
         MacroHelpWindowController.shared.showWindow(sender)
+    }
+}
+
+final class Application: NSApplication {
+    /// Quitting asks only about documents marked as edited, which one being typed in may not be yet.
+    override func terminate(_ sender: Any?) {
+        let documents = NSDocumentController.shared.documents.compactMap { $0 as? WorkbookDocument }
+        guard documents.allSatisfy({ $0.markLastChange() }) else { return }
+        terminate(sender, after: documents[...])
+    }
+
+    private func terminate(_ sender: Any?, after documents: ArraySlice<WorkbookDocument>) {
+        guard let document = documents.first else { return super.terminate(sender) }
+        document.whenIdle { self.terminate(sender, after: documents.dropFirst()) }
     }
 }
 

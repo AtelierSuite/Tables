@@ -1,6 +1,6 @@
 import AppKit
 
-/// Saving and printing straight after a change.
+/// Saving, closing and printing straight after a change.
 extension WorkbookDocument {
     /// Enters what is still being typed as a finished undo step, since one made or ended during a save can hang AppKit.
     private func finishTyping() {
@@ -15,8 +15,8 @@ extension WorkbookDocument {
     }
 
     /// After a document's first change AppKit checks its file for a moment, which needs the main thread, so blocking it
-    /// to wait for that, as saving does, would hang.
-    private func whenIdle(_ work: @escaping @MainActor () -> Void) {
+    /// to wait for that, as saving and quitting do, would hang.
+    func whenIdle(_ work: @escaping @MainActor () -> Void) {
         performActivity(withSynchronousWaiting: false) { done in
             done()
             MainActor.assumeIsolated(work)
@@ -34,6 +34,35 @@ extension WorkbookDocument {
     override func move(_ sender: Any?) { finishTypingThen { super.move(sender) } }
     override func revertToSaved(_ sender: Any?) { finishTypingThen { super.revertToSaved(sender) } }
     override func printDocument(_ sender: Any?) { finishTypingThen { super.printDocument(sender) } }
+
+    override func updateChangeCount(_ change: NSDocument.ChangeType) {
+        super.updateChangeCount(change)
+        isChangeUnmarked = false
+    }
+
+    /// Marks the document as edited for all that was done in it, so AppKit doesn't close it unsaved. False if the cell
+    /// doesn't take what was typed, which a sheet is then asking about.
+    func markLastChange() -> Bool {
+        if state.editingAddress != nil {
+            finishTyping()
+            guard windowForSheet?.attachedSheet == nil else { return false }
+        }
+        if isChangeUnmarked { updateChangeCount(.changeDone) }
+        return true
+    }
+
+    override func canClose(
+        withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?
+    ) {
+        guard markLastChange() else {
+            guard let selector, let delegate = delegate as? NSObject else { return }
+            typealias Reply = @convention(c) (NSObject, Selector, NSDocument, Bool, UnsafeMutableRawPointer?) -> Void
+            let reply = unsafeBitCast(delegate.method(for: selector), to: Reply.self)
+            return reply(delegate, selector, self, false, contextInfo)
+        }
+        nonisolated(unsafe) let (delegate, contextInfo) = (delegate, contextInfo)
+        whenIdle { super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo) }
+    }
 
     /// Saves an assistant's changes, in turn with whatever else is saving the document.
     func saveInTurn() async throws {
