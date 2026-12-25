@@ -57,6 +57,7 @@ extension WorkbookViewController {
         popover.contentViewController = host
         popover.behavior = .transient
         popover.delegate = self
+        popover.appearance = NSApp.effectiveAppearance
         grid.reveal(address)
         popover.show(relativeTo: rect, of: grid.host(for: address), preferredEdge: .maxY)
         sortFilterPopover = popover

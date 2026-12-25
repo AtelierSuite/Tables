@@ -31,6 +31,10 @@ final class WorkbookDocument: NSDocument {
     private static let coalescingInterval: TimeInterval = 1
     private var lastScope: EditScope?
     private var lastChange = Date.distantPast
+    /// Ends an edit's undo step with the edit, not with the event it is made in.
+    var endsStepAtOnce = false
+    /// Whether AppKit has yet to mark the document as edited for its latest change, as it does a moment after.
+    var isChangeUnmarked = false
 
     override init() {
         super.init()
@@ -41,6 +45,20 @@ final class WorkbookDocument: NSDocument {
 
     override class var autosavesInPlace: Bool { true }
 
+    /// What gives access to the file when an assistant opened it, needed to save it until the document closes.
+    private var heldAccess: URL?
+
+    /// Takes over an access already started, and ends it on closing.
+    func holdAccess(to url: URL) {
+        heldAccess?.stopAccessingSecurityScopedResource()
+        heldAccess = url
+    }
+
+    override func close() {
+        super.close()
+        heldAccess?.stopAccessingSecurityScopedResource()
+        heldAccess = nil
+    }
 
     override func makeWindowControllers() {
         addWindowController(WorkbookWindowController())
@@ -74,8 +92,8 @@ final class WorkbookDocument: NSDocument {
 
     private func write(ofType typeName: String) throws -> FileWrapper {
         guard let type = UTType(typeName) else { throw CocoaError(.fileWriteUnsupportedScheme) }
-        // What is still being typed belongs in what is saved.
-        if state.editingAddress != nil { edit { state.commitEditing(in: &$0, then: nil) } }
+        // A change after this has to mark the document as edited again, so it can't join a step from before.
+        lastScope = nil
         // A Numbers document is patched rather than rewritten, from the
         // document as it is on disk.
         let existing = WorkbookFile.isNumbers(type) ? fileURL.flatMap { try? FileWrapper(url: $0) } : nil
@@ -326,6 +344,16 @@ final class WorkbookDocument: NSDocument {
         notify()
     }
 
+    /// Makes an assistant's change, which never joins a run of the person's changes or starts one.
+    func editAsOwnStep(_ change: (inout Workbook) -> Void) throws {
+        guard let undoManager else { return edit(change) }
+        try undoManager.asOwnStep {
+            lastScope = nil
+            edit(change)
+            lastScope = nil
+        }
+    }
+
     /// A change to the editing session alone, such as moving the selection.
     func notify() {
         NotificationCenter.default.post(name: .workbookDocumentDidChange, object: self)
@@ -347,13 +375,16 @@ final class WorkbookDocument: NSDocument {
            now.timeIntervalSince(lastChange) < Self.coalescingInterval {
             return
         }
-        register(restoring: old, named: scope.actionName)
+        let register = { self.register(restoring: old, named: scope.actionName) }
+        if endsStepAtOnce, (try? undoManager.asOwnStep(register)) != nil { return }
+        register()
     }
 
     /// Registers putting `target` back. Run from inside an undo, the inverse
     /// it registers lands on the redo stack, and the other way round.
     private func register(restoring target: Workbook, named name: String) {
         guard let undoManager else { return }
+        isChangeUnmarked = true
         undoManager.registerUndo(withTarget: self) { document in
             MainActor.assumeIsolated {
                 let current = document.file.workbook

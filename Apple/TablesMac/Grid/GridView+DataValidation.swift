@@ -97,7 +97,7 @@ extension GridView {
         guard !items.isEmpty else { return true }
         let cell = state.metrics.frame(for: document.activeSheet.expandedToMerges(CellRange(state.selectedAddress)))
         menu.minimumWidth = cell.width
-        menu.popUp(positioning: nil, at: NSPoint(x: cell.minX, y: rect.maxY + 2), in: self)
+        menu.inAppAppearance().popUp(positioning: nil, at: NSPoint(x: cell.minX, y: rect.maxY + 2), in: self)
         return true
     }
 

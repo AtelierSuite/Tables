@@ -589,6 +589,10 @@ public enum CellFormatter {
         let negative = value < 0
         let magnitude = abs(value)
         let hasWhole = !wholePattern.isEmpty
+        let scale = Double(max(Int(denominator) ?? 0, 10_000))
+        guard max(magnitude, (hasWhole ? 1 : magnitude) * scale) < 9e18 else {
+            return prefix + (negative ? "-" : "") + String(format: "%.0f", magnitude) + (hasWhole ? "" : "/1") + suffix
+        }
         var whole = hasWhole ? magnitude.rounded(.down) : 0
         let part = magnitude - whole
         var numerator: Int
@@ -758,7 +762,8 @@ public enum CellFormatter {
                     case "m": total = (seconds / 60).rounded(.towardZero)
                     default: total = seconds
                     }
-                    result += (total < 0 ? "-" : "") + pad(Int(abs(total)), tag.count)
+                    result += (total < 0 ? "-" : "")
+                        + (abs(total) < 9e18 ? pad(Int(abs(total)), tag.count) : String(format: "%.0f", abs(total)))
                     previousWasHour = tag.lowercased().hasPrefix("h")
                 } else {
                     result += currencySymbol(inTag: tag)
@@ -839,8 +844,9 @@ public enum CellFormatter {
                     while index + run + 1 + places < characters.count, characters[index + run + 1 + places] == "0" { places += 1 }
                     if places > 0 {
                         let fraction = (serial * 86_400 - (serial * 86_400).rounded(.down))
-                        let scaled = Int((fraction * pow(10, Double(places))).rounded(.down))
-                        result += "." + pad(scaled, places)
+                        let digits = min(places, 15)
+                        let scaled = fraction.isFinite ? Int((fraction * pow(10, Double(digits))).rounded(.down)) : 0
+                        result += "." + pad(scaled, digits) + String(repeating: "0", count: places - digits)
                         index += run + 1 + places
                         previousWasHour = false
                         continue

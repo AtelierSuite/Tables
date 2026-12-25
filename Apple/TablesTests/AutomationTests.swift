@@ -67,6 +67,26 @@ struct WorkbookAutomationTests {
         #expect(rows[3] == ["Ink", "3", "5"])
     }
 
+    @Test("Sorting keeps formulas reading from their own row, and refuses merged cells")
+    func sortingFormulas() throws {
+        var workbook = Workbook(sheets: [Worksheet(name: "Sheet1")])
+        let rows = [["Item", "Amount", "Double"], ["Taxi", "1200", "=B2*2"], ["Hotel", "5000", "=B3*2"], ["Bus", "250", "=$B$2+B4"]]
+        try WorkbookAutomation.enter(rows.map { $0.map { .typed($0) } }, at: CellAddress(a1: "A1")!, sheet: 0, in: &workbook)
+        let range = try WorkbookAutomation.range("A1:C4", in: workbook.sheets[0])
+        try WorkbookAutomation.sort(range, by: 1, ascending: false, hasHeader: true, sheet: 0, in: &workbook)
+        #expect(WorkbookAutomation.rows(range, sheet: 0, in: workbook) == [
+            ["Item", "Amount", "Double"], ["Hotel", "5000", "10000"], ["Taxi", "1200", "2400"], ["Bus", "250", "5250"],
+        ])
+        #expect(workbook.sheets[0][CellAddress(a1: "C2")!].formula == "B2*2")
+
+        workbook.sheets[0].mergedRanges = [try WorkbookAutomation.range("A3:B3", in: workbook.sheets[0])]
+        let merged = workbook
+        #expect(throws: WorkbookAutomation.Failure.unsortable(.mergedCells)) {
+            try WorkbookAutomation.sort(range, by: 1, ascending: true, hasHeader: true, sheet: 0, in: &workbook)
+        }
+        #expect(workbook == merged)
+    }
+
     @Test("Finding rows and evaluating formulas")
     func reading() throws {
         let workbook = try sample()

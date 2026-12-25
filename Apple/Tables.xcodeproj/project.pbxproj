@@ -20,6 +20,7 @@
 		C5E4286518E6C7AA8C937D3B /* TablesEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 05EBF70FB71AB5EDCAE31967 /* TablesEngine.framework */; };
 		E9C23EA1AD61C9136B358D68 /* TablesMacros.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 042B9A79DBEFF2742D0492E3 /* TablesMacros.framework */; };
 		FF98168D53C00AFB3CFD0A08 /* TablesEngine.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 05EBF70FB71AB5EDCAE31967 /* TablesEngine.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		D7C40A6E5B2F4C1893E0A7D3 /* MCP in Frameworks */ = {isa = PBXBuildFile; productRef = 8B5D31F0C9724E6AA1F6D802 /* MCP */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -256,6 +257,7 @@
 			files = (
 				8054E1990DC9C91D6C6FE162 /* TablesEngine.framework in Frameworks */,
 				4DC6F17CE9F3C722D985FB40 /* TablesMacros.framework in Frameworks */,
+				D7C40A6E5B2F4C1893E0A7D3 /* MCP in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -344,6 +346,7 @@
 			);
 			name = "Tables for Mac";
 			packageProductDependencies = (
+				8B5D31F0C9724E6AA1F6D802 /* MCP */,
 			);
 			productName = "Tables for Mac";
 			productReference = C17A75E60F9F4FFE4F62E892 /* Tables.app */;
@@ -535,6 +538,9 @@
 			);
 			mainGroup = 545FEEC0D7D0B59887504B8D;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				3E92C7B4D15846F0B8A3C61D /* XCRemoteSwiftPackageReference "swift-sdk" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 339F0B18E3B94FC46A9F1503 /* Products */;
 			projectDirPath = "";
@@ -1338,6 +1344,25 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		3E92C7B4D15846F0B8A3C61D /* XCRemoteSwiftPackageReference "swift-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/modelcontextprotocol/swift-sdk";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		8B5D31F0C9724E6AA1F6D802 /* MCP */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 3E92C7B4D15846F0B8A3C61D /* XCRemoteSwiftPackageReference "swift-sdk" */;
+			productName = MCP;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = B01AE064393D90D69F5EE0FC /* Project object */;
 }

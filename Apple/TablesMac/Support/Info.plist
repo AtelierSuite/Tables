@@ -26,8 +26,9 @@
 	<string>NSApplication</string>
 	<key>NSHumanReadableCopyright</key>
 	<string></string>
-	<!-- As on iOS: no encryption, no networking; DEFLATE in the ZIP container
-	     of .xlsx files is compression, not encryption. -->
+	<!-- No encryption: DEFLATE in the ZIP container of .xlsx files is
+	     compression, and the only networking is plain HTTP to assistants on
+	     this Mac, once the MCP server is turned on. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>UTImportedTypeDeclarations</key>
