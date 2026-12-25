@@ -56,8 +56,29 @@ extension WorkbookDocument {
             finishTyping()
             guard windowForSheet?.attachedSheet == nil else { return false }
         }
+        endStep()
         if isChangeUnmarked { updateChangeCount(.changeDone) }
         return true
+    }
+
+    /// AppKit undoes a step still open when it closes a document. The undo manager has one to end after the event all
+    /// the same, so a stand-in takes its place until then.
+    private func endStep() {
+        guard isChangeUnmarked, let undoManager, undoManager.groupingLevel == 1 else { return }
+        undoManager.endUndoGrouping()
+        undoManager.beginUndoGrouping()
+        let standIn = StepStandIn()
+        undoManager.registerUndo(withTarget: standIn) { _ in }
+        removeWhenStepEnds(standIn, from: undoManager)
+    }
+
+    private func removeWhenStepEnds(_ standIn: StepStandIn, from undoManager: UndoManager) {
+        RunLoop.main.perform { [self] in
+            MainActor.assumeIsolated {
+                guard undoManager.groupingLevel == 0 else { return removeWhenStepEnds(standIn, from: undoManager) }
+                undoManager.removeAllActions(withTarget: standIn)
+            }
+        }
     }
 
     override func canClose(
@@ -93,3 +114,5 @@ extension WorkbookDocument {
         }
     }
 }
+
+private final class StepStandIn: Sendable {}
