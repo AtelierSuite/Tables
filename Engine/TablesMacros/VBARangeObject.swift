@@ -690,13 +690,19 @@ public final class VBARangeObject: VBAObject {
     /// leave formulas pointing at the cells that moved away.
     private func delete() throws {
         if spansAllColumns {
-            let rows = range.rowRange
+            let limit = try host.sheet(sheetID).rowCount
+            guard range.start.row < limit else { return }
+            let rows = range.start.row...min(range.end.row, limit - 1)
+            guard rows.count < limit else { throw VBAError.invalidCall }
             try structural { workbook, index in
                 workbook.sheets[index].removeRows(rows)
                 return (.remove(range: rows), .row)
             }
         } else if spansAllRows {
-            let columns = range.columnRange
+            let limit = try host.sheet(sheetID).columnCount
+            guard range.start.column < limit else { return }
+            let columns = range.start.column...min(range.end.column, limit - 1)
+            guard columns.count < limit else { throw VBAError.invalidCall }
             try structural { workbook, index in
                 workbook.sheets[index].removeColumns(columns)
                 return (.remove(range: columns), .column)
