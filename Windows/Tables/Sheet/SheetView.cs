@@ -436,7 +436,7 @@ public sealed class SheetView : UserControl
         if (tiles.Count <= TileLimit) return;
         foreach (var (key, tile) in tiles.OrderBy(entry => entry.Value.Used).Take(tiles.Count - TileLimit).ToList())
         {
-            if (tile.Pending) continue;
+            if (tile.Pending || tile.Used == frame) continue;
             tile.Bitmap?.Dispose();
             tiles.Remove(key);
         }
