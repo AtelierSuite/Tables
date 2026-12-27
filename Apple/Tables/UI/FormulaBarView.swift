@@ -8,6 +8,7 @@ struct FormulaBarView: View {
     @Bindable var state: EditorState
 
     @State private var isFocused = false
+    @State private var insertBreak: (() -> Void)?
     @State private var isGoingTo = false
     @AppStorage("selectionSummaryKind") private var summaryKind = SelectionSummary.Kind.sum
     @State private var goToText = ""
@@ -75,6 +76,13 @@ struct FormulaBarView: View {
                     font: .systemFont(ofSize: 16),
                     accessibilityIdentifier: "formulaField",
                     maximumLines: 4,
+                    onFocus: { view in
+                        insertBreak = { [weak view] in
+                            guard let view, let range = view.selectedTextRange else { return }
+                            view.replace(range, withText: "\n")
+                            state.editingText = view.text
+                        }
+                    },
                     isBeingReplaced: { state.editingAddress != nil && !state.editingText.contains("\n") },
                     onTab: { backwards in
                         state.commitEditing(in: &workbook, then: backwards ? .left : .right, keepingEditor: true)
@@ -92,6 +100,13 @@ struct FormulaBarView: View {
                         : .systemFont(ofSize: 16),
                     accessibilityIdentifier: "formulaField",
                     isPlainInput: true,
+                    onFocus: { field in
+                        insertBreak = { [weak field] in
+                            guard let field, let range = field.selectedTextRange else { return }
+                            field.replace(range, withText: "\n")
+                            state.editingText = field.text ?? ""
+                        }
+                    },
                     onTab: { backwards in
                         state.commitEditing(in: &workbook, then: backwards ? .left : .right, keepingEditor: true)
                     },
@@ -109,7 +124,7 @@ struct FormulaBarView: View {
 
             if state.editingAddress != nil, !state.isEnteringFormula {
                 Button {
-                    state.editingText += "\n"
+                    if isFocused, let insertBreak { insertBreak() } else { state.editingText += "\n" }
                 } label: {
                     Image(systemName: "arrow.turn.down.left").font(.system(size: 17, weight: .semibold))
                         .frame(width: 36, height: 40)

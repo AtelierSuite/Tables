@@ -17,6 +17,7 @@ struct FormulaTextField: UIViewRepresentable {
     var returnKeyType: UIReturnKeyType = .default
     /// Formulas are code: corrections and capitals only get in the way.
     var isPlainInput = false
+    var onFocus: ((UITextField) -> Void)?
     var onTab: ((_ backwards: Bool) -> Void)?
     /// True while the multi-line editor is taking over, when losing the caret is not the edit ending.
     var isBeingReplaced: () -> Bool = { false }
@@ -147,6 +148,7 @@ struct FormulaTextField: UIViewRepresentable {
         }
 
         func textFieldDidBeginEditing(_ field: UITextField) {
+            parent.onFocus?(field)
             if !parent.isFocused { parent.isFocused = true }
             restyle(field, editing: true)
         }
