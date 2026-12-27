@@ -462,11 +462,11 @@ final class Bridge {
         let active = sheet.mergedRange(containing: session.selectedAddress)?.normalized.start ?? session.selectedAddress
 
         var count = 0, numbers = 0, sum = 0.0
-        var cellsSeen = 0
+        var cellsSeen = Set<CellAddress>()
         for range in session.selectedRanges {
-            for address in sheet.storedAddresses(in: range) {
-                cellsSeen += 1
-                guard cellsSeen <= 200_000 else { break }
+            for address in sheet.storedAddresses(in: range) where !sheet.hiddenRows.contains(address.row) {
+                guard cellsSeen.count < 200_000 else { break }
+                guard cellsSeen.insert(address).inserted else { continue }
                 let value = sheet[address].value
                 guard !value.isEmpty else { continue }
                 count += 1
