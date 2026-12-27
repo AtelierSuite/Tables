@@ -599,6 +599,7 @@ extension EditorState {
     /// Cutting takes the comments too; they come back wherever the cells are pasted.
     func cutSelection(in workbook: inout Workbook) {
         copySelection(in: workbook)
+        additionalSelections = []
         clearContents(in: &workbook)
         let index = activeIndex(in: workbook)
         let box = selection.normalized
