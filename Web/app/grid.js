@@ -891,7 +891,8 @@ export class GridView extends EventTarget {
     if (!this.metrics) return;
     const m = this.metrics, z = this.zoom;
     if (m.layout.chart) {
-      // A chart sheet is its chart, filling the window.
+      this.addRowButton.hidden = true;
+      this.addColumnButton.hidden = true;
       const chart = this.charts[0];
       ctx.fillStyle = this.palette.paper;
       ctx.fillRect(0, 0, width, height);
