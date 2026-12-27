@@ -105,7 +105,11 @@ public enum FormulaFunctions {
     public static func reference(_ name: String, arguments: [FormulaNode], evaluator: FormulaEvaluator) -> FormulaReference? {
         guard let spec = registry[name], let referenceBody = spec.referenceBody,
               spec.arity.contains(arguments.count) else { return nil }
-        return try? referenceBody(FunctionCall(name: name, nodes: arguments, evaluator: evaluator))
+        let call = FunctionCall(name: name, nodes: arguments, evaluator: evaluator)
+        for index in arguments.indices where spec.lifts.contains(index) && arguments[index] != .missing {
+            if call.value(index).isArray { return nil }
+        }
+        return try? referenceBody(call)
     }
 }
 
