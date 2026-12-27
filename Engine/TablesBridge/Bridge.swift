@@ -421,31 +421,34 @@ final class Bridge {
         guard session.formatting.contains(.borders), let preset = r["preset"] as? String else { return }
         let lineStyle = (r["style"] as? String).flatMap(BorderLineStyle.init(rawValue:)) ?? .thin
         let color = Self.argb(r["color"] as? String)
-        let box = session.selection.normalized
+        let ranges = session.selectedRanges
         let index = session.activeIndex
         session.change {
-            box.forEachAddress { address in
-                guard session.workbook.sheets[index].contains(address) else { return }
-                var cell = session.workbook.sheets[index][address]
-                let side = BorderSide(lineStyle: lineStyle, colorHex: color)
-                let top = address.row == box.start.row, bottom = address.row == box.end.row
-                let left = address.column == box.start.column, right = address.column == box.end.column
-                func set(_ edge: BorderEdge, _ on: Bool) { if on { cell.style.borderSides[edge] = side } }
-                switch preset {
-                case "all":
-                    for edge in BorderEdge.allCases { cell.style.borderSides[edge] = side }
-                case "outside":
-                    set(.top, top); set(.bottom, bottom); set(.leading, left); set(.trailing, right)
-                case "top": set(.top, top)
-                case "bottom": set(.bottom, bottom)
-                case "left": set(.leading, left)
-                case "right": set(.trailing, right)
-                case "none":
-                    cell.style.borderSides = [:]
-                    cell.style.diagonalBorder = nil
-                default: return
+            for range in ranges {
+                let box = range.normalized
+                box.forEachAddress { address in
+                    guard session.workbook.sheets[index].contains(address) else { return }
+                    var cell = session.workbook.sheets[index][address]
+                    let side = BorderSide(lineStyle: lineStyle, colorHex: color)
+                    let top = address.row == box.start.row, bottom = address.row == box.end.row
+                    let left = address.column == box.start.column, right = address.column == box.end.column
+                    func set(_ edge: BorderEdge, _ on: Bool) { if on { cell.style.borderSides[edge] = side } }
+                    switch preset {
+                    case "all":
+                        for edge in BorderEdge.allCases { cell.style.borderSides[edge] = side }
+                    case "outside":
+                        set(.top, top); set(.bottom, bottom); set(.leading, left); set(.trailing, right)
+                    case "top": set(.top, top)
+                    case "bottom": set(.bottom, bottom)
+                    case "left": set(.leading, left)
+                    case "right": set(.trailing, right)
+                    case "none":
+                        cell.style.borderSides = [:]
+                        cell.style.diagonalBorder = nil
+                    default: return
+                    }
+                    session.workbook.sheets[index][address] = cell
                 }
-                session.workbook.sheets[index][address] = cell
             }
         }
     }
