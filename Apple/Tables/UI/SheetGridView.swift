@@ -737,7 +737,7 @@ struct SheetGridView: View {
     /// Carries a table across the canvas, kept on the page and snapping
     /// into line with the others, and puts it down where it is let go.
     private func tableDragGesture(for sheet: Worksheet, zoom: Double) -> some Gesture {
-        DragGesture(minimumDistance: 4)
+        DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { value in
                 guard state.allowsLayingOutTables, let canvas = workbook.canvas(containing: sheet.id),
                       let table = canvas.table(for: sheet.id) else { return }
