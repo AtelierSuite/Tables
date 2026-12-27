@@ -331,7 +331,7 @@ public enum FormulaValueParser {
         var meridiem: String?
         for suffix in ["am", "pm", "a", "p"] where text.hasSuffix(suffix) {
             let head = text.dropLast(suffix.count)
-            guard head.last?.isNumber == true || head.last == " " else { continue }
+            guard (suffix.count == 2 && head.last?.isNumber == true) || head.last == " " else { continue }
             meridiem = suffix.hasPrefix("a") ? "am" : "pm"
             text = String(head).trimmingCharacters(in: .whitespaces)
             break

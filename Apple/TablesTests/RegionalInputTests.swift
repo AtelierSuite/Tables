@@ -42,6 +42,10 @@ struct RegionalInputTests {
 
     @Test("A semicolon-separated file reads decimal commas")
     func semicolonCSV() {
+        for input in ["Item;Price\r\n3A;0.998\r\n12P;3.2\r\n", "Item;Price\r\nTea;1,5\r\n"] {
+            let original = CSVCodec.workbook(from: Data(input.utf8), sheetName: "S").sheets[0]
+            #expect(CSVCodec.text(of: CSVCodec.data(from: original)) == input)
+        }
         let csv = "Item;Price\nTea;1,5\nCake;1.250,75\n"
         let sheet = CSVCodec.workbook(from: Data(csv.utf8), sheetName: "S").sheets[0]
         #expect(sheet[CellAddress(row: 1, column: 1)].value == .number(1.5))

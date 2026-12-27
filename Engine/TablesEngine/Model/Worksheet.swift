@@ -291,6 +291,7 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
     /// sheet by it goes on finding the same one.
     public var fileSheetID: Int?
     public var tabColorHex: String?
+    var semicolonDecimalComma: Bool?
     /// The colour of the page under the sheet's cells, as `AARRGGBB`, or nil
     /// for plain paper. A Numbers sheet can be given one, which shows
     /// through every cell without a fill of its own.
