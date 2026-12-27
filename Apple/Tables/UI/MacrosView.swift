@@ -401,21 +401,17 @@ private struct ModuleEditorView: View {
                 }
                 .accessibilityIdentifier("editorOptions")
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button("Macros.Save") { commit() }
-                    .disabled(text == savedText)
-                    .accessibilityIdentifier("saveModule")
-            }
         }
         .interactiveDismissDisabled(text != savedText)
         .navigationBarBackButtonHidden(text != savedText)
         .toolbar {
             if text != savedText {
-                ToolbarItem(placement: .navigation) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button(role: .confirm) {
                         commit()
                         if text == savedText { dismiss() }
                     }
+                    .accessibilityIdentifier("saveModule")
                 }
             }
         }
@@ -423,7 +419,11 @@ private struct ModuleEditorView: View {
             "Macros.Save.Failed",
             isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })
         ) {
-            Button("Common.OK", role: .cancel) { saveError = nil }
+            Button(role: .cancel) { saveError = nil }
+            Button("FormulaBar.DiscardEdit", role: .destructive) {
+                text = savedText
+                dismiss()
+            }
         } message: {
             Text(saveError ?? "")
         }

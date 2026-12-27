@@ -271,7 +271,7 @@ final class MacrosWindowController: NSWindowController, NSWindowDelegate, NSTool
     }
 
     private func showError(_ message: String) {
-        guard let window else { return }
+        guard let window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
         alert.messageText = String(localized: "Macros.Save.Failed")
         alert.informativeText = message
@@ -282,7 +282,9 @@ final class MacrosWindowController: NSWindowController, NSWindowDelegate, NSTool
     @objc func saveMacros(_ sender: Any?) { saveCode() }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { saveCode() }
-    func windowDidResignKey(_ notification: Notification) { saveCode() }
+    func windowDidResignKey(_ notification: Notification) {
+        if window?.attachedSheet == nil { saveCode() }
+    }
 
     // MARK: - Checking
 
@@ -417,7 +419,7 @@ final class MacrosWindowController: NSWindowController, NSWindowDelegate, NSTool
     }
 
     @objc private func removeModule(_ sender: Any?) {
-        guard let module = actedModule, let window else { return }
+        guard let module = actedModule, let window, module.name == selectedModule || saveCode() else { return }
         let alert = NSAlert()
         alert.messageText = String(localized: "Macros.RemoveModule.Title")
         alert.informativeText = String(format: String(localized: "Macros.RemoveModule.Message"), module.name)
