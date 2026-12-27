@@ -260,12 +260,8 @@ public enum NumbersFormula {
 
         private mutating func binary(_ symbol: String, _ precedence: Int) -> Bool {
             guard let right = stack.popLast(), let left = stack.popLast() else { return false }
-            // Operators group from the left but for `^`, from the right, so the
-            // operand on the other side as loose as the operator itself needs
-            // parentheses to keep its place.
-            let rightGrouping = symbol == "^"
-            let text = parenthesized(left, below: rightGrouping ? precedence + 1 : precedence) + symbol
-                + parenthesized(right, below: rightGrouping ? precedence : precedence + 1)
+            let text = parenthesized(left, below: precedence) + symbol
+                + parenthesized(right, below: precedence + 1)
             push(text, precedence)
             return true
         }
