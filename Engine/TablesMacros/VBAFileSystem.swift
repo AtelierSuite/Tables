@@ -166,7 +166,15 @@ public final class VBAFileSystem {
             throw Self.accessError
         }
         try mapErrors {
-            try Data(contentsOf: from).write(to: to, options: .atomic)
+            let manager = FileManager.default
+            let staging = to.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+            try manager.copyItem(at: from, to: staging)
+            defer { try? manager.removeItem(at: staging) }
+            if exists(to) {
+                _ = try manager.replaceItemAt(to, withItemAt: staging)
+            } else {
+                try manager.moveItem(at: staging, to: to)
+            }
         }
     }
 
