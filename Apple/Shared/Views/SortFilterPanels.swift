@@ -329,7 +329,10 @@ struct FilterPanel: View {
         }
         .formStyle(.grouped)
         .onAppear(perform: loadCondition)
-        .onChange(of: state.filterColumn) { loadCondition() }
+        .onChange(of: state.filterColumn ?? state.selectedAddress.column) {
+            search = ""
+            loadCondition()
+        }
     }
 
     private func column(in filter: AutoFilter) -> Int {
