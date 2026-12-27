@@ -141,6 +141,35 @@ extension ConditionalRule {
     private static let lastFileRow = 1_048_575
     private static let lastFileColumn = 16_383
 
+    static func movedRules(
+        _ ranges: [CellRange], _ operation: FormulaReferenceShifter.Operation, axis: FormulaReferenceShifter.Axis
+    ) -> [CellRange] {
+        guard case .move(let source, let destination) = operation else { return moved(ranges, operation, axis: axis) }
+        let line: WritableKeyPath<CellAddress, Int> = axis == .row ? \.row : \.column
+        return ranges.flatMap { range -> [CellRange] in
+            let box = range.normalized
+            let first = box.start[keyPath: line], end = box.end[keyPath: line] + 1
+            let cuts = Set([source.lowerBound, source.upperBound + 1, destination].filter { $0 > first && $0 < end })
+            let edges = [first] + cuts.sorted() + [end]
+            var parts: [CellRange] = []
+            for (start, limit) in zip(edges, edges.dropFirst()) {
+                var piece = box
+                piece.start[keyPath: line] = FormulaReferenceShifter.movedIndex(start, moving: source, to: destination)
+                piece.end[keyPath: line] = piece.start[keyPath: line] + (limit - start - 1)
+                parts.append(piece)
+            }
+            var result: [CellRange] = []
+            for piece in parts.sorted(by: { $0.start[keyPath: line] < $1.start[keyPath: line] }) {
+                if let previous = result.last, previous.end[keyPath: line] + 1 == piece.start[keyPath: line] {
+                    result[result.count - 1].end = piece.end
+                } else {
+                    result.append(piece)
+                }
+            }
+            return result
+        }
+    }
+
     /// Where ranges land through an insertion or removal, less any it took away.
     static func moved(
         _ ranges: [CellRange], _ operation: FormulaReferenceShifter.Operation,
@@ -242,7 +271,7 @@ extension Worksheet {
         scope: FormulaReferenceShifter.Scope, movesRanges: Bool = true
     ) {
         func landing(of ranges: [CellRange]) -> [CellRange] {
-            movesRanges ? ConditionalRule.moved(ranges, operation, axis: axis) : ranges
+            movesRanges ? ConditionalRule.movedRules(ranges, operation, axis: axis) : ranges
         }
         func follow(_ formula: String, from old: [CellRange], to new: [CellRange]) -> String {
             ConditionalRule.moved(formula: formula, from: old, to: new, operation, axis: axis, scope: scope)

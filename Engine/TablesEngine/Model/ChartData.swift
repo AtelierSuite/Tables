@@ -365,7 +365,11 @@ extension ChartReference {
         switch operation {
         case .insert(let index, let count): moved = Worksheet.span(span, insertingAt: index, count: count)
         case .remove(let removed): moved = Worksheet.span(span, removing: removed)
-        case .translate, .move: moved = span
+        case .move:
+            let parts = ConditionalRule.movedRules([box], operation, axis: axis)
+            guard parts.count == 1, let part = parts.first else { return self }
+            return ChartReference(sheetID: sheetID, range: part)
+        case .translate: moved = span
         }
         guard let moved else { return nil }
         var start = box.start

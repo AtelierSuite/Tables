@@ -841,6 +841,8 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
         shiftConditionalFormats(operation, axis: .row, scope: ownScope)
         shiftDataValidations(operation, axis: .row, scope: ownScope)
         shiftAutoFilter(operation, axis: .row)
+        shiftTableFormats(operation, axis: .row)
+        shiftSparklines(operation, axis: .row)
         origins?.moveRows(range, to: destination, rowCount: rowCount)
         return true
     }
@@ -877,6 +879,8 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
         shiftConditionalFormats(operation, axis: .column, scope: ownScope)
         shiftDataValidations(operation, axis: .column, scope: ownScope)
         shiftAutoFilter(operation, axis: .column)
+        shiftTableFormats(operation, axis: .column)
+        shiftSparklines(operation, axis: .column)
         origins?.moveColumns(range, to: destination, columnCount: columnCount)
         return true
     }

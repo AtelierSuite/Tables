@@ -257,7 +257,7 @@ extension Worksheet {
     ) {
         guard !dataValidations.isEmpty else { return }
         dataValidations = dataValidations.compactMap { rule in
-            let ranges = movesRanges ? ConditionalRule.moved(rule.ranges, operation, axis: axis) : rule.ranges
+            let ranges = movesRanges ? ConditionalRule.movedRules(rule.ranges, operation, axis: axis) : rule.ranges
             guard !ranges.isEmpty else { return nil }
             var moved = rule
             func follow(_ formula: String?) -> String? {
