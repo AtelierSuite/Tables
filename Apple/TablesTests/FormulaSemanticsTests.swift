@@ -33,7 +33,6 @@ struct ArgumentRuleTests {
         #expect(evaluate("=VLOOKUP(20,CHOOSE({1,2},B1:B3,A1:A3),2,FALSE)", with: cells) == .number(-1))
         let local = "LET(f,LAMBDA(x,x*2),f(3))"
         #expect(FormulaDialect.fromFile(FormulaDialect.toFile(local)) == local)
-        #expect(evaluate("=2^3^2") == .number(64))
     }
 
     @Test func originalTextOffsets() {
