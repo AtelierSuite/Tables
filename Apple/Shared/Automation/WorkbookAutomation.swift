@@ -71,6 +71,7 @@ enum WorkbookAutomation {
     static func read(_ data: Data, filename: String) throws -> Workbook {
         let name = (filename as NSString).deletingPathExtension
         let ext = (filename as NSString).pathExtension.lowercased()
+        guard !data.starts(with: [0xD0, 0xCF, 0x11, 0xE0]), !["xls", "xlsb", "ods", "numbers"].contains(ext) else { throw Failure.unreadable }
         if data.starts(with: [0x50, 0x4B]) || ext == "xlsx" || ext == "xlsm" {
             do {
                 return try XLSXReader.workbook(from: data)

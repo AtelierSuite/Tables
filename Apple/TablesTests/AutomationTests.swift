@@ -308,6 +308,11 @@ struct WorkbookAutomationTests {
         #expect(try WorkbookAutomation.read(xlsx, filename: "Book.xlsx").sheets.map(\.name) == ["Sales", "Notes"])
         let csv = try WorkbookAutomation.write(workbook, as: .csv, sheet: "sales")
         #expect(String(decoding: csv, as: UTF8.self).hasPrefix("Item,Qty,Price"))
+        for name in ["Book.xls", "Book.csv"] {
+            #expect(throws: WorkbookAutomation.Failure.unreadable) {
+                try WorkbookAutomation.read(Data([0xD0, 0xCF, 0x11, 0xE0]), filename: name)
+            }
+        }
         let fromCSV = try WorkbookAutomation.read(csv, filename: "Orders.csv")
         #expect(fromCSV.sheets[0].name == "Orders")
         #expect(throws: WorkbookAutomation.Failure.unreadable) {
