@@ -301,6 +301,15 @@ struct WorkbookAutomationTests {
         #expect(throws: WorkbookAutomation.Failure.lastSheet) { try WorkbookAutomation.deleteSheet(0, in: &workbook) }
     }
 
+    @Test func protectedSharing() throws {
+        let export = WorkbookExport(workbook: try sample(), name: "Sample", password: "sample")
+        for macroEnabled in [true, false] {
+            let bytes = try export.excelData(macroEnabled: macroEnabled)
+            #expect(throws: WorkbookImport.Failure.passwordNeeded) { try WorkbookImport.open(bytes) }
+            #expect(try WorkbookImport.open(bytes, password: "sample").workbook.sheets.first?.name == "Sales")
+        }
+    }
+
     @Test("Workbooks read from and write to Excel and delimited text")
     func files() throws {
         let workbook = try sample()
@@ -308,6 +317,11 @@ struct WorkbookAutomationTests {
         #expect(try WorkbookAutomation.read(xlsx, filename: "Book.xlsx").sheets.map(\.name) == ["Sales", "Notes"])
         let csv = try WorkbookAutomation.write(workbook, as: .csv, sheet: "sales")
         #expect(String(decoding: csv, as: UTF8.self).hasPrefix("Item,Qty,Price"))
+        for name in ["Book.xls", "Book.csv"] {
+            #expect(throws: WorkbookAutomation.Failure.unreadable) {
+                try WorkbookAutomation.read(Data([0xD0, 0xCF, 0x11, 0xE0]), filename: name)
+            }
+        }
         let fromCSV = try WorkbookAutomation.read(csv, filename: "Orders.csv")
         #expect(fromCSV.sheets[0].name == "Orders")
         #expect(throws: WorkbookAutomation.Failure.unreadable) {

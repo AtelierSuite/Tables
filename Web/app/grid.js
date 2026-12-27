@@ -14,7 +14,7 @@
 import { SheetMetrics, columnName, paneAt, shownIn } from "./metrics.js";
 import { drawChart, drawObject } from "./charts.js";
 import { paint, readPalette, fontFor, familyFor, cssColor } from "./paint.js";
-import { attachContextMenu } from "../design/menus.js";
+import { openMenu } from "../design/menus.js";
 import { FormulaAssist } from "./formula-assist.js";
 
 const TILE = 256;
@@ -62,6 +62,7 @@ export class GridView extends EventTarget {
     this.zoom = 1;
     this.metrics = null;
     this.tiles = new Map();
+    this.visibleTiles = new Set();
     this.pendingTiles = new Set();
     this.editing = null;
     this.autoComplete = true;
@@ -152,7 +153,11 @@ export class GridView extends EventTarget {
     this.bindPointer();
     this.bindKeyboard();
     this.bindClipboard();
-    attachContextMenu(this.scroller, (event) => this.contextMenu(event));
+    this.scroller.addEventListener("contextmenu", async (event) => {
+      event.preventDefault();
+      const items = await this.contextMenu(event);
+      if (items) openMenu(items, { x: event.clientX, y: event.clientY }, { placement: "point" });
+    });
 
     const scheme = matchMedia("(prefers-color-scheme: dark)");
     scheme.addEventListener("change", () => this.themeChanged());
@@ -768,6 +773,7 @@ export class GridView extends EventTarget {
   tile(tx, ty, sheet = null) {
     const key = this.tileKey(tx, ty, sheet ?? this.metrics.layout.sheet);
     const version = this.engine.versions.content * 100000 + this.engine.versions.layout;
+    this.visibleTiles.add(key);
     const cached = this.tiles.get(key);
     const dpr = window.devicePixelRatio || 1;
     const stale = !cached || cached.version !== version
@@ -783,7 +789,10 @@ export class GridView extends EventTarget {
         this.papers.set(id, list.paper ?? null);
         this.tiles.delete(key);
         this.tiles.set(key, { version, zoom, dpr, ...this.rasterize(list, tx, ty, zoom, dpr) });
-        if (this.tiles.size > TILE_LIMIT) this.tiles.delete(this.tiles.keys().next().value);
+        for (const candidate of this.tiles.keys()) {
+          if (this.tiles.size <= Math.max(TILE_LIMIT, this.visibleTiles.size)) break;
+          if (!this.visibleTiles.has(candidate)) this.tiles.delete(candidate);
+        }
         this.requestDraw();
       }, () => this.pendingTiles.delete(key));
     }
@@ -875,6 +884,7 @@ export class GridView extends EventTarget {
   }
 
   draw() {
+    this.visibleTiles.clear();
     const ctx = this.ctx;
     const dpr = window.devicePixelRatio || 1;
     const { width, height } = this.viewport;
@@ -885,7 +895,8 @@ export class GridView extends EventTarget {
     if (!this.metrics) return;
     const m = this.metrics, z = this.zoom;
     if (m.layout.chart) {
-      // A chart sheet is its chart, filling the window.
+      this.addRowButton.hidden = true;
+      this.addColumnButton.hidden = true;
       const chart = this.charts[0];
       ctx.fillStyle = this.palette.paper;
       ctx.fillRect(0, 0, width, height);
@@ -1719,6 +1730,7 @@ export class GridView extends EventTarget {
 
   async pointerDown(event) {
     if (event.button !== 0 || this.gesture) return;
+    const press = this.press = {};
     const point = this.localPoint(event);
     let hit = this.hit(point);
     // A finger near the selection's edge means the cell under it.
@@ -1762,9 +1774,9 @@ export class GridView extends EventTarget {
         if (hit.id !== this.metrics.layout.sheet) await this.engine.call("selectSheet", { id: hit.id });
         if (this.canLayOutTables) {
           // Measured on the page, so scrolling while dragging carries the table along.
-          this.drag = { kind: "table", id: hit.id, corner: hit.kind === "tableCorner",
+          if (this.press === press) this.drag = { kind: "table", id: hit.id, corner: hit.kind === "tableCorner",
             origin: { x: point.x + this.scrollX, y: point.y + this.scrollY } };
-          this.scroller.style.cursor = "grabbing";
+          if (this.press === press) this.scroller.style.cursor = "grabbing";
         } else if (hit.kind === "tableCorner") {
           await this.engine.call("selectAll");
         }
@@ -1776,14 +1788,14 @@ export class GridView extends EventTarget {
         await this.commitIfEditing();
         if (hit.id !== this.metrics.layout.sheet) await this.engine.call("selectSheet", { id: hit.id });
         await this.engine.call("select", { row: hit.row, column: hit.column });
-        this.drag = { kind: "cells", last: [hit.row, hit.column], toggles: false };
+        if (this.press === press) this.drag = { kind: "cells", last: [hit.row, hit.column], toggles: false };
         break;
       case "columnEdge":
       case "rowEdge": {
         event.preventDefault();
         const isColumn = hit.kind === "columnEdge";
         const start = isColumn ? this.metrics.x(hit.index) : this.metrics.y(hit.index);
-        this.drag = { kind: "resize", isColumn, index: hit.index, start, origin: isColumn ? point.x : point.y,
+        if (this.press === press) this.drag = { kind: "resize", isColumn, index: hit.index, start, origin: isColumn ? point.x : point.y,
           size: isColumn ? this.metrics.width(hit.index) : this.metrics.height(hit.index) };
         break;
       }
@@ -1793,13 +1805,13 @@ export class GridView extends EventTarget {
         await this.commitIfEditing();
         const isColumn = hit.kind === "columnHeader";
         const anchor = extend && state ? (isColumn ? state.anchor[1] : state.anchor[0]) : hit.index;
-        this.drag = { kind: isColumn ? "columns" : "rows", anchor, last: hit.index };
+        if (this.press === press) this.drag = { kind: isColumn ? "columns" : "rows", anchor, last: hit.index };
         await this.engine.call(isColumn ? "selectColumns" : "selectRows", { from: anchor, to: hit.index });
         break;
       }
       case "fillHandle":
         event.preventDefault();
-        this.drag = { kind: "fill", target: null };
+        if (this.press === press) this.drag = { kind: "fill", target: null };
         break;
       case "chart": {
         event.preventDefault();
@@ -1807,17 +1819,17 @@ export class GridView extends EventTarget {
         this.selectChart(hit.id);
         const chart = this.charts.find((entry) => entry.id === hit.id);
         const held = chart?.object ? (hit.corner ? chart.sizable : chart.movable) : true;
-        if (chart?.frame && held && this.engine.info?.allowsCharts) this.drag = { kind: "chart", id: hit.id, corner: hit.corner, origin: point, frame: [...chart.frame] };
+        if (this.press === press && chart?.frame && held && this.engine.info?.allowsCharts) this.drag = { kind: "chart", id: hit.id, corner: hit.corner, origin: point, frame: [...chart.frame] };
         break;
       }
       case "selectionEdge":
         event.preventDefault();
-        this.drag = { kind: "carry", held: [hit.row, hit.column], source: state.ranges[0], target: null };
+        if (this.press === press) this.drag = { kind: "carry", held: [hit.row, hit.column], source: state.ranges[0], target: null };
         break;
       case "cell": {
         event.preventDefault();
         if (this.editing && this.isPointing && !(hit.row === this.editing.row && hit.column === this.editing.column)) {
-          this.drag = { kind: "point", anchor: [hit.row, hit.column] };
+          if (this.press === press) this.drag = { kind: "point", anchor: [hit.row, hit.column] };
           this.insertReference([hit.row, hit.column, hit.row, hit.column]);
           return;
         }
@@ -1825,13 +1837,13 @@ export class GridView extends EventTarget {
         await this.commitIfEditing();
         const wasActive = state && state.active[0] === hit.row && state.active[1] === hit.column && state.ranges.length === 1
           && state.selection[0] === state.selection[2] && state.selection[1] === state.selection[3];
-        this.drag = { kind: "cells", last: [hit.row, hit.column], toggles: wasActive && state.style.checkbox && !extend && !add };
+        if (this.press === press) this.drag = { kind: "cells", last: [hit.row, hit.column], toggles: wasActive && state.style.checkbox && !extend && !add };
         await this.engine.call("select", { row: hit.row, column: hit.column, extend, add });
         break;
       }
       case "page":
         // Put down where it was picked up, it leaves no table worked on; a finger scrolling the page does not.
-        this.drag = { kind: "page", origin: point };
+        if (this.press === press) this.drag = { kind: "page", origin: point };
         return;
       default:
         await this.commitIfEditing();
@@ -2070,6 +2082,7 @@ export class GridView extends EventTarget {
   }
 
   endDrag() {
+    this.press = null;
     this.drag = null;
     clearInterval(this.scrollTimer);
     this.scrollTimer = null;
@@ -2297,20 +2310,27 @@ export class GridView extends EventTarget {
   }
 
   /** Copies (or cuts) the selection to the system clipboard as tab-separated text. */
-  copy(cut) {
-    const result = this.engine.call(cut ? "cut" : "copy");
-    const text = result.then((r) => r.text);
-    // ClipboardItem with a promise keeps the user's gesture in Safari while the worker answers.
-    if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+  async copy(cut) {
+    const result = this.engine.call("copy");
+    try {
+      if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) throw new Error();
       const item = new ClipboardItem({
-        "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })),
+        "text/plain": result.then((r) => new Blob([r.text], { type: "text/plain" })),
         "text/html": result.then((r) => new Blob([r.html ?? ""], { type: "text/html" })),
       });
-      navigator.clipboard.write([item]).catch(() => text.then((t) => navigator.clipboard.writeText?.(t)).catch(() => {}));
-    } else {
-      text.then((t) => navigator.clipboard?.writeText?.(t)).catch(() => {});
+      await navigator.clipboard.write([item]);
+    } catch {
+      try {
+        const copied = await result;
+        if (!navigator.clipboard?.writeText) return copied;
+        await navigator.clipboard.writeText(copied.text);
+      } catch {
+        return result;
+      }
     }
-    return result;
+    const copied = await result;
+    if (cut && copied.origin) await this.engine.call("cut", { origin: copied.origin });
+    return copied;
   }
 
   /** Pastes from the system clipboard, for the menu command (keyboard paste uses the paste event). */
@@ -2334,11 +2354,11 @@ export class GridView extends EventTarget {
 
   // MARK: - Context menus
 
-  contextMenu(event) {
+  async contextMenu(event) {
     const hit = this.hit(this.localPoint(event));
     const state = this.engine.state;
     if (["tableName", "tableCorner", "tableEdge", "otherTable"].includes(hit.kind)) {
-      if (hit.id !== this.metrics.layout.sheet) this.engine.call("selectSheet", { id: hit.id });
+      if (hit.id !== this.metrics.layout.sheet) await this.engine.call("selectSheet", { id: hit.id });
       return this.options.contextMenu("table", event, hit);
     }
     if (hit.kind === "chart") {
@@ -2347,13 +2367,13 @@ export class GridView extends EventTarget {
     }
     if (hit.kind === "cell") {
       const inSelection = state?.ranges.some((r) => hit.row >= r[0] && hit.row <= r[2] && hit.column >= r[1] && hit.column <= r[3]);
-      if (!inSelection) this.engine.call("select", { row: hit.row, column: hit.column });
+      if (!inSelection) await this.engine.call("select", { row: hit.row, column: hit.column });
       return this.options.contextMenu("cell", event, hit);
     }
     if (hit.kind === "columnHeader" || hit.kind === "rowHeader") {
       const isColumn = hit.kind === "columnHeader";
       const selected = state?.ranges.some((r) => (isColumn ? hit.index >= r[1] && hit.index <= r[3] : hit.index >= r[0] && hit.index <= r[2]));
-      if (!selected) this.engine.call(isColumn ? "selectColumns" : "selectRows", { from: hit.index, to: hit.index });
+      if (!selected) await this.engine.call(isColumn ? "selectColumns" : "selectRows", { from: hit.index, to: hit.index });
       return this.options.contextMenu(isColumn ? "column" : "row", event, hit);
     }
     return null;

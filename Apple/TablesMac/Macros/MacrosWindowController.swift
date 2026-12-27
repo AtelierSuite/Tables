@@ -189,8 +189,16 @@ final class MacrosWindowController: NSWindowController, NSWindowDelegate, NSTool
 
     /// Reads the project out of the workbook again, as it may have changed
     /// by undo or by a macro run.
+    private var loadedData: Data?
+
+    func refreshProject() {
+        guard code.string == savedCode, loadedData != workbookDocument?.workbook.macroProject else { return }
+        reload()
+    }
+
     func reload() {
         guard let document = workbookDocument else { return }
+        loadedData = document.workbook.macroProject
         let loaded = Result { try document.workbook.macroProject.map(VBAProject.init(data:)) }
         let previous = project
         project = (try? loaded.get()) ?? nil
@@ -253,6 +261,7 @@ final class MacrosWindowController: NSWindowController, NSWindowDelegate, NSTool
             try change(&project)
             let encoded = try project.data()
             document.edit { $0.setMacroProject(encoded) }
+            loadedData = encoded
             self.project = project
             return true
         } catch {
@@ -262,7 +271,7 @@ final class MacrosWindowController: NSWindowController, NSWindowDelegate, NSTool
     }
 
     private func showError(_ message: String) {
-        guard let window else { return }
+        guard let window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
         alert.messageText = String(localized: "Macros.Save.Failed")
         alert.informativeText = message
@@ -272,8 +281,10 @@ final class MacrosWindowController: NSWindowController, NSWindowDelegate, NSTool
 
     @objc func saveMacros(_ sender: Any?) { saveCode() }
 
-    func windowWillClose(_ notification: Notification) { saveCode() }
-    func windowDidResignKey(_ notification: Notification) { saveCode() }
+    func windowShouldClose(_ sender: NSWindow) -> Bool { saveCode() }
+    func windowDidResignKey(_ notification: Notification) {
+        if window?.attachedSheet == nil { saveCode() }
+    }
 
     // MARK: - Checking
 
@@ -343,7 +354,12 @@ final class MacrosWindowController: NSWindowController, NSWindowDelegate, NSTool
         guard let project, table.selectedRow >= 0, table.selectedRow < project.modules.count else { return }
         let name = project.modules[table.selectedRow].name
         guard name != selectedModule else { return }
-        saveCode()
+        guard saveCode() else {
+            if let index = project.modules.firstIndex(where: { $0.name == selectedModule }) {
+                table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+            }
+            return
+        }
         selectedModule = name
         showSelectedModule()
         rebuildRunMenu()
@@ -372,7 +388,7 @@ final class MacrosWindowController: NSWindowController, NSWindowDelegate, NSTool
 
     private func addModule(kind: VBAProject.Module.Kind) {
         guard let project else { return }
-        saveCode()
+        guard saveCode() else { return }
         let suggested = project.nextModuleName(kind == .classModule ? "Class" : "Module")
         askName(
             title: String(localized: kind == .classModule ? "Macros.AddClassModule" : "Macros.AddModule"),
@@ -388,7 +404,7 @@ final class MacrosWindowController: NSWindowController, NSWindowDelegate, NSTool
 
     @objc private func renameModule(_ sender: Any?) {
         guard let project, let module = actedModule else { return }
-        saveCode()
+        guard saveCode() else { return }
         askName(
             title: String(localized: "Macros.RenameModule.Title"), message: nil,
             confirm: String(localized: "Macros.RenameModule"), initial: module.name,
@@ -403,7 +419,7 @@ final class MacrosWindowController: NSWindowController, NSWindowDelegate, NSTool
     }
 
     @objc private func removeModule(_ sender: Any?) {
-        guard let module = actedModule, let window else { return }
+        guard let module = actedModule, let window, module.name == selectedModule || saveCode() else { return }
         let alert = NSAlert()
         alert.messageText = String(localized: "Macros.RemoveModule.Title")
         alert.informativeText = String(format: String(localized: "Macros.RemoveModule.Message"), module.name)

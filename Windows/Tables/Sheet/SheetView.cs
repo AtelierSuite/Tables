@@ -74,7 +74,7 @@ public sealed class SheetView : UserControl
     enum DragKind { None, Cells, Columns, Rows, ResizeColumn, ResizeRow, Fill, Move }
     DragKind drag;
     int dragIndex;
-    double dragStart, dragSize;
+    double dragStart, dragSize, originalSize;
     (int Row, int Column) lastDragCell = (-1, -1);
     (int Row, int Column) grab;
     CellRange? preview;
@@ -246,7 +246,9 @@ public sealed class SheetView : UserControl
         }
         state = next;
         if (announce) DescribeCells(next, ++speechVersion);
-        if (moved && drag == DragKind.None) Reveal(next.Selection.Row2, next.Selection.Column2);
+        var all = metrics != null && next.Selection.Top == 0 && next.Selection.Left == 0 &&
+            next.Selection.Bottom == metrics.Rows.Count - 1 && next.Selection.Right == metrics.Columns.Count - 1;
+        if (moved && !all && drag == DragKind.None) Reveal(next.Selection.Row2, next.Selection.Column2);
         PlaceEditor();
         canvas.Invalidate();
     }
@@ -434,7 +436,7 @@ public sealed class SheetView : UserControl
         if (tiles.Count <= TileLimit) return;
         foreach (var (key, tile) in tiles.OrderBy(entry => entry.Value.Used).Take(tiles.Count - TileLimit).ToList())
         {
-            if (tile.Pending) continue;
+            if (tile.Pending || tile.Used == frame) continue;
             tile.Bitmap?.Dispose();
             tiles.Remove(key);
         }
@@ -820,8 +822,8 @@ public sealed class SheetView : UserControl
         if (state == null || metrics == null) return;
         var cell = metrics.CellFrame(state.ActiveRow, state.ActiveColumn);
         var pane = Panes().FirstOrDefault(pane =>
-            (pane.OriginX == 0) == (state.ActiveColumn < metrics.FrozenColumns) &&
-            (pane.OriginY == 0) == (state.ActiveRow < metrics.FrozenRows));
+            (metrics.FrozenColumns == 0 || (pane.OriginX == 0) == (state.ActiveColumn < metrics.FrozenColumns)) &&
+            (metrics.FrozenRows == 0 || (pane.OriginY == 0) == (state.ActiveRow < metrics.FrozenRows)));
         if (metrics.FrozenColumns == 0 && metrics.FrozenRows == 0) pane = Panes().First();
         var rect = ToScreen(pane, cell);
         var width = rect.Width;
@@ -966,9 +968,17 @@ public sealed class SheetView : UserControl
 
     const string CellsFormat = "Tables.Cells";
 
+    public event Action<string>? ClipboardError;
+
     public async void Copy(bool cut)
     {
-        var result = await engine.Call(cut ? "cut" : "copy", new JsonObject { ["package"] = true });
+        try { await CopySelection(cut); }
+        catch (Exception error) { ClipboardError?.Invoke(error.Message); }
+    }
+
+    async Task CopySelection(bool cut)
+    {
+        var result = await engine.Call("copy", new JsonObject { ["package"] = true });
         if (!result.Ok || !result.Result.TryGetProperty("text", out var text)) return;
         var package = new DataPackage();
         package.SetText(text.GetString() ?? "");
@@ -981,9 +991,17 @@ public sealed class SheetView : UserControl
         }
         Clipboard.SetContent(package);
         Clipboard.Flush();
+        if (cut && result.Result.TryGetProperty("origin", out var origin))
+            await engine.Call("cut", new JsonObject { ["origin"] = origin.GetString() });
     }
 
     public async void Paste()
+    {
+        try { await PasteSelection(); }
+        catch (Exception error) { ClipboardError?.Invoke(error.Message); }
+    }
+
+    async Task PasteSelection()
     {
         var content = Clipboard.GetContent();
         if (!content.Contains(StandardDataFormats.Text)) return;
@@ -1082,13 +1100,13 @@ public sealed class SheetView : UserControl
             case Hit.ColumnEdge:
                 drag = DragKind.ResizeColumn;
                 dragIndex = index;
-                dragSize = metrics.Columns.Length(index) * zoom;
+                originalSize = dragSize = metrics.Columns.Length(index) * zoom;
                 dragStart = point.X - dragSize;
                 break;
             case Hit.RowEdge:
                 drag = DragKind.ResizeRow;
                 dragIndex = index;
-                dragSize = metrics.Rows.Length(index) * zoom;
+                originalSize = dragSize = metrics.Rows.Length(index) * zoom;
                 dragStart = point.Y - dragSize;
                 break;
             case Hit.Cell:
@@ -1244,11 +1262,11 @@ public sealed class SheetView : UserControl
         {
             _ = engine.Call("toggleCheckbox", new JsonObject { ["row"] = state.ActiveRow, ["column"] = state.ActiveColumn });
         }
-        if (finished == DragKind.ResizeColumn)
+        if (finished == DragKind.ResizeColumn && Math.Abs(dragSize - originalSize) > 0.5)
         {
             _ = engine.Call("resizeColumn", new JsonObject { ["column"] = dragIndex, ["width"] = Math.Max(dragSize / zoom, 0) });
         }
-        else if (finished == DragKind.ResizeRow)
+        else if (finished == DragKind.ResizeRow && Math.Abs(dragSize - originalSize) > 0.5)
         {
             _ = engine.Call("resizeRow", new JsonObject { ["row"] = dragIndex, ["height"] = Math.Max(dragSize / zoom, 0) });
         }

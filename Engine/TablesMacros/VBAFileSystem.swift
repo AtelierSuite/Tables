@@ -162,9 +162,19 @@ public final class VBAFileSystem {
         guard !openFiles.values.contains(where: { $0.url.path == from.path && $0.isWritable }), !isOpen(to) else {
             throw Self.permissionDenied
         }
+        guard from.standardizedFileURL != to.standardizedFileURL, !exists(to, isDirectory: true) else {
+            throw Self.accessError
+        }
         try mapErrors {
-            if exists(to) { try FileManager.default.removeItem(at: to) }
-            try FileManager.default.copyItem(at: from, to: to)
+            let manager = FileManager.default
+            let staging = to.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+            try manager.copyItem(at: from, to: staging)
+            defer { try? manager.removeItem(at: staging) }
+            if exists(to) {
+                _ = try manager.replaceItemAt(to, withItemAt: staging)
+            } else {
+                try manager.moveItem(at: staging, to: to)
+            }
         }
     }
 
@@ -380,7 +390,7 @@ public final class VBAFileSystem {
 
     public func readBytes(_ count: Int, from file: OpenFile) -> [UInt8] {
         let available = max(0, min(count, file.bytes.count - file.position))
-        let slice = Array(file.bytes[file.position..<(file.position + available)])
+        let slice = available == 0 ? [] : Array(file.bytes[file.position..<(file.position + available)])
         file.position += available
         if available < count { file.readPastEnd = true }
         return slice

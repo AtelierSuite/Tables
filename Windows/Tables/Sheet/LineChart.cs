@@ -22,7 +22,7 @@ sealed class LineChart
     public readonly Rect? Frame;
     public readonly string Id, Title;
 
-    static Color ColorOf(JsonElement entry, string key, Color fallback)
+    internal static Color ColorOf(JsonElement entry, string key, Color fallback)
     {
         if (!entry.TryGetProperty(key, out var value) || value.ValueKind != JsonValueKind.String) return fallback;
         var hex = value.GetString();

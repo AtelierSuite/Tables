@@ -119,7 +119,7 @@ public enum FormulaStatistics {
     /// `LARGE` and `SMALL`: the k-th value of an array's numbers.
     public static func ranked(_ call: FunctionCall, descending: Bool) throws(CellError) -> FormulaValue {
         let numbers = try call.numbers([0])
-        let k = Int(try call.number(1).rounded(.up))
+        guard let k = Int(exactly: try call.number(1).rounded(.up)) else { throw .numberError }
         guard k >= 1, k <= numbers.count else { throw .numberError }
         let sorted = descending ? numbers.sorted(by: >) : numbers.sorted()
         return .number(sorted[k - 1])

@@ -599,6 +599,7 @@ extension EditorState {
     /// Cutting takes the comments too; they come back wherever the cells are pasted.
     func cutSelection(in workbook: inout Workbook) {
         copySelection(in: workbook)
+        additionalSelections = []
         clearContents(in: &workbook)
         let index = activeIndex(in: workbook)
         let box = selection.normalized
@@ -746,18 +747,21 @@ extension EditorState {
 
     func addSheet(in workbook: inout Workbook) {
         guard allowsChangingSheets(in: workbook) else { return }
+        commitEditing(in: &workbook, then: nil)
         let id = workbook.addSheet()
         selectSheet(id, in: workbook)
     }
 
     func duplicateActiveSheet(in workbook: inout Workbook) {
         guard allowsChangingSheets(in: workbook) else { return }
+        commitEditing(in: &workbook, then: nil)
         guard let id = workbook.duplicateSheet(activeSheet(in: workbook).id) else { return }
         selectSheet(id, in: workbook)
     }
 
     func deleteSheet(_ id: Worksheet.ID, in workbook: inout Workbook) {
         guard allowsChangingSheets(in: workbook) else { return }
+        commitEditing(in: &workbook, then: nil)
         guard workbook.sheets.count > 1 else {
             errorMessage = String(localized: "Error.Workbook.NeedsOneSheet")
             return
@@ -783,6 +787,7 @@ extension EditorState {
     /// Hides or reveals a sheet, leaving at least one on the tab strip.
     func setSheet(_ id: Worksheet.ID, hidden: Bool, in workbook: inout Workbook) {
         guard allowsChangingSheets(in: workbook) else { return }
+        commitEditing(in: &workbook, then: nil)
         guard workbook.setSheet(id, hidden: hidden) else {
             errorMessage = String(localized: "Error.Workbook.NeedsOneVisibleSheet")
             return
@@ -811,19 +816,12 @@ extension EditorState {
             // Nothing to summarize yet — just start the formula for the user.
             beginEditing(box.start, in: workbook, replacingWith: "=\(function)(")
             return
-        } else if box.end.row + 1 < sheet.rowCount {
-            target = CellAddress(row: box.end.row + 1, column: box.start.column)
-            reference = CellRange(
-                start: box.start,
-                end: CellAddress(row: box.end.row, column: box.start.column)
-            ).a1
-        } else {
-            target = CellAddress(row: box.start.row, column: min(box.end.column + 1, sheet.columnCount - 1))
-            reference = CellRange(
-                start: box.start,
-                end: CellAddress(row: box.start.row, column: box.end.column)
-            ).a1
         }
+        let below = CellAddress(row: box.end.row + 1, column: box.start.column)
+        let beside = CellAddress(row: box.start.row, column: box.end.column + 1)
+        guard let empty = [below, beside].first(where: { sheet.contains($0) && sheet[$0].isBlank }) else { return }
+        target = empty
+        reference = box.a1
 
         var cell = workbook.sheets[index][target]
         cell.formula = "\(function)(\(reference))"

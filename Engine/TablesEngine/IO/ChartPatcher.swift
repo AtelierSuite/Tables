@@ -474,6 +474,13 @@ private final class Patch {
         } else {
             P.remove("tx", from: element)
         }
+        for (node, bars) in zip(element.children(named: "errBars"), series.errorBars) where bars.amount == .custom {
+            for (key, source) in [("plus", bars.plus), ("minus", bars.minus)] where !source.isEmpty {
+                let body = ChartWriter.source(source, asText: false, workbook: workbook, chart: chart)
+                P.replace(key, in: node, with: "<c:\(key)>\(body)</c:\(key)>",
+                          order: ["errDir", "errBarType", "errValType", "noEndCap", "plus", "minus", "val", "spPr"])
+            }
+        }
         let categoryName = kind.plotsXY ? "xVal" : "cat"
         if let categories = ChartWriter.seriesCategories(series, chart: chart, workbook: workbook) {
             P.replace(categoryName, in: element, with: categories, order: Order.series)

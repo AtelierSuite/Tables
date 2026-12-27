@@ -340,10 +340,10 @@ public enum VBAValue {
             return value
         }
         let rounded = try asDouble().rounded(.toNearestOrEven)
-        guard rounded.isFinite, rounded >= Double(range.lowerBound), rounded <= Double(range.upperBound) else {
+        guard let integer = Int(exactly: rounded), range.contains(integer) else {
             throw VBAError.overflow
         }
-        return Int(rounded)
+        return integer
     }
 
     public func asBoolean() throws -> Bool {

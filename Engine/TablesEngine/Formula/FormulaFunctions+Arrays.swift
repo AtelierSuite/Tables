@@ -162,8 +162,8 @@ extension FormulaFunctions {
             var rows = try call.matrix(0)
             let byColumn = try call.boolean(3, default: false)
             if byColumn { rows = FormulaArrays.transposed(rows) }
-            let indices = call.isMissing(1) ? [1] : try call.numbers([1]).map { Int($0) }
-            let orders = call.isMissing(2) ? [1] : try call.numbers([2]).map { Int($0) }
+            let indices = call.isMissing(1) ? [1] : try call.numbers([1]).map { Int(exactly: $0.rounded(.towardZero)) ?? 0 }
+            let orders = call.isMissing(2) ? [1] : try call.numbers([2]).map { Int(exactly: $0.rounded(.towardZero)) ?? 0 }
             let width = rows.first?.count ?? 0
             guard indices.allSatisfy({ $0 >= 1 && $0 <= width }),
                   orders.allSatisfy({ $0 == 1 || $0 == -1 }),
@@ -365,8 +365,7 @@ public enum FormulaArrays {
     public static func positions(_ call: FunctionCall, from start: Int, count: Int) throws(CellError) -> [Int] {
         var result: [Int] = []
         for number in try call.numbers(start..<call.count) {
-            let index = Int(number.rounded(.towardZero))
-            guard index != 0, abs(index) <= count else { throw .valueError }
+            guard let index = Int(exactly: number.rounded(.towardZero)), index != 0, index.magnitude <= count else { throw .valueError }
             result.append(index > 0 ? index - 1 : count + index)
         }
         return result
@@ -416,7 +415,7 @@ public enum FormulaReferenceText {
     public static func a1(_ text: String, evaluator: FormulaEvaluator) -> FormulaReference? {
         guard let node = try? FormulaParser.parse(text) else { return nil }
         switch node {
-        case .reference, .range, .definedName, .binary(":", _, _):
+        case .reference, .range, .definedName, .structured, .binary(":", _, _):
             return evaluator.reference(node)
         default:
             return nil

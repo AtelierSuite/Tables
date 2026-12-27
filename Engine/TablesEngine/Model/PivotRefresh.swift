@@ -754,7 +754,13 @@ extension Workbook {
         for column in range.columnRange {
             let heading = sheet[CellAddress(row: range.start.row, column: column)].value.stringValue
             guard !heading.trimmed.isEmpty else { throw PivotRefreshError.headingMissing }
-            headings.append(heading)
+            var name = heading
+            var suffix = 2
+            while headings.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
+                name = heading + String(suffix)
+                suffix += 1
+            }
+            headings.append(name)
         }
 
         // Fields keep their items, wherever their columns now are.

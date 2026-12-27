@@ -105,7 +105,11 @@ public enum FormulaFunctions {
     public static func reference(_ name: String, arguments: [FormulaNode], evaluator: FormulaEvaluator) -> FormulaReference? {
         guard let spec = registry[name], let referenceBody = spec.referenceBody,
               spec.arity.contains(arguments.count) else { return nil }
-        return try? referenceBody(FunctionCall(name: name, nodes: arguments, evaluator: evaluator))
+        let call = FunctionCall(name: name, nodes: arguments, evaluator: evaluator)
+        for index in arguments.indices where spec.lifts.contains(index) && arguments[index] != .missing {
+            if call.value(index).isArray { return nil }
+        }
+        return try? referenceBody(call)
     }
 }
 
@@ -306,8 +310,8 @@ public final class FunctionCall {
     /// position arguments.
     public func integer(_ index: Int) throws(CellError) -> Int {
         let value = try number(index).rounded(.towardZero)
-        guard abs(value) < 1e15 else { throw .numberError }
-        return Int(value)
+        guard abs(value) < 1e15, let integer = Int(exactly: value), integer != Int.min else { throw .numberError }
+        return integer
     }
 
     public func integer(_ index: Int, default fallback: Int) throws(CellError) -> Int {

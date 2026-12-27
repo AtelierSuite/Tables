@@ -383,14 +383,15 @@ final class EditorState {
         case .right: column += 1
         }
         // Skip over hidden lines so arrow keys never land somewhere invisible.
-        while row > 0, row < sheet.rowCount, sheet.hiddenRows.contains(row) {
+        while row >= 0, row < sheet.rowCount, sheet.hiddenRows.contains(row) {
             row += (direction == .up) ? -1 : (direction == .down ? 1 : 0)
             if direction != .up && direction != .down { break }
         }
-        while column > 0, column < sheet.columnCount, sheet.hiddenColumns.contains(column) {
+        while column >= 0, column < sheet.columnCount, sheet.hiddenColumns.contains(column) {
             column += (direction == .left) ? -1 : (direction == .right ? 1 : 0)
             if direction != .left && direction != .right { break }
         }
+        guard row >= 0, row < sheet.rowCount, column >= 0, column < sheet.columnCount else { return }
         var target = CellAddress(
             row: min(max(0, row), max(0, sheet.rowCount - 1)),
             column: min(max(0, column), max(0, sheet.columnCount - 1))

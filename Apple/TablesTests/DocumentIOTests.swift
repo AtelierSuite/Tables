@@ -49,6 +49,24 @@ struct ZipArchiveTests {
 
 @Suite("XLSX round trip")
 struct XLSXTests {
+    @Test func extendedRuleMoves() throws {
+        var sheet = Worksheet(name: "Rules")
+        sheet.preservedElements.append(PreservedElement(name: "extLst", xml: """
+            <extLst><ext uri="test" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule type="expression"><xm:f>A5&gt;0</xm:f></x14:cfRule><xm:sqref>A5:A10</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>
+            """))
+        sheet.insertRows(1, at: 4)
+        let bytes = try XLSXWriter.data(from: Workbook(sheets: [sheet]))
+        let reopened = try XLSXReader.workbook(from: bytes)
+        #expect(reopened.sheets[0].preservedElements.contains { $0.xml.contains("A6:A11") })
+    }
+
+    @Test func tabColor() throws {
+        var sheet = Worksheet(name: "Color")
+        sheet.tabColorHex = "FF335577"
+        let bytes = try XLSXWriter.data(from: Workbook(sheets: [sheet]))
+        #expect(try XLSXReader.workbook(from: bytes).sheets[0].tabColorHex == "FF335577")
+    }
+
     private func sampleWorkbook() -> Workbook {
         var first = Worksheet(name: "Numbers")
         first.rowCount = 24

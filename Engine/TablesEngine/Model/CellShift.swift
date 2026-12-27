@@ -89,6 +89,8 @@ extension Workbook {
 
         let operation: FormulaReferenceShifter.Operation = isInserting
             ? .insert(index: first, count: count) : .remove(range: first...(first + count - 1))
+        let snapshot = self
+        sourcesFollow(operation, axis: isVertical ? .row : .column, on: sheetID, before: snapshot, band: band)
         for sheetIndex in sheets.indices {
             let scope = FormulaReferenceShifter.Scope(sheet: sheet.name, host: sheets[sheetIndex].name)
             FormulaReferenceShifter.apply(

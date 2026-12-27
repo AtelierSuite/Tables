@@ -146,7 +146,8 @@ public struct FormulaLexer: Sendable {
                 index = save
             }
         }
-        return .number(Double(text) ?? 0)
+        guard let number = Double(text), number.isFinite else { return .error(.numberError) }
+        return .number(number)
     }
 
     private mutating func readString() throws -> FormulaToken {

@@ -195,7 +195,9 @@ final class FindBar: NSView, NSSearchFieldDelegate {
     /// Goes to the next or previous match: brings its sheet up and selects it.
     private func show(offset: Int) {
         guard let document else { return }
-        if matches.isEmpty { queryChanged(nil) }
+        let previous = current.flatMap { matches.indices.contains($0) ? matches[$0] : nil }
+        queryChanged(nil)
+        if let previous { current = matches.firstIndex(of: previous) }
         guard !matches.isEmpty else { return NSSound.beep() }
         let next = current.map { ($0 + offset + matches.count) % matches.count } ?? (offset > 0 ? 0 : matches.count - 1)
         current = next

@@ -138,6 +138,17 @@ test("saves as XLSX and reopens", () => {
   assert.ok(texts().some((op) => op.t === "43" && op.b), "bold total survives the round trip");
 });
 
+test("keeps recovered and newer edits dirty until their own write succeeds", () => {
+  const { payload } = call("save", { keep: true });
+  call("open", { name: "Draft.xlsx", draft: true }, payload);
+  assert.equal(call("state").state.dirty, true);
+  const first = call("save", { keep: true }).result;
+  call("commit", { row: 10, column: 0, text: "new" });
+  assert.equal(call("markSaved", first).state.dirty, true);
+  const latest = call("save", { keep: true }).result;
+  assert.equal(call("markSaved", latest).state.dirty, false);
+});
+
 test("saves and reads CSV", () => {
   const { payload } = call("save", { format: "csv", keep: true });
   const csv = new TextDecoder().decode(payload);
@@ -261,6 +272,31 @@ test("describes the cells around the active one for the accessible grid", () => 
   assert.equal(result.rows[0].formulas[0], "");
 });
 
+test("cuts only the cells copied to the clipboard", () => {
+  call("new", { name: "Cut" });
+  call("commit", { row: 0, column: 0, text: "first" });
+  call("commit", { row: 1, column: 0, text: "second" });
+  call("select", { row: 0, column: 0 });
+  const { origin } = call("copy").result;
+  call("select", { row: 1, column: 0 });
+  assert.equal(call("cut", { origin }).result, false);
+  assert.equal(call("state").state.editText, "second");
+  call("select", { row: 0, column: 0 });
+  call("cut", { origin });
+  assert.equal(call("state").state.editText, "");
+});
+
+test("prints shapes past the last populated cell", () => {
+  call("new", { name: "Drawing" });
+  const layout = () => call("printLayout", { paperWidth: 500, paperHeight: 500 }).result;
+  const before = layout().pages.length;
+  const { object } = call("addShape", { kind: "ellipse", x: 20, y: 850, w: 100, h: 80 }).result;
+  const printed = layout();
+  assert.ok(printed.pages.length > before);
+  assert.equal(printed.drawings[0].id, object);
+  assert.deepEqual(printed.drawings[0].frame, [20, 850, 100, 80]);
+});
+
 test("charts the selection, reads the chart's data back and keeps it through a save", () => {
   call("new", { name: "Chart" });
   const rows = [["Month", "North", "South"], ["Jan", "12", "7"], ["Feb", "15", "9"], ["Mar", "9", "14"]];
@@ -269,6 +305,9 @@ test("charts the selection, reads the chart's data back and keeps it through a s
   const { result: added } = call("addChart", { kind: "column" });
   let chart = call("charts").result.charts[0];
   assert.equal(chart.id, added.chart);
+  const printed = call("printLayout", { paperWidth: 612, paperHeight: 792 }).result;
+  assert.equal(printed.drawings[0].id, chart.id);
+  assert.deepEqual(printed.drawings[0].frame, chart.frame);
   assert.deepEqual(chart.categories, ["Jan", "Feb", "Mar"]);
   assert.deepEqual(chart.series.map((series) => series.name), ["North", "South"]);
   assert.deepEqual(chart.series[1].values, [7, 9, 14]);

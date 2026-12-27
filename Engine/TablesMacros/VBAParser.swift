@@ -319,6 +319,7 @@ public struct VBAParser: Sendable {
                 return statements
             }
             if terminators.contains(where: atTerminator) { return statements }
+            if isKeyword("Attribute") { skipToEndOfLine(); continue }
             // A label: a name and a colon opening the line, or a line number.
             let startsLine = index == 0 || tokens[index - 1].token == .newline
             if startsLine, case .identifier(let name) = current, peek(1) == .symbol(":") {

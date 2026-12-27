@@ -109,7 +109,9 @@ struct FormulaBarView: View {
 
             if state.editingAddress != nil, !state.isEnteringFormula {
                 Button {
-                    state.editingText += "\n"
+                    if !UIApplication.shared.sendAction(#selector(ReferenceCapsuleTextField.breakLine), to: nil, from: nil, for: nil) {
+                        state.editingText += "\n"
+                    }
                 } label: {
                     Image(systemName: "arrow.turn.down.left").font(.system(size: 17, weight: .semibold))
                         .frame(width: 36, height: 40)

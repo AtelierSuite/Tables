@@ -48,6 +48,12 @@ function ticks(low, high, wanted = 5) {
   return values;
 }
 
+function labelText(chart, value) {
+  return new Intl.NumberFormat(language, {
+    style: chart.percent ? "percent" : "decimal", maximumSignificantDigits: 15,
+  }).format(value);
+}
+
 function formatter(chart, values, percent = chart.percent) {
   const largest = most(values.map(Math.abs), 0);
   const step = values.length > 1 ? Math.abs(values[1] - values[0]) : 1;
@@ -208,7 +214,7 @@ function drawRadial(ctx, chart, area, theme) {
         ctx.font = `11px ${FONT}`;
         ctx.fillStyle = "white";
         ctx.textAlign = "center";
-        ctx.fillText(formatter(chart, [value]).format(value), cx + Math.cos(middle) * at, cy + Math.sin(middle) * at);
+        ctx.fillText(labelText(chart, value), cx + Math.cos(middle) * at, cy + Math.sin(middle) * at);
       }
       angle += sweep;
     });
@@ -419,7 +425,7 @@ function drawCartesian(ctx, chart, area, theme) {
     ctx.font = `10px ${FONT}`;
     ctx.fillStyle = theme.text;
     ctx.textAlign = "center";
-    ctx.fillText(valueText.format(series.values[index]), x, y);
+    ctx.fillText(labelText(chart, series.values[index]), x, y);
   };
 
   for (const mark of chart.verticalMarks ?? []) {

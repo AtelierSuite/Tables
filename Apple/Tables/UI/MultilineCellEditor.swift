@@ -32,7 +32,9 @@ struct MultilineCellEditor: UIViewRepresentable {
         if view.font != font { view.font = font }
         if view.text != text {
             view.text = text
-            view.selectedRange = NSRange(location: view.text.utf16.count, length: 0)
+            let end = view.text.utf16.count
+            let caret = context.transaction[LineBreakCaret.self] ?? end
+            view.selectedRange = NSRange(location: min(caret, end), length: 0)
         }
         if isFocused != view.isFirstResponder {
             DispatchQueue.main.async {
@@ -75,7 +77,7 @@ struct MultilineCellEditor: UIViewRepresentable {
             return false
         }
 
-        func textViewDidBeginEditing(_: UITextView) {
+        func textViewDidBeginEditing(_ view: UITextView) {
             if !parent.isFocused { parent.isFocused = true }
         }
 
@@ -104,7 +106,7 @@ final class LineBreakTextView: UITextView {
     @objc private func tabForward() { onTab?(false) }
     @objc private func tabBackward() { onTab?(true) }
 
-    @objc private func breakLine() {
+    @objc func breakLine() {
         isBreakingLine = true
         insertText("\n")
         isBreakingLine = false

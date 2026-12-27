@@ -61,6 +61,9 @@ public sealed partial class MainWindow : Window
                 if (items.Count == 1 && items[0] is Windows.Storage.StorageFolder folder
                     && folder.Path.EndsWith(".numbers", StringComparison.OrdinalIgnoreCase))
                     await Replacing(() => Open(folder.Path));
+                else if (items.Count == 1 && items[0] is Windows.Storage.StorageFile file &&
+                         FileTypes.Any(type => file.FileType.Equals("." + type.Format, StringComparison.OrdinalIgnoreCase)))
+                    await Replacing(() => Open(file.Path));
             }
             catch (Exception error) { await ShowMessage(error.Message); }
             finally { deferral.Complete(); }
@@ -80,6 +83,7 @@ public sealed partial class MainWindow : Window
 
         engine.StateChanged += OnState;
         grid.CommandRequested += Run;
+        grid.ClipboardError += message => _ = ShowMessage(message);
         grid.ContextMenuRequested += ShowContextMenu;
         grid.FilterRequested += column => _ = ShowFilter(column);
         grid.DropDownRequested += cell => _ = ShowDropDown(cell);
@@ -1013,7 +1017,7 @@ public sealed partial class MainWindow : Window
     /// Whether the document can go: it has no changes, they were saved, or the user chose to lose them.
     async Task<bool> ConfirmDiscard()
     {
-        if (prompting) return false;
+        if (prompting || saving) return false;
         if (grid.IsEditing) grid.CommitEditing(null);
         await engine.Call("state");
         if (engine.State?.Dirty != true) return true;
@@ -1057,6 +1061,7 @@ public sealed partial class MainWindow : Window
 
     async Task NewDocument()
     {
+        findVersion = -1;
         documentPath = null;
         await engine.Call("new", new JsonObject { ["name"] = "Untitled" });
         await RefreshLayout();
@@ -1132,6 +1137,7 @@ public sealed partial class MainWindow : Window
             password = await AskPassword(Path.GetFileName(path), result.Result.GetProperty("wrong").GetBoolean());
             if (password == null) return;
         }
+        findVersion = -1;
         documentPath = parts == null ? path : null;
         if (parts == null) NoteRecent(path);
         await RefreshLayout();
@@ -1163,7 +1169,21 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    bool saving;
+
     async Task<bool> Save(bool choose)
+    {
+        if (saving) return false;
+        saving = true;
+        try
+        {
+            if (grid.IsEditing) grid.CommitEditing(null);
+            return await WriteWorkbook(choose);
+        }
+        finally { saving = false; }
+    }
+
+    async Task<bool> WriteWorkbook(bool choose)
     {
         if (info.ValueKind != JsonValueKind.Object) return false;
         var format = info.GetProperty("defaultSaveFormat").GetString() ?? "xlsx";
@@ -1183,7 +1203,7 @@ public sealed partial class MainWindow : Window
             path = file.Path;
             format = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
         }
-        var result = await engine.Call("save", new JsonObject { ["format"] = format });
+        var result = await engine.Call("save", new JsonObject { ["format"] = format, ["keep"] = true });
         if (!result.Ok || result.Payload == null)
         {
             await ShowMessage(result.Error ?? "");
@@ -1191,13 +1211,32 @@ public sealed partial class MainWindow : Window
         }
         try
         {
-            await File.WriteAllBytesAsync(path, result.Payload);
+            var staging = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
+            var created = false;
+            try
+            {
+                await using (var stream = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    created = true;
+                    await stream.WriteAsync(result.Payload);
+                }
+                if (File.Exists(path)) File.Replace(staging, path, null);
+                else File.Move(staging, path);
+                created = false;
+            }
+            finally { if (created) File.Delete(staging); }
         }
         catch (Exception error)
         {
             await ShowMessage(error.Message);
             return false;
         }
+        var acknowledgment = await engine.Call("markSaved", new JsonObject
+        {
+            ["session"] = result.Result.GetProperty("session").GetString(),
+            ["version"] = result.Result.GetProperty("version").GetInt32()
+        });
+        if (!acknowledgment.Ok || acknowledgment.Result.ValueKind != JsonValueKind.True) return false;
         documentPath = path;
         NoteRecent(path);
         await engine.Call("rename", new JsonObject { ["name"] = Path.GetFileName(path) });

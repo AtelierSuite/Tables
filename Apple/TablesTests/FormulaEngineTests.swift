@@ -69,7 +69,8 @@ struct FormulaEvaluationTests {
         ])
         #expect(number(workbook, "A1") == 7)
         #expect(number(workbook, "A2") == 9)
-        #expect(number(workbook, "A3") == 512)   // right-associative
+        #expect(number(workbook, "A3") == 64)
+        #expect(evaluate("=2^(3^2)") == .number(512))
         #expect(number(workbook, "A4") == 9)     // unary minus binds first here
         #expect(number(workbook, "A5") == 2.5)
         #expect(number(workbook, "A6") == 0.5)

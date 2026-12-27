@@ -16,12 +16,16 @@ public struct ChartTrendlineFit: Hashable, Sendable {
     /// How much of the variation the line accounts for, measured as Excel
     /// measures it: on the logarithms for exponential and power fits.
     public var rSquared: Double
+    var centered: [Double] = []
+    var center = 0.0
+    var scale = 1.0
 
     public func value(at x: Double) -> Double? {
         let result: Double
         switch kind {
         case .linear, .polynomial:
-            result = coefficients.reversed().reduce(0) { $0 * x + $1 }
+            let input = centered.isEmpty ? x : (x - center) / scale
+            result = (centered.isEmpty ? coefficients : centered).reversed().reduce(0) { $0 * input + $1 }
         case .exponential:
             result = coefficients[0] * exp(coefficients[1] * x)
         case .power:
@@ -112,6 +116,25 @@ extension ChartTrendline {
         case .polynomial:
             let degree = min(max(order, 2), 6)
             guard count > degree else { return nil }
+            if intercept == nil, let low = xs.min(), let high = xs.max(), high > low {
+                let center = low + (high - low) / 2
+                let scale = (high - low) / 2
+                let normalized = xs.map { ($0 - center) / scale }
+                guard let fit = Self.polynomial(normalized, ys, degree: degree, intercept: nil) else { return nil }
+                var original: [Double] = []
+                for coefficient in fit.coefficients.reversed() {
+                    var next = [Double](repeating: 0, count: original.count + 1)
+                    next[0] = coefficient
+                    for (i, value) in original.enumerated() {
+                        next[i] -= value * center / scale
+                        next[i + 1] += value / scale
+                    }
+                    original = next
+                }
+                guard original.allSatisfy(\.isFinite) else { return nil }
+                return ChartTrendlineFit(kind: .polynomial, coefficients: original, rSquared: fit.rSquared,
+                                         centered: fit.coefficients, center: center, scale: scale)
+            }
             return Self.polynomial(xs, ys, degree: degree, intercept: intercept).map {
                 ChartTrendlineFit(kind: .polynomial, coefficients: $0.coefficients, rSquared: $0.rSquared)
             }

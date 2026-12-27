@@ -472,7 +472,7 @@ public final class VBAInterpreter {
             for declaration in declarations {
                 let key = declaration.name.lowercased()
                 guard isStatic || frame.procedure.isStatic else {
-                    frame.locals[key] = try makeVariable(declaration, frame)
+                    if frame.locals[key] == nil { frame.locals[key] = try makeVariable(declaration, frame) }
                     continue
                 }
                 // A static variable is made once and outlives the call.
@@ -501,8 +501,12 @@ public final class VBAInterpreter {
                 }
                 let fresh = try allocate(bounds, elementType: elementType, frame)
                 if preserve, case .array(let existing) = variable.value {
-                    variable.value = .array(try existing.resizedPreserving(lowerBounds: fresh.lowerBounds,
-                                                                            upperBounds: fresh.lowerBounds.indices.map(fresh.upperBound)))
+                    var resized = try existing.resizedPreserving(lowerBounds: fresh.lowerBounds,
+                                                                 upperBounds: fresh.lowerBounds.indices.map(fresh.upperBound))
+                    if case .userType = elementType, resized.elements.count > existing.elements.count {
+                        for index in existing.elements.count..<resized.elements.count { resized.elements[index] = fresh.elements[index] }
+                    }
+                    variable.value = .array(resized)
                 } else {
                     variable.value = .array(fresh)
                 }
@@ -981,7 +985,7 @@ public final class VBAInterpreter {
         return (positional, named, writeBacks)
     }
 
-    private func invokeWithReferences(
+    fileprivate func invokeWithReferences(
         _ procedure: VBAProcedure, in module: Module, instance: VBAClassInstance?,
         _ expressions: [VBAArgument], _ frame: Frame
     ) throws -> VBAValue {
@@ -1051,18 +1055,9 @@ public final class VBAInterpreter {
     private func callName(_ name: String, _ argumentExpressions: [VBAArgument], _ frame: Frame) throws -> VBAValue {
         let key = name.lowercased()
 
-        // A variable, unless it is a scalar being called with arguments —
-        // a function's return value shadows the function, but a recursive
-        // call still names the function.
-        if let variable = existingVariable(name, frame) {
-            let isScalar: Bool
-            switch variable.value {
-            case .array, .object, .nothing: isScalar = false
-            default: isScalar = true
-            }
-            if argumentExpressions.isEmpty || !isScalar || frame.procedure.name.lowercased() != key {
-                return try apply(variable.value, evaluateArguments(argumentExpressions, frame))
-            }
+        if let variable = existingVariable(name, frame),
+           argumentExpressions.isEmpty || frame.procedure.name.lowercased() != key {
+            return try apply(variable.value, evaluateArguments(argumentExpressions, frame))
         }
         if let value = constant(name, frame) { return value }
 
@@ -1183,6 +1178,11 @@ public final class VBAClassInstance: VBAObject {
 
     public func call(_ name: String, _ argumentExpressions: [VBAArgument], _ frame: VBAInterpreter.Frame,
               interpreter: VBAInterpreter) throws -> VBAValue {
+        let lookup = name.isEmpty ? defaultMemberName : name
+        if let procedure = module.procedure(lookup, kinds: [.function, .propertyGet, .sub]),
+           !procedure.isPrivate || frame.instance === self {
+            return try interpreter.invokeWithReferences(procedure, in: module, instance: self, argumentExpressions, frame)
+        }
         let arguments = try interpreter.evaluateArguments(argumentExpressions, frame)
         return try member(name, arguments, in: interpreter)
     }

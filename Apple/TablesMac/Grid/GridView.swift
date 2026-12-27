@@ -638,7 +638,7 @@ final class GridView: NSView, NSTextFieldDelegate {
         // Option-Down opens the cell's list, as it does in Excel.
         if event.keyCode == 125, modifiers.contains(.option), showDropDown() { return }
         // Option-Arrows insert rows above/below and columns before/after, as in Numbers.
-        if modifiers == .option,
+        if modifiers.subtracting([.numericPad, .function]) == .option,
            document.state.selectedChartID == nil, document.state.selectedDrawingID == nil {
             switch event.keyCode {
             case 126: document.edit { document.state.insertRows(above: true, in: &$0) }; return

@@ -15,18 +15,18 @@ public enum VBALibrary {
             if case .null = value { return .null }
             return .integer(try call.string(0).utf16.count)
         case "left", "leftb", "left$":
-            return .string(String(try call.string(0).prefix(max(0, try call.integer(1)))))
+            return .string(String(decoding: try call.string(0).utf16.prefix(max(0, try call.integer(1))), as: UTF16.self))
         case "right", "rightb", "right$":
-            return .string(String(try call.string(0).suffix(max(0, try call.integer(1)))))
+            return .string(String(decoding: try call.string(0).utf16.suffix(max(0, try call.integer(1))), as: UTF16.self))
         case "mid", "midb", "mid$":
             let text = try call.string(0)
             let start = try call.integer(1)
             guard start >= 1 else { throw VBAError.invalidCall }
-            let characters = Array(text)
+            let characters = Array(text.utf16)
             guard start <= characters.count else { return .string("") }
             let length = try call.optionalInteger(2) ?? characters.count
             guard length >= 0 else { throw VBAError.invalidCall }
-            return .string(String(characters[(start - 1)..<min(characters.count, start - 1 + length)]))
+            return .string(String(decoding: characters.dropFirst(start - 1).prefix(length), as: UTF16.self))
         case "instr", "instrb":
             // InStr([start,] string1, string2[, compare]): the start is optional
             // and comes first, and a comparison mode needs it, so three or
@@ -755,9 +755,11 @@ public enum VBALibrary {
             let start = first.rounded(.down) - Double((a.weekday! - 1))
             let end = second.rounded(.down) - Double((b.weekday! - 1))
             return Int((end - start) / 7)
-        case "h": return Int(((second - first) * 24).rounded(.towardZero))
-        case "n": return Int(((second - first) * 1440).rounded(.towardZero))
-        case "s": return Int(((second - first) * 86_400).rounded())
+        case "h", "n", "s":
+            let unit = interval.lowercased() == "h" ? 3600.0 : interval.lowercased() == "n" ? 60.0 : 1.0
+            func boundary(_ serial: Double) -> Double { ((serial * 86_400).rounded() / unit).rounded(.down) }
+            guard let count = Int(exactly: boundary(second) - boundary(first)) else { throw VBAError.overflow }
+            return count
         default: throw VBAError.invalidCall
         }
     }

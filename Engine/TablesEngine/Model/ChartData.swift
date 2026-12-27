@@ -352,7 +352,12 @@ public enum ChartPalette {
 extension ChartReference {
     /// Where the reference lands after rows or columns of its sheet are
     /// inserted or removed, or `nil` when the edit takes every cell it covered.
-    public func shifted(_ operation: FormulaReferenceShifter.Operation, axis: FormulaReferenceShifter.Axis) -> ChartReference? {
+    public func shifted(_ operation: FormulaReferenceShifter.Operation, axis: FormulaReferenceShifter.Axis,
+                        band: ClosedRange<Int>? = nil) -> ChartReference? {
+        if let band {
+            let across = axis == .row ? range.normalized.columnRange : range.normalized.rowRange
+            guard band.contains(across.lowerBound), band.contains(across.upperBound) else { return self }
+        }
         let box = range.normalized
         let keyPath: WritableKeyPath<CellAddress, Int> = axis == .row ? \.row : \.column
         let span = box.start[keyPath: keyPath]...box.end[keyPath: keyPath]
@@ -360,7 +365,11 @@ extension ChartReference {
         switch operation {
         case .insert(let index, let count): moved = Worksheet.span(span, insertingAt: index, count: count)
         case .remove(let removed): moved = Worksheet.span(span, removing: removed)
-        case .translate, .move: moved = span
+        case .move:
+            let parts = ConditionalRule.movedRules([box], operation, axis: axis)
+            guard parts.count == 1, let part = parts.first else { return self }
+            return ChartReference(sheetID: sheetID, range: part)
+        case .translate: moved = span
         }
         guard let moved else { return nil }
         var start = box.start
@@ -377,10 +386,10 @@ extension ChartSource {
     /// what Excel keeps plotting until the series is fixed.
     public mutating func follow(
         _ operation: FormulaReferenceShifter.Operation, axis: FormulaReferenceShifter.Axis,
-        on sheetID: Worksheet.ID, in workbook: Workbook, visibleOnly: Bool
+        on sheetID: Worksheet.ID, in workbook: Workbook, band: ClosedRange<Int>? = nil, visibleOnly: Bool
     ) {
         guard let reference, reference.sheetID == sheetID else { return }
-        if let moved = reference.shifted(operation, axis: axis) {
+        if let moved = reference.shifted(operation, axis: axis, band: band) {
             self.reference = moved
             return
         }
@@ -412,30 +421,30 @@ extension Chart {
     /// Every chart's references follow an edit made on `sheetID`.
     public mutating func follow(
         _ operation: FormulaReferenceShifter.Operation, axis: FormulaReferenceShifter.Axis,
-        on sheetID: Worksheet.ID, in workbook: Workbook
+        on sheetID: Worksheet.ID, in workbook: Workbook, band: ClosedRange<Int>? = nil
     ) {
         for index in series.indices {
-            series[index].name.follow(operation, axis: axis, on: sheetID, in: workbook, visibleOnly: false)
+            series[index].name.follow(operation, axis: axis, on: sheetID, in: workbook, band: band, visibleOnly: false)
             series[index].categories.follow(
-                operation, axis: axis, on: sheetID, in: workbook, visibleOnly: plotsVisibleCellsOnly
+                operation, axis: axis, on: sheetID, in: workbook, band: band, visibleOnly: plotsVisibleCellsOnly
             )
             series[index].values.follow(
-                operation, axis: axis, on: sheetID, in: workbook, visibleOnly: plotsVisibleCellsOnly
+                operation, axis: axis, on: sheetID, in: workbook, band: band, visibleOnly: plotsVisibleCellsOnly
             )
             series[index].bubbleSizes.follow(
-                operation, axis: axis, on: sheetID, in: workbook, visibleOnly: plotsVisibleCellsOnly
+                operation, axis: axis, on: sheetID, in: workbook, band: band, visibleOnly: plotsVisibleCellsOnly
             )
             for bars in series[index].errorBars.indices {
                 series[index].errorBars[bars].plus.follow(
-                    operation, axis: axis, on: sheetID, in: workbook, visibleOnly: plotsVisibleCellsOnly
+                    operation, axis: axis, on: sheetID, in: workbook, band: band, visibleOnly: plotsVisibleCellsOnly
                 )
                 series[index].errorBars[bars].minus.follow(
-                    operation, axis: axis, on: sheetID, in: workbook, visibleOnly: plotsVisibleCellsOnly
+                    operation, axis: axis, on: sheetID, in: workbook, band: band, visibleOnly: plotsVisibleCellsOnly
                 )
             }
         }
         if let reference = title?.reference, reference.sheetID == sheetID {
-            title?.reference = reference.shifted(operation, axis: axis)
+            title?.reference = reference.shifted(operation, axis: axis, band: band)
         }
     }
 }
@@ -611,19 +620,53 @@ extension Workbook {
         on sheetID: Worksheet.ID, before snapshot: Workbook
     ) {
         if let name = sheets.first(where: { $0.id == sheetID })?.name {
+            for index in pivotCaches.indices {
+                guard case .worksheet(let source?, let ref?, let table) = pivotCaches[index].source,
+                      source.caseInsensitiveCompare(name) == .orderedSame, let cells = CellRange(a1Range: ref),
+                      let moved = ConditionalRule.moved([cells], operation, axis: axis).first, moved != cells else { continue }
+                pivotCaches[index].source = .worksheet(sheet: source, reference: moved.a1, name: table)
+            }
+            for index in pivotTables.indices where pivotTables[index].sheetID == sheetID {
+                if let moved = ConditionalRule.moved([pivotTables[index].location], operation, axis: axis).first {
+                    pivotTables[index].location = moved
+                }
+            }
             for sheetIndex in sheets.indices where sheets[sheetIndex].id != sheetID {
                 let scope = FormulaReferenceShifter.Scope(sheet: name, host: sheets[sheetIndex].name)
+                for group in sheets[sheetIndex].sparklineGroups.indices {
+                    var item = sheets[sheetIndex].sparklineGroups[group]
+                    func move(_ formula: String) -> String {
+                        FormulaReferenceShifter.rewrite(formula, operation: operation, axis: axis, scope: scope)
+                    }
+                    item.dateFormula = item.dateFormula.map(move)
+                    for line in item.sparklines.indices { item.sparklines[line].formula = move(item.sparklines[line].formula) }
+                    sheets[sheetIndex].sparklineGroups[group] = item
+                }
                 FormulaReferenceShifter.apply(operation, axis: axis, to: &sheets[sheetIndex].cells, scope: scope)
                 sheets[sheetIndex].shiftConditionalFormats(operation, axis: axis, scope: scope, movesRanges: false)
                 sheets[sheetIndex].shiftDataValidations(operation, axis: axis, scope: scope, movesRanges: false)
             }
         }
+        sourcesFollow(operation, axis: axis, on: sheetID, before: snapshot)
+        formControlsFollow(operation, axis: axis, on: sheetID)
+    }
+
+    mutating func sourcesFollow(
+        _ operation: FormulaReferenceShifter.Operation, axis: FormulaReferenceShifter.Axis,
+        on sheetID: Worksheet.ID, before snapshot: Workbook, band: ClosedRange<Int>? = nil
+    ) {
+        guard let name = snapshot[sheetID]?.name else { return }
+        for index in definedNames.indices {
+            let host = definedNames[index].scope.flatMap { snapshot[$0]?.name } ?? snapshot.sheets.first?.name ?? ""
+            definedNames[index].formula = FormulaReferenceShifter.rewrite(
+                definedNames[index].formula, operation: operation, axis: axis,
+                scope: .init(sheet: name, host: host), band: band)
+        }
         for sheetIndex in sheets.indices {
             for chartIndex in sheets[sheetIndex].charts.indices {
-                sheets[sheetIndex].charts[chartIndex].follow(operation, axis: axis, on: sheetID, in: snapshot)
+                sheets[sheetIndex].charts[chartIndex].follow(operation, axis: axis, on: sheetID, in: snapshot, band: band)
             }
         }
-        formControlsFollow(operation, axis: axis, on: sheetID)
     }
 }
 

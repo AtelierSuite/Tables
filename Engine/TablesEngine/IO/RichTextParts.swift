@@ -59,17 +59,52 @@ public enum RichTextParts {
         return table
     }
 
+    private static func decoded(_ text: String) -> String {
+        guard text.contains("_x") else { return text }
+        let units = Array(text.utf16)
+        var result: [UInt16] = []
+        var i = 0
+        while i < units.count {
+            if i + 6 < units.count, units[i] == 95, units[i + 1] == 120, units[i + 6] == 95,
+               let code = UInt16(String(decoding: units[(i + 2)..<(i + 6)], as: UTF16.self), radix: 16) {
+                result.append(code)
+                i += 7
+            } else {
+                result.append(units[i])
+                i += 1
+            }
+        }
+        return String(decoding: result, as: UTF16.self)
+    }
+
+    static func escaped(_ text: String) -> String {
+        let units = Array(text.utf16)
+        var result: [UInt16] = []
+        result.reserveCapacity(units.count)
+        for (i, unit) in units.enumerated() {
+            let literal = unit == 95 && i + 6 < units.count && units[i + 1] == 120 && units[i + 6] == 95
+                && units[(i + 2)..<(i + 6)].allSatisfy { (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }
+            if literal || (unit < 32 && unit != 9 && unit != 10) || unit >= 0xFFFE {
+                let hex = String(unit, radix: 16, uppercase: true)
+                result.append(contentsOf: ("_x" + String(repeating: "0", count: 4 - hex.count) + hex + "_").utf16)
+            } else {
+                result.append(unit)
+            }
+        }
+        return XMLLite.escape(String(decoding: result, as: UTF16.self))
+    }
+
     /// The text of an `<si>` or `<is>`, and its runs when any has a font of
     /// its own. Runs that all take the cell's font are just text.
     static func string(in item: XMLElement, colors: ColorSource) -> (text: String, richText: RichText?) {
-        if let direct = item.firstChild(named: "t") { return (direct.text, nil) }
+        if let direct = item.firstChild(named: "t") { return (decoded(direct.text), nil) }
         let elements = item.children(named: "r")
         guard elements.contains(where: { $0.firstChild(named: "rPr") != nil }) else {
-            return (elements.compactMap { $0.firstChild(named: "t")?.text }.joined(), nil)
+            return (elements.compactMap { $0.firstChild(named: "t")?.text }.map(decoded).joined(), nil)
         }
         let runs = elements.map { element in
             TextRun(
-                text: element.firstChild(named: "t")?.text ?? "",
+                text: decoded(element.firstChild(named: "t")?.text ?? ""),
                 font: element.firstChild(named: "rPr").map { font(from: $0, colors: colors) }
             )
         }
@@ -108,7 +143,7 @@ public enum RichTextParts {
         for run in richText.runs {
             xml += "<r>"
             if let font = run.font { xml += font.preservedXML ?? propertiesXML(for: font) }
-            xml += "<t xml:space=\"preserve\">\(XMLLite.escape(run.text))</t></r>"
+            xml += "<t xml:space=\"preserve\">\(escaped(run.text))</t></r>"
         }
         return xml
     }

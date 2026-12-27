@@ -588,7 +588,7 @@ public enum XLSReader {
                 guard sheetReferences.indices.contains(index), let span = sheetReferences[index],
                       sheetNames.indices.contains(span.first), sheetNames.indices.contains(span.last) else { return nil }
                 func quoted(_ name: String) -> String {
-                    name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" } && !(name.first?.isNumber ?? true)
+                    CellAddress(a1: name) == nil && name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" } && !(name.first?.isNumber ?? true)
                         ? name : "'" + name.replacingOccurrences(of: "'", with: "''") + "'"
                 }
                 if span.first == span.last { return quoted(sheetNames[span.first]) + "!" }

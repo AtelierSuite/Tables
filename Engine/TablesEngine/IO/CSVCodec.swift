@@ -9,9 +9,21 @@ public enum CSVCodec {
         let rows = parse(text, delimiter: delimiter)
 
         var conventions = InputConventions.user
-        // Semicolons separate fields where the comma is the decimal mark.
-        if delimiter == ";" { conventions.decimalComma = true }
         var sheet = Worksheet(name: sheetName)
+        if delimiter == ";" {
+            var commas = 0, points = 0
+            for row in rows.prefix(1000) {
+                for field in row {
+                    let number = field.trimmingCharacters(in: .whitespaces)
+                    guard let mark = number.lastIndex(where: { $0 == "." || $0 == "," }),
+                          number.allSatisfy({ $0.isNumber || ".,+-".contains($0) }),
+                          number.last?.isNumber == true else { continue }
+                    if number[mark] == "," { commas += 1 } else { points += 1 }
+                }
+            }
+            conventions.decimalComma = commas >= points
+            sheet.semicolonDecimalComma = conventions.decimalComma
+        }
         for (rowIndex, row) in rows.enumerated() {
             for (columnIndex, field) in row.enumerated() where !field.isEmpty {
                 let address = CellAddress(row: rowIndex, column: columnIndex)
@@ -35,12 +47,16 @@ public enum CSVCodec {
     /// Serializes one sheet. CSV has no concept of multiple sheets, so callers
     /// choose which one to export. Hidden and filtered rows are written too:
     /// saving a CSV that was opened here must not delete them.
-    public static func data(from sheet: Worksheet, delimiter: Character = ",") -> Data {
+    public static func data(from sheet: Worksheet, delimiter explicit: Character? = nil) -> Data {
+        let delimiter: Character = explicit ?? (sheet.semicolonDecimalComma == nil ? "," : ";")
         // Rows are built from the cells the sheet holds, and stop at the last
         // with anything to show: trailing blank lines carry no information.
         var shown: [Int: [(column: Int, text: String)]] = [:]
         for (address, cell) in sheet.cells where address.row < sheet.rowCount && address.column < sheet.columnCount {
-            let text = CellFormatter.displayText(for: cell)
+            var text = CellFormatter.displayText(for: cell)
+            if delimiter == ";", sheet.semicolonDecimalComma == true, case .number = cell.value, Double(text) != nil {
+                text = text.replacingOccurrences(of: ".", with: ",")
+            }
             if !text.isEmpty { shown[address.row, default: []].append((address.column, text)) }
         }
         // As wide as the last column that shows anything, rather than the sheet.

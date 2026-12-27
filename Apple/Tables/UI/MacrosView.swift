@@ -299,6 +299,7 @@ struct MacrosView: View {
 /// editor is left or Save is pressed — one undoable step either way — and
 /// the code is checked as it is typed.
 private struct ModuleEditorView: View {
+    @Environment(\.dismiss) private var dismiss
     let module: VBAProject.Module
     let runner: MacroRunner
     let testRun: (_ module: String, _ procedure: String) async -> String?
@@ -400,18 +401,29 @@ private struct ModuleEditorView: View {
                 }
                 .accessibilityIdentifier("editorOptions")
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button("Macros.Save") { commit() }
-                    .disabled(text == savedText)
+        }
+        .interactiveDismissDisabled(text != savedText)
+        .navigationBarBackButtonHidden(text != savedText)
+        .toolbar {
+            if text != savedText {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(role: .confirm) {
+                        commit()
+                        if text == savedText { dismiss() }
+                    }
                     .accessibilityIdentifier("saveModule")
+                }
             }
         }
-        .onDisappear { commit() }
         .alert(
             "Macros.Save.Failed",
             isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })
         ) {
-            Button("Common.OK", role: .cancel) { saveError = nil }
+            Button(role: .cancel) { saveError = nil }
+            Button("FormulaBar.DiscardEdit", role: .destructive) {
+                text = savedText
+                dismiss()
+            }
         } message: {
             Text(saveError ?? "")
         }

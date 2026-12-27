@@ -151,6 +151,10 @@ final class SheetPrintView: NSView {
         appearance.performAsCurrentDrawingAppearance {
             NSColor.white.setFill()
             dirtyRect.fill()
+            if sheet.isChartSheet, let chart = sheet.charts.first {
+                render(ChartView(chart: chart, data: chart.resolved(in: workbook)), in: layout.content, context: context)
+                return
+            }
             var renderer = CellRenderer(
                 sheet: sheet, metrics: metrics, appearance: appearance,
                 drawsGridlines: info.map(SheetPrintSettings.printsGridlines) ?? setup.page.printsGridlines)

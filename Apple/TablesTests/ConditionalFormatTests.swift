@@ -6,6 +6,16 @@ import Testing
 /// change, and that the rules on screen and the XML in a save stay in step.
 @Suite("Conditional formats")
 struct ConditionalFormatTests {
+    @Test func dragRuleRanges() {
+        let move = FormulaReferenceShifter.Operation.move(source: 1...1, to: 6)
+        let ranges = ConditionalRule.ranges(sqref: "A1:C3")
+        #expect(ConditionalRule.movedRules(ranges, move, axis: .row) == ConditionalRule.ranges(sqref: "A1:C2 A6:C6"))
+        #expect(ConditionalRule.movedRules(ranges, move, axis: .column) == ConditionalRule.ranges(sqref: "A1:B3 F1:F3"))
+        let single = ConditionalRule.ranges(sqref: "B2")
+        #expect(ConditionalRule.movedRules(single, move, axis: .row) == ConditionalRule.ranges(sqref: "B6"))
+        #expect(ConditionalRule.movedRules(single, move, axis: .column) == ConditionalRule.ranges(sqref: "F2"))
+    }
+
     private static let red = "FFFF0000"
     private static let blue = "FF0000FF"
 

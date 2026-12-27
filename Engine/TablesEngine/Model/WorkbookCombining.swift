@@ -71,6 +71,7 @@ extension Workbook {
                     let rewritten = rename(formula)
                     if rewritten != formula { sheets[index].cells[address]?.formula = rewritten }
                 }
+                sheets[index].rewriteRuleReferences(rename)
                 for rule in sheets[index].conditionalRules.indices {
                     sheets[index].conditionalRules[rule].formulas =
                         sheets[index].conditionalRules[rule].formulas.map(rename)

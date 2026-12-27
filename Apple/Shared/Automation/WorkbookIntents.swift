@@ -102,8 +102,11 @@ enum WorkbookFiles {
     }
 
     /// The format a file's name asks for.
-    static func format(for url: URL) -> WorkbookAutomation.Format {
-        WorkbookAutomation.Format(rawValue: url.pathExtension.lowercased()) ?? .xlsx
+    static func format(for url: URL) throws -> WorkbookAutomation.Format {
+        guard let format = WorkbookAutomation.Format(rawValue: url.pathExtension.lowercased()) else {
+            throw WorkbookAutomation.Failure.noSaveLocation
+        }
+        return format
     }
 
     /// A new file in the app's own documents folder, named after the workbook.
@@ -707,8 +710,9 @@ struct SaveWorkbookIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> {
+        guard destination == nil || destination?.fileURL != nil else { throw WorkbookAutomation.Failure.noSaveLocation }
         guard let url = destination?.fileURL ?? workbook.sourceURL else { throw WorkbookAutomation.Failure.noSaveLocation }
-        let format = WorkbookFiles.format(for: url)
+        let format = try WorkbookFiles.format(for: url)
         let data = try WorkbookAutomation.write(try workbook.load(), as: format, sheet: sheet)
         try WorkbookFiles.write(data, to: url)
         return .result(value: IntentFile(data: data, filename: url.lastPathComponent, type: format.type))
@@ -734,7 +738,7 @@ struct OpenInTablesIntent: AppIntent {
         // saved among the app's own documents.
         let url: URL
         if let source = workbook.sourceURL {
-            let format = WorkbookFiles.format(for: source)
+            let format = try WorkbookFiles.format(for: source)
             try WorkbookFiles.write(try WorkbookAutomation.write(try workbook.load(), as: format), to: source)
             url = source
         } else {

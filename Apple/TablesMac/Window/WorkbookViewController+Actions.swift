@@ -62,7 +62,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
 
     /// Makes a change to the workbook, as one undo step.
     private func edit(_ change: (EditorState, inout Workbook) -> Void) {
-        guard let document else { return }
+        guard let document, !document.macroRunner.isRunning else { return }
         let state = document.state
         if state.editingAddress != nil { grid.commitEditing(then: nil) }
         document.edit { change(state, &$0) }
@@ -153,7 +153,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
 
     private func changeIndent(by step: Int) {
         edit { state, workbook in
-            state.applyStyle(in: &workbook) { $0.indent = min(15, max(0, $0.indent + step)) }
+            state.applyStyle(in: &workbook) { $0.indent = min(250, max(0, $0.indent + step)) }
         }
     }
 
@@ -413,7 +413,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
         field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
         alert.accessoryView = field
         alert.addButton(withTitle: String(localized: "Canvas.RenameTable.Confirm"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: String(localized: "Common.Cancel"))
         alert.window.initialFirstResponder = field
         alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn else { return }
@@ -654,6 +654,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
     /// or says why it can't and changes nothing.
     @objc func refreshPivotTables(_ sender: Any?) {
         guard let document, let window = view.window else { return }
+        if document.state.editingAddress != nil { grid.commitEditing(then: nil) }
         var refreshed = document.workbook
         do {
             try refreshed.refreshAllPivotTables()
@@ -837,7 +838,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
 
     /// Whether an action can be taken on what is in front, by the item that would send it.
     func isEnabled(_ action: Selector, from sender: Any? = nil) -> Bool {
-        guard let document else { return false }
+        guard let document, !document.macroRunner.isRunning else { return false }
         let state = document.state
         let sheet = document.activeSheet
         let formatting = state.formatting

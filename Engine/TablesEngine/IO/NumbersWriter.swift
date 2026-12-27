@@ -1281,7 +1281,7 @@ private extension TableWriter {
         var rowTileTree = store.message(9) ?? ProtobufMessage()
         let tileCount = (moves.rowCount + tileSize - 1) / tileSize
         for number in 0..<max(tileCount, (tilesByNumber.keys.max() ?? -1) + 1) {
-            let rows = (number * tileSize)..<min(moves.rowCount, (number + 1) * tileSize)
+            let rows = min(number * tileSize, moves.rowCount)..<min(moves.rowCount, (number + 1) * tileSize)
             // A new row with nothing in it is stored as nothing, as Numbers
             // stores one.
             let stored = rows.filter { cellsByRow[$0] != nil || moves.fileRows[$0].flatMap { fileInfos[$0] } != nil }

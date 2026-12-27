@@ -410,12 +410,14 @@ public final class VBAWorksheetObject: VBAObject {
             guard let copyID else { throw VBAError(number: 1004, "Copy method of Worksheet class failed") }
             if let after = arguments.value(1, "After"), case .object(let object) = after,
                let target = object as? VBAWorksheetObject {
-                let destination = try host.sheetIndex(target.sheetID) + 1
-                host.modifyWorkbook { $0.moveSheet(copyID, to: min(destination, $0.sheets.count - 1)) }
+                let current = try host.sheetIndex(copyID)
+                let destination = try host.sheetIndex(target.sheetID)
+                host.modifyWorkbook { $0.moveSheet(copyID, to: current < destination ? destination : destination + 1) }
             } else if let before = arguments.value(0, "Before"), case .object(let object) = before,
                       let target = object as? VBAWorksheetObject {
                 let destination = try host.sheetIndex(target.sheetID)
-                host.modifyWorkbook { $0.moveSheet(copyID, to: destination) }
+                let current = try host.sheetIndex(copyID)
+                host.modifyWorkbook { $0.moveSheet(copyID, to: current < destination ? destination - 1 : destination) }
             }
             try host.activate(sheet: copyID)
             return .empty
@@ -423,7 +425,8 @@ public final class VBAWorksheetObject: VBAObject {
             if let after = arguments.value(1, "After"), case .object(let object) = after,
                let target = object as? VBAWorksheetObject {
                 let destination = try host.sheetIndex(target.sheetID)
-                host.modifyWorkbook { $0.moveSheet(sheetID, to: destination) }
+                let current = try host.sheetIndex(sheetID)
+                host.modifyWorkbook { $0.moveSheet(sheetID, to: current > destination ? destination + 1 : destination) }
             } else if let before = arguments.value(0, "Before"), case .object(let object) = before,
                       let target = object as? VBAWorksheetObject {
                 let current = try host.sheetIndex(sheetID)
@@ -558,15 +561,19 @@ public final class VBAWorksheetFunctionObject: VBAObject {
             return try formulaText(interpreter.letValue(value), in: interpreter)
         case .array(let array):
             guard array.isAllocated else { return "{}" }
+            func element(_ value: VBAValue) throws -> String {
+                if case .empty = value { return "\"\"" }
+                return try formulaText(value, in: interpreter)
+            }
             if array.dimensions == 1 {
-                return "{" + (try array.elements.map { try formulaText($0, in: interpreter) }.joined(separator: ",")) + "}"
+                return "{" + (try array.elements.map { try element($0) }.joined(separator: ",")) + "}"
             }
             guard array.dimensions == 2 else { throw VBAError.typeMismatch }
             var rows: [String] = []
             for row in 0..<array.lengths[0] {
                 var cells: [String] = []
                 for column in 0..<array.lengths[1] {
-                    cells.append(try formulaText(array.elements[row + column * array.lengths[0]], in: interpreter))
+                    cells.append(try element(array.elements[row + column * array.lengths[0]]))
                 }
                 rows.append(cells.joined(separator: ","))
             }

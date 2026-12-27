@@ -381,8 +381,8 @@ public final class VBARangeObject: VBAObject {
         case "cut":
             if let destination = arguments.value(0, "Destination"), case .object(let object) = destination,
                let target = object as? VBARangeObject {
-                try copy(to: target, values: true, formats: true)
-                try clear(contents: true, formats: true, except: target)
+                let moved = try copy(to: target, values: true, formats: true, moving: true)
+                try clear(contents: true, formats: true, except: VBARangeObject(host: host, sheetID: target.sheetID, range: moved))
             } else {
                 throw VBAError.notSupported("Cut without a destination")
             }
@@ -657,46 +657,53 @@ public final class VBARangeObject: VBAObject {
 
     /// Copies cells onto `target`'s top-left corner: formulas move their
     /// relative references with them, as pasting does.
-    public func copy(to target: VBARangeObject, values: Bool, formats: Bool, valuesOnly: Bool = false) throws {
+    @discardableResult
+    public func copy(to target: VBARangeObject, values: Bool, formats: Bool, valuesOnly: Bool = false, moving: Bool = false) throws -> CellRange {
         let source = try host.sheet(sheetID)
         let area = covered(in: source)
         let rowDelta = target.range.start.row - area.start.row
         let columnDelta = target.range.start.column - area.start.column
-        var copies: [(CellAddress, Cell)] = []
-        for address in area.addresses {
-            copies.append((CellAddress(row: address.row + rowDelta, column: address.column + columnDelta), source[address]))
-        }
-        let destination = CellRange(start: target.range.start,
-                                    end: CellAddress(row: area.end.row + rowDelta, column: area.end.column + columnDelta))
+        let destination = area.isSingleCell && !moving ? target.range : CellRange(
+            start: target.range.start, end: CellAddress(row: area.end.row + rowDelta, column: area.end.column + columnDelta))
         try host.modifySheet(target.sheetID, extent: try checked(destination)) { sheet in
-            for (address, original) in copies {
+            for address in destination.addresses {
+                let origin = area.isSingleCell ? area.start : CellAddress(row: address.row - rowDelta, column: address.column - columnDelta)
+                let original = source[origin]
                 var cell = sheet[address]
                 if values {
                     cell.value = original.value
                     if valuesOnly || original.formula == nil {
                         cell.formula = nil
                     } else if let formula = original.formula {
-                        cell.formula = FormulaReferenceShifter.translated(formula, rowDelta: rowDelta, columnDelta: columnDelta)
+                        cell.formula = moving ? formula : FormulaReferenceShifter.translated(
+                            formula, rowDelta: address.row - origin.row, columnDelta: address.column - origin.column)
                     }
                 }
                 if formats { cell.style = original.style }
                 sheet[address] = cell
             }
         }
-        if copies.contains(where: { $0.1.formula != nil }) { host.noteFormulaWritten() }
+        if values && !valuesOnly { host.noteFormulaWritten() }
+        return destination
     }
 
     /// Whole rows and columns only: shifting part of a sheet sideways would
     /// leave formulas pointing at the cells that moved away.
     private func delete() throws {
         if spansAllColumns {
-            let rows = range.rowRange
+            let limit = try host.sheet(sheetID).rowCount
+            guard range.start.row < limit else { return }
+            let rows = range.start.row...min(range.end.row, limit - 1)
+            guard rows.count < limit else { throw VBAError.invalidCall }
             try structural { workbook, index in
                 workbook.sheets[index].removeRows(rows)
                 return (.remove(range: rows), .row)
             }
         } else if spansAllRows {
-            let columns = range.columnRange
+            let limit = try host.sheet(sheetID).columnCount
+            guard range.start.column < limit else { return }
+            let columns = range.start.column...min(range.end.column, limit - 1)
+            guard columns.count < limit else { throw VBAError.invalidCall }
             try structural { workbook, index in
                 workbook.sheets[index].removeColumns(columns)
                 return (.remove(range: columns), .column)
@@ -924,50 +931,10 @@ public final class VBARangeObject: VBAObject {
         if keys.isEmpty { keys = [(range.start.column, false)] }
         let hasHeader = try arguments.integer(7, "Header", in: interpreter) == 1
         let sheet = try host.sheet(sheetID)
-        let area = covered(in: sheet)
-        let firstRow = area.start.row + (hasHeader ? 1 : 0)
-        guard firstRow <= area.end.row else { return }
-        let rows = Array(firstRow...area.end.row)
-        let snapshot = rows.map { row in area.columnRange.map { sheet[CellAddress(row: row, column: $0)] } }
-
-        func rank(_ value: CellValue) -> Int {
-            switch value {
-            case .number: return 0
-            case .text: return 1
-            case .boolean: return 2
-            case .error: return 3
-            case .empty: return 4
-            }
-        }
-        let order = rows.indices.sorted { a, b in
-            for key in keys {
-                let offset = key.column - area.start.column
-                guard offset >= 0, offset < area.columnRange.count else { continue }
-                let left = snapshot[a][offset].value
-                let right = snapshot[b][offset].value
-                // Blanks sort last whichever way the sort runs.
-                if left.isEmpty != right.isEmpty { return right.isEmpty }
-                let leftRank = rank(left)
-                let rightRank = rank(right)
-                var comparison: ComparisonResult
-                if leftRank != rightRank {
-                    comparison = leftRank < rightRank ? .orderedAscending : .orderedDescending
-                } else if case .number(let x) = left, case .number(let y) = right {
-                    comparison = if x < y { .orderedAscending } else if x > y { .orderedDescending } else { .orderedSame }
-                } else {
-                    comparison = left.stringValue.compare(right.stringValue, options: [.caseInsensitive, .numeric])
-                }
-                if comparison == .orderedSame { continue }
-                return key.descending ? comparison == .orderedDescending : comparison == .orderedAscending
-            }
-            return a < b
-        }
+        let area = range.isSingleCell ? try currentRegion() : covered(in: sheet)
+        let levels = keys.map { SortKey(column: $0.column, isAscending: !$0.descending) }
         try host.modifySheet(sheetID) { sheet in
-            for (destination, source) in order.enumerated() {
-                for (offset, column) in area.columnRange.enumerated() {
-                    sheet[CellAddress(row: rows[destination], column: column)] = snapshot[source][offset]
-                }
-            }
+            try sheet.sortRows(in: area, by: levels, hasHeader: hasHeader)
         }
     }
 }
@@ -1087,13 +1054,13 @@ public final class VBABordersObject: VBAObject {
         case "", "item":
             return .object(VBABordersObject(range: range, edges: [try interpreter.letValue(arguments.required(0)).asInteger()]))
         case "linestyle":
-            return try range.style { $0.borderSides.isEmpty ? .integer(-4142) : .integer(1) }
+            return .integer(try border() == nil ? -4142 : 1)
         case "weight":
             return .integer(2)
         case "color":
-            return try range.style { .integer(VBAExcelHost.colorValue($0.borderSides.values.first?.colorHex) ?? 0) }
+            return .integer(VBAExcelHost.colorValue(try border()?.colorHex) ?? 0)
         case "colorindex":
-            return try range.style { $0.borderSides.isEmpty ? .integer(-4142) : .integer(-4105) }
+            return .integer(try border() == nil ? -4142 : -4105)
         case "count":
             return .integer(edges.count)
         default:
@@ -1157,6 +1124,19 @@ public final class VBABordersObject: VBAObject {
     /// Which sides of the cell at `address` an Excel border index paints:
     /// the outline indices touch only the cells along that edge, the inside
     /// ones every boundary between cells.
+    private func border() throws -> BorderSide? {
+        let sheet = try range.host.sheet(range.sheetID)
+        let box = range.range.normalized
+        for edge in edges {
+            let address = CellAddress(row: edge == 9 ? box.end.row : box.start.row,
+                                      column: edge == 10 ? box.end.column : box.start.column)
+            for side in Self.sides(for: edge, at: address, in: box) {
+                if let border = sheet[address].style.borderSides[side] { return border }
+            }
+        }
+        return nil
+    }
+
     private static func sides(for edge: Int, at address: CellAddress, in outline: CellRange) -> [BorderEdge] {
         switch edge {
         case 7: return address.column == outline.start.column ? [.leading] : []

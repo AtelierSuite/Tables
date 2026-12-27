@@ -542,6 +542,8 @@ public struct Workbook: Hashable, Sendable {
         // original's stay the original's.
         for control in copy.formControls.indices {
             copy.formControls[control].source.propertiesPart = nil
+            if copy.formControls[control].linkedCell?.sheetID == sheetID { copy.formControls[control].linkedCell?.sheetID = copy.id }
+            if copy.formControls[control].listRange?.sheetID == sheetID { copy.formControls[control].listRange?.sheetID = copy.id }
         }
         sheets.insert(copy, at: index + 1)
         return copy.id
@@ -621,10 +623,7 @@ public struct Workbook: Hashable, Sendable {
             for j in sheets[i].conditionalRules.indices {
                 sheets[i].conditionalRules[j].formulas = sheets[i].conditionalRules[j].formulas.map(rename)
             }
-            for j in sheets[i].dataValidations.indices {
-                sheets[i].dataValidations[j].formula1 = sheets[i].dataValidations[j].formula1.map(rename)
-                sheets[i].dataValidations[j].formula2 = sheets[i].dataValidations[j].formula2.map(rename)
-            }
+            sheets[i].rewriteRuleReferences(rename)
         }
         for i in definedNames.indices { definedNames[i].formula = rename(definedNames[i].formula) }
         for i in tables.indices {

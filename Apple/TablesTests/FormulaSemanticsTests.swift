@@ -26,6 +26,28 @@ func evaluate(_ formula: String, with entries: [String: String] = [:]) -> CellVa
 
 @Suite("Excel's argument rules")
 struct ArgumentRuleTests {
+    @Test func nestedArrayReferences() {
+        let cells = ["A1": "1", "A2": "-1", "A3": "-1", "B1": "10", "B2": "20", "B3": "30"]
+        #expect(evaluate("=SUM(IF(A1:A3>0,B1:B3))", with: cells) == .number(10))
+        #expect(evaluate("=SUM(INDEX(B1:B3,{1,2,3}))", with: cells) == .number(60))
+        #expect(evaluate("=VLOOKUP(20,CHOOSE({1,2},B1:B3,A1:A3),2,FALSE)", with: cells) == .number(-1))
+        let local = "LET(f,LAMBDA(x,x*2),f(3))"
+        #expect(FormulaDialect.fromFile(FormulaDialect.toFile(local)) == local)
+    }
+
+    @Test func originalTextOffsets() {
+        #expect(evaluate(#"=TEXTAFTER("İzmir-TR","-",1,1)"#) == .text("TR"))
+        #expect(evaluate(#"=TEXTBEFORE("İzmir-","-",1,1)"#) == .text("İzmir"))
+    }
+
+    @Test func oversizedArguments() {
+        for formula in ["=CHOOSEROWS(A1:A2,1E19)", "=SORT(A1:A2,1E19)", "=FACTDOUBLE(1E20)",
+                        "=SEQUENCE(1E10,1E10)", "=MUNIT(1E10)", "=RANDARRAY(1,1,1,1E20,TRUE)",
+                        "=BAHTTEXT(1E20)", "=LARGE(A1:A2,1E20)"] {
+            guard case .error = evaluate(formula) else { Issue.record("Expected error for \(formula)"); continue }
+        }
+    }
+
     @Test("Text typed into SUM is converted; text in a referenced cell is skipped")
     func directVersusReferenced() {
         #expect(evaluate("=SUM(\"3\",1)") == .number(4))

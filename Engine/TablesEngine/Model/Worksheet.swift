@@ -291,6 +291,7 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
     /// sheet by it goes on finding the same one.
     public var fileSheetID: Int?
     public var tabColorHex: String?
+    var semicolonDecimalComma: Bool?
     /// The colour of the page under the sheet's cells, as `AARRGGBB`, or nil
     /// for plain paper. A Numbers sheet can be given one, which shows
     /// through every cell without a fill of its own.
@@ -762,6 +763,7 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
         cells = cells.filter { !range.contains($0.key.row) }
         comments = comments.filter { !range.contains($0.key.row) }
         hyperlinks = hyperlinks.filter { !range.contains($0.key.row) }
+        phonetics = phonetics.filter { !range.contains($0.key.row) }
         remapCells { $0.row > range.upperBound ? CellAddress(row: $0.row - count, column: $0.column) : $0 }
         rowHeights = Self.shift(rowHeights.filter { !range.contains($0.key) }, from: range.upperBound + 1, by: -count)
         fittedRows = Self.shift(fittedRows.filter { !range.contains($0) }, from: range.upperBound + 1, by: -count)
@@ -787,6 +789,7 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
         cells = cells.filter { !range.contains($0.key.column) }
         comments = comments.filter { !range.contains($0.key.column) }
         hyperlinks = hyperlinks.filter { !range.contains($0.key.column) }
+        phonetics = phonetics.filter { !range.contains($0.key.column) }
         remapCells { $0.column > range.upperBound ? CellAddress(row: $0.row, column: $0.column - count) : $0 }
         columnWidths = Self.shift(columnWidths.filter { !range.contains($0.key) }, from: range.upperBound + 1, by: -count)
         hiddenColumns = Self.shift(hiddenColumns.filter { !range.contains($0) }, from: range.upperBound + 1, by: -count)
@@ -834,6 +837,12 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
                 end: CellAddress(row: map(n.end.row), column: n.end.column)
             )
         }
+        let operation = FormulaReferenceShifter.Operation.move(source: range, to: destination)
+        shiftConditionalFormats(operation, axis: .row, scope: ownScope)
+        shiftDataValidations(operation, axis: .row, scope: ownScope)
+        shiftAutoFilter(operation, axis: .row)
+        shiftTableFormats(operation, axis: .row)
+        shiftSparklines(operation, axis: .row)
         origins?.moveRows(range, to: destination, rowCount: rowCount)
         return true
     }
@@ -866,6 +875,12 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
                 end: CellAddress(row: n.end.row, column: map(n.end.column))
             )
         }
+        let operation = FormulaReferenceShifter.Operation.move(source: range, to: destination)
+        shiftConditionalFormats(operation, axis: .column, scope: ownScope)
+        shiftDataValidations(operation, axis: .column, scope: ownScope)
+        shiftAutoFilter(operation, axis: .column)
+        shiftTableFormats(operation, axis: .column)
+        shiftSparklines(operation, axis: .column)
         origins?.moveColumns(range, to: destination, columnCount: columnCount)
         return true
     }

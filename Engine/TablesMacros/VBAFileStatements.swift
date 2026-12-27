@@ -258,10 +258,12 @@ extension VBAInterpreter {
             // A Variant variable goes out with its type in front, as VBA
             // writes one; an expression goes out as the type its value has.
             var type = try declaredType(of: expression, frame)
-            if case .identifier = expression {
-                // A variable keeps the type it was declared with.
-            } else {
+            switch expression {
+            case .identifier, .member: break
+            case .call(.identifier(let name), _):
+                if case .array? = existingVariable(name, frame)?.value { break }
                 type = Self.naturalType(of: value)
+            default: type = Self.naturalType(of: value)
             }
             return try Self.encode(try letValue(value), as: type, randomAccess: randomAccess)
         }
@@ -284,8 +286,9 @@ extension VBAInterpreter {
 
     /// Text in binary files is one byte per character, in Windows Latin, as
     /// the files VBA on Windows writes are.
-    private static func bytes(of text: String) -> [UInt8] {
-        [UInt8](text.data(using: .windowsCP1252, allowLossyConversion: true) ?? Data(text.utf8))
+    private static func bytes(of text: String) throws -> [UInt8] {
+        guard let data = text.data(using: .windowsCP1252) else { throw VBAError.typeMismatch }
+        return Array(data)
     }
 
     public static func encode(_ value: VBAValue, as type: VBAType, randomAccess: Bool) throws -> [UInt8] {
@@ -298,9 +301,11 @@ extension VBAInterpreter {
         case .single: return little(Float(try value.asDouble()).bitPattern)
         case .double: return little(try value.asDouble().bitPattern)
         case .date: return little(try value.asDate().bitPattern)
-        case .currency: return little(Int64((try value.asDouble() * 10_000).rounded()))
+        case .currency:
+            guard let amount = Int64(exactly: (try value.asDouble() * 10_000).rounded()) else { throw VBAError.overflow }
+            return little(amount)
         case .string:
-            let text = bytes(of: try value.asString())
+            let text = try bytes(of: value.asString())
             // In a random-access file a variable-length string carries its length.
             return randomAccess ? little(UInt16(clamping: text.count)) + text : text
         case .variant:
@@ -309,7 +314,7 @@ extension VBAInterpreter {
             case .empty, .missing: return descriptor
             case .null: return descriptor
             case .string(let text):
-                let encoded = bytes(of: text)
+                let encoded = try bytes(of: text)
                 return descriptor + little(UInt16(clamping: encoded.count)) + encoded
             case .integer(let number):
                 return descriptor + ((-32_768...32_767).contains(number)

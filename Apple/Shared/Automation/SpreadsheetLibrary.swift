@@ -307,7 +307,9 @@ enum SpreadsheetLibrary {
             outcome = Result {
                 var file = try WorkbookFile(file: FileWrapper(url: readURL), contentType: type)
                 guard !file.isLocked, !file.isImported else { throw Failure.readOnly(entity.name) }
+                let original = file.workbook
                 let value = try change(&file.workbook)
+                if let violation = ProtectionPolicy.reconcile(file.workbook, from: original).violation { throw violation }
                 let exportIndex = try WorkbookAutomation.sheetIndex(self.sheet(sheet, in: entity, of: file.workbook), in: file.workbook)
                 let existing = WorkbookFile.isNumbers(type) ? try? FileWrapper(url: readURL) : nil
                 let wrapper = try file.fileWrapper(contentType: type, existing: existing, exportSheetIndex: exportIndex)

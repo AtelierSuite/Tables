@@ -101,8 +101,7 @@ extension FormulaFunctions {
             return FormulaMath.factorial(Int(n))
         },
         "FACTDOUBLE": .unary { value throws(CellError) in
-            let n = Int(value.rounded(.towardZero))
-            guard n >= -1, n <= 300 else { throw .numberError }
+            guard let n = Int(exactly: value.rounded(.towardZero)), n >= -1, n <= 300 else { throw .numberError }
             var result = 1.0
             var k = n
             while k > 1 {
@@ -223,10 +222,11 @@ extension FormulaFunctions {
             let high = try call.number(3, default: 1)
             let whole = try call.boolean(4, default: false)
             guard rows >= 1, columns >= 1, low <= high else { throw .valueError }
-            guard rows * columns <= FormulaLogic.maximumArrayCells else { throw .numberError }
+            guard rows <= FormulaLogic.maximumArrayCells / columns else { throw .numberError }
             let lower = whole ? low.rounded(.up) : low
             let upper = whole ? high.rounded(.down) : high
             guard lower <= upper else { throw .valueError }
+            guard (upper - lower).isFinite, !whole || (Int(exactly: lower) != nil && Int(exactly: upper) != nil) else { throw .numberError }
             func draw() -> CellValue {
                 if whole { return .number(Double(Int.random(in: Int(lower)...Int(upper)))) }
                 return .number(lower == upper ? lower : Double.random(in: lower..<upper))
@@ -239,14 +239,14 @@ extension FormulaFunctions {
             let start = try call.number(2, default: 1)
             let step = try call.number(3, default: 1)
             guard rows >= 1, columns >= 1 else { throw .calc }
-            guard rows * columns <= FormulaLogic.maximumArrayCells else { throw .numberError }
+            guard rows <= FormulaLogic.maximumArrayCells / columns else { throw .numberError }
             return .block(FormulaArrays.grid(rows: rows, columns: columns) { row, column in
                 .number(start + Double(row * columns + column) * step)
             })
         },
         "MUNIT": FunctionSpec(1...1) { call throws(CellError) in
             let size = try call.integer(0)
-            guard size >= 1, size * size <= FormulaLogic.maximumArrayCells else { throw .valueError }
+            guard size >= 1, size <= FormulaLogic.maximumArrayCells / size else { throw .valueError }
             return .block(FormulaArrays.grid(rows: size, columns: size) { row, column in .number(row == column ? 1 : 0) })
         },
         "MMULT": FunctionSpec(2...2, lifts: .none) { call throws(CellError) in
@@ -315,7 +315,8 @@ extension FormulaMath {
         var result: [Int] = []
         for number in numbers {
             guard number >= 0, number < 9_007_199_254_740_992 else { throw .numberError }
-            result.append(Int(number.rounded(.towardZero)))
+            guard let integer = Int(exactly: number.rounded(.towardZero)) else { throw .numberError }
+            result.append(integer)
         }
         return result
     }

@@ -20361,6 +20361,41 @@
         }
       }
     },
+    "Web.Error.Autosave" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't keep a draft. Save the workbook before closing it."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下書きを保存できませんでした。閉じる前にブックを保存してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "임시 저장할 수 없습니다. 닫기 전에 통합 문서를 저장하십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法保留草稿。请先保存工作簿再关闭。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法保留草稿。請先儲存活頁簿再關閉。"
+          }
+        }
+      }
+    },
     "Web.Error.Missing" : {
       "extractionState" : "manual",
       "localizations" : {

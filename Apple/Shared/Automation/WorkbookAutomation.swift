@@ -71,6 +71,7 @@ enum WorkbookAutomation {
     static func read(_ data: Data, filename: String) throws -> Workbook {
         let name = (filename as NSString).deletingPathExtension
         let ext = (filename as NSString).pathExtension.lowercased()
+        guard !data.starts(with: [0xD0, 0xCF, 0x11, 0xE0]), !["xls", "xlsb", "ods", "numbers"].contains(ext) else { throw Failure.unreadable }
         if data.starts(with: [0x50, 0x4B]) || ext == "xlsx" || ext == "xlsm" {
             do {
                 return try XLSXReader.workbook(from: data)
@@ -453,9 +454,17 @@ enum WorkbookAutomation {
             workbook.sheets[index].insertRows(1, at: totals)
             workbook.chartsFollow(.insert(index: totals, count: 1), axis: .row, on: source.id, before: snapshot)
             // Totals ending on the row above now end on the new one.
-            var moved = workbook.sheets[index].cells.filter { $0.key.row > totals && !($0.value.formula ?? "!").contains("!") }
-            FormulaReferenceShifter.apply(.insert(index: totals - 1, count: 1), axis: .row, to: &moved)
-            workbook.sheets[index].cells.merge(moved) { $1 }
+            for (address, _) in source.cells where address.row >= totals && address.row <= last {
+                let target = CellAddress(row: address.row + 1, column: address.column)
+                guard let formula = workbook.sheets[index][target].formula else { continue }
+                var text = Array("=" + formula)
+                for ref in Self.totalRanges(formula, above: totals, sheet: source.name).reversed() {
+                    let token = String(text[ref.range])
+                    let updated = token.dropLast(String(totals).count) + String(totals + 1)
+                    text.replaceSubrange(ref.range, with: updated)
+                }
+                workbook.sheets[index].cells[target]?.formula = String(text.dropFirst())
+            }
             row = totals
         } else if hasContent {
             try grow(&workbook.sheets[index], toReach: CellAddress(row: row, column: 0))
@@ -485,6 +494,13 @@ enum WorkbookAutomation {
 
     /// The row a list's totals sit on: a table's totals row, or a last row
     /// that sums, counts or averages a range above it.
+    private static func totalRanges(_ formula: String, above row: Int, sheet: String) -> [FormulaReferenceScanner.Reference] {
+        FormulaReferenceScanner.references(in: "=" + formula).filter {
+            ($0.sheetName ?? sheet).caseInsensitiveCompare(sheet) == .orderedSame
+                && $0.cells.end.row == row - 1 && $0.cells.start.row < row - 1
+        }
+    }
+
     private static func totalsRow(in sheet: Worksheet, last: Int, below heading: Int?) -> Int? {
         if let table = sheet.tableFormats.first(where: {
             $0.totalsRowCount > 0 && $0.range.end.row == last && $0.range.start.row <= last
@@ -496,7 +512,7 @@ enum WorkbookAutomation {
         let aggregates = ["SUM(", "SUBTOTAL(", "AGGREGATE(", "AVERAGE(", "COUNT(", "COUNTA(", "MIN(", "MAX("]
         let totals = sheet.cells.contains { address, cell in
             guard address.row == last, let formula = cell.formula?.uppercased(), formula.contains(":") else { return false }
-            return aggregates.contains { formula.contains($0) }
+            return aggregates.contains { formula.contains($0) } && !totalRanges(formula, above: last, sheet: sheet.name).isEmpty
         }
         return totals ? last : nil
     }

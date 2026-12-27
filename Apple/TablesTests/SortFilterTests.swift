@@ -7,6 +7,21 @@ import Testing
 /// file, applied, changed and written back.
 @Suite("Sorting and filtering")
 struct SortFilterTests {
+    @Test func draggedFilter() {
+        var book = workbook()
+        let id = book.sheets[0].id
+        book.sheets[0].setAutoFilter(on: range("A1:C6"))
+        book.sheets[0].setFilter(.values(["Tokyo"], includesBlanks: false), forColumn: 1)
+        let movedRow = book.moveRows(4...4, on: id, to: 1)
+        #expect(movedRow)
+        #expect(book.sheets[0].autoFilter?.filteredRows == Set([2, 4, 5]))
+        let movedColumn = book.moveColumns(1...1, on: id, to: 3)
+        #expect(movedColumn)
+        #expect(book.sheets[0].autoFilter?.columns[2] != nil)
+        book.sheets[0].clearWorksheetFilter()
+        #expect(book.sheets[0].hiddenRows.isEmpty)
+    }
+
 
     // MARK: - Fixtures
 

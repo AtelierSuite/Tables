@@ -203,7 +203,7 @@ public enum AutoFill {
         /// 0.3 and not 0.30000000000000004.
         private static func tidied(_ value: Double) -> Double {
             let rounded = (value * 1e10).rounded() / 1e10
-            return abs(rounded - value) < 1e-9 ? rounded : value
+            return abs(rounded - value) <= abs(value) * 1e-14 ? rounded : value
         }
 
         /// The one difference between each neighbour and the next, if there is one.

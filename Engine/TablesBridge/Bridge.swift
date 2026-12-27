@@ -25,6 +25,8 @@ final class Bridge {
             let result = try perform(command, request, payload: payload, output: &output)
             body = ["ok": true, "state": state()]
             if let result { body["result"] = result }
+        } catch let failure as PivotRefreshError {
+            body = ["ok": false, "error": failure.message, "state": state()]
         } catch let failure as Failure {
             body = ["ok": false, "error": failure.message, "state": state()]
         } catch {
@@ -77,6 +79,7 @@ final class Bridge {
                     document: try WebDocument(
                         data: (r["parts"] as? [[String: Any]]).map { try package($0, data: payload) } ?? payload,
                         fileName: name, password: r["password"] as? String))
+                if r["draft"] as? Bool == true { session.markChanged(layout: false) }
             } catch WorkbookImport.Failure.passwordNeeded {
                 return ["locked": true, "wrong": false]
             } catch WorkbookImport.Failure.wrongPassword {
@@ -116,7 +119,12 @@ final class Bridge {
             output = try session.document.data(as: format, sheetIndex: session.activeIndex)
             if r["keep"] as? Bool != true { session.markSaved() }
             let base = (session.document.fileName as NSString).deletingPathExtension
-            return ["fileName": "\(base.isEmpty ? "Untitled" : base).\(format.fileExtension)", "format": format.rawValue]
+            return ["fileName": "\(base.isEmpty ? "Untitled" : base).\(format.fileExtension)", "format": format.rawValue,
+                    "version": session.contentVersion, "session": session.id]
+        case "markSaved":
+            guard r["session"] as? String == session.id, r["version"] as? Int == session.contentVersion else { return false }
+            session.markSaved()
+            return true
         case "rename":
             if let name = r["name"] as? String { session.document.fileName = name }
             return info()
@@ -256,10 +264,12 @@ final class Bridge {
 
         // Clipboard
         case "copy", "cut":
+            let origin = "\(session.id):\(session.contentVersion):\(session.activeSheet.id):\(session.selection.normalized.a1)"
+            if command == "cut", let expected = r["origin"] as? String, expected != origin { return false }
             let html = session.clipboardHTML()
             let text = command == "cut" ? session.cutSelection() : session.copySelection()
             if r["package"] as? Bool == true { output = session.clipboardPackage() }
-            var copied: [String: Any] = ["text": text]
+            var copied: [String: Any] = ["text": text, "origin": origin]
             if let html { copied["html"] = html }
             return copied
         case "paste":
@@ -415,31 +425,34 @@ final class Bridge {
         guard session.formatting.contains(.borders), let preset = r["preset"] as? String else { return }
         let lineStyle = (r["style"] as? String).flatMap(BorderLineStyle.init(rawValue:)) ?? .thin
         let color = Self.argb(r["color"] as? String)
-        let box = session.selection.normalized
+        let ranges = session.selectedRanges
         let index = session.activeIndex
         session.change {
-            box.forEachAddress { address in
-                guard session.workbook.sheets[index].contains(address) else { return }
-                var cell = session.workbook.sheets[index][address]
-                let side = BorderSide(lineStyle: lineStyle, colorHex: color)
-                let top = address.row == box.start.row, bottom = address.row == box.end.row
-                let left = address.column == box.start.column, right = address.column == box.end.column
-                func set(_ edge: BorderEdge, _ on: Bool) { if on { cell.style.borderSides[edge] = side } }
-                switch preset {
-                case "all":
-                    for edge in BorderEdge.allCases { cell.style.borderSides[edge] = side }
-                case "outside":
-                    set(.top, top); set(.bottom, bottom); set(.leading, left); set(.trailing, right)
-                case "top": set(.top, top)
-                case "bottom": set(.bottom, bottom)
-                case "left": set(.leading, left)
-                case "right": set(.trailing, right)
-                case "none":
-                    cell.style.borderSides = [:]
-                    cell.style.diagonalBorder = nil
-                default: return
+            for range in ranges {
+                let box = range.normalized
+                box.forEachAddress { address in
+                    guard session.workbook.sheets[index].contains(address) else { return }
+                    var cell = session.workbook.sheets[index][address]
+                    let side = BorderSide(lineStyle: lineStyle, colorHex: color)
+                    let top = address.row == box.start.row, bottom = address.row == box.end.row
+                    let left = address.column == box.start.column, right = address.column == box.end.column
+                    func set(_ edge: BorderEdge, _ on: Bool) { if on { cell.style.borderSides[edge] = side } }
+                    switch preset {
+                    case "all":
+                        for edge in BorderEdge.allCases { cell.style.borderSides[edge] = side }
+                    case "outside":
+                        set(.top, top); set(.bottom, bottom); set(.leading, left); set(.trailing, right)
+                    case "top": set(.top, top)
+                    case "bottom": set(.bottom, bottom)
+                    case "left": set(.leading, left)
+                    case "right": set(.trailing, right)
+                    case "none":
+                        cell.style.borderSides = [:]
+                        cell.style.diagonalBorder = nil
+                    default: return
+                    }
+                    session.workbook.sheets[index][address] = cell
                 }
-                session.workbook.sheets[index][address] = cell
             }
         }
     }
@@ -453,11 +466,11 @@ final class Bridge {
         let active = sheet.mergedRange(containing: session.selectedAddress)?.normalized.start ?? session.selectedAddress
 
         var count = 0, numbers = 0, sum = 0.0
-        var cellsSeen = 0
+        var cellsSeen = Set<CellAddress>()
         for range in session.selectedRanges {
-            for address in sheet.storedAddresses(in: range) {
-                cellsSeen += 1
-                guard cellsSeen <= 200_000 else { break }
+            for address in sheet.storedAddresses(in: range) where !sheet.hiddenRows.contains(address.row) {
+                guard cellsSeen.count < 200_000 else { break }
+                guard cellsSeen.insert(address).inserted else { continue }
                 let value = sheet[address].value
                 guard !value.isEmpty else { continue }
                 count += 1

@@ -2,6 +2,10 @@ import SwiftUI
 import TablesEngine
 import UIKit
 
+enum LineBreakCaret: TransactionKey {
+    static let defaultValue: Int? = nil
+}
+
 /// A single-line field that sets each reference in a formula in a capsule of
 /// the colour it is outlined in on the grid, so the two can be matched at a
 /// glance.
@@ -209,12 +213,18 @@ final class ReferenceCapsuleTextField: UITextField {
     @objc private func tabBackward() { onTab?(true) }
 
     /// Option-Return, as on the Mac: the text goes on on a new line.
-    @objc private func breakLine() {
-        guard markedTextRange == nil, let text, !text.hasPrefix("="), let selection = selectedTextRange else { return }
+    @objc func breakLine() {
+        guard markedTextRange == nil, let text, !text.hasPrefix("="), let selection = selectedTextRange,
+              let coordinator = delegate as? FormulaTextField.Coordinator else { return }
         let start = offset(from: beginningOfDocument, to: selection.start)
         let end = offset(from: beginningOfDocument, to: selection.end)
-        self.text = (text as NSString).replacingCharacters(in: NSRange(location: start, length: end - start), with: "\n")
-        sendActions(for: .editingChanged)
+        let range = NSRange(location: start, length: end - start)
+        // UITextField would replace the newline with a space.
+        var transaction = Transaction()
+        transaction[LineBreakCaret.self] = start + 1
+        withTransaction(transaction) {
+            coordinator.parent.text = (text as NSString).replacingCharacters(in: range, with: "\n")
+        }
     }
 
     /// F4, as in Excel: the reference at the caret turns absolute, then mixed, then relative.

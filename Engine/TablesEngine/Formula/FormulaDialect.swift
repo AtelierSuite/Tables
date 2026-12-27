@@ -74,7 +74,7 @@ public enum FormulaDialect {
             // keeps them, so it goes back to the file exactly as it came.
             let word = leadingWord(in: characters, at: syntax.range.lowerBound)
             let name = FormulaParser.strippingFilePrefixes(word).uppercased()
-            if word.count != name.count, FormulaFunctions.isKnown(name) {
+            if word.count != name.count, FormulaFunctions.isKnown(name) || word.lowercased().hasPrefix("_xlpm.") {
                 edits.append(Edit(range: syntax.range.lowerBound..<(syntax.range.lowerBound + word.count - name.count),
                                   replacement: ""))
             }
@@ -142,7 +142,9 @@ public enum FormulaDialect {
         case .call(let name, let arguments):
             let word = leadingWord(in: characters, at: syntax.range.lowerBound)
             // Only bare names gain a prefix; one already written keeps its own.
-            if !word.hasPrefix("_"), futureFunctions.contains(name) {
+            if parameters.contains(word.lowercased()) {
+                edits.append(Edit(range: syntax.range.lowerBound..<syntax.range.lowerBound, replacement: "_xlpm."))
+            } else if !word.hasPrefix("_"), futureFunctions.contains(name) {
                 let prefix = "_xlfn." + (worksheetFunctions.contains(name) ? "_xlws." : "")
                 edits.append(Edit(range: syntax.range.lowerBound..<syntax.range.lowerBound, replacement: prefix))
             }

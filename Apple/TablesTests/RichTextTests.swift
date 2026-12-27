@@ -10,6 +10,18 @@ import Testing
 @MainActor
 @Suite("Rich text")
 struct RichTextTests {
+    @Test func escapedControlsRoundTrip() throws {
+        let text = "A\u{1}B\u{B}\t\n\r\n_x0001_ _x005F_🙂"
+        var sheet = Worksheet(name: "S")
+        sheet[address("A1")] = Cell(value: .text(text))
+        sheet[address("A2")] = boldEnding("rich", text)
+        let saved = try XLSXWriter.data(from: Workbook(sheets: [sheet]))
+        #expect(try sharedStrings(in: saved).contains("A_x0001_B_x000B_"))
+        let reopened = try XLSXReader.workbook(from: saved).sheets[0]
+        #expect(reopened[address("A1")].value == .text(text))
+        #expect(reopened[address("A2")].richText?.runs.last?.text == text)
+    }
+
 
     // MARK: - Helpers
 

@@ -114,6 +114,12 @@ struct SheetCanvasTests {
 
     @Test("The canvases are a custom XML part beside the sheets, which stay sheets")
     func excelPackage() throws {
+        var shared = canvasWorkbook()
+        let foreign = Data("<other/>".utf8)
+        shared.preservedPackage.parts["customXml/item1.xml"] = foreign
+        let bytes = try XLSXWriter.data(from: shared)
+        #expect(try ZipArchive.entries(in: bytes)["customXml/item1.xml"] == foreign)
+        #expect(try XLSXReader.workbook(from: bytes).canvases.first?.name == "Overview")
         let entries = try ZipArchive.entries(in: XLSXWriter.data(from: canvasWorkbook()))
         let part = try #require(entries["customXml/item1.xml"].map { String(decoding: $0, as: UTF8.self) })
         #expect(part.contains("<canvas name=\"Overview\">"))

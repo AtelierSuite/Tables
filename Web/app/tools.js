@@ -160,9 +160,11 @@ export function showFind(app) {
     if (!match) return;
     try {
       const result = await app.engine.call("replace", { ...options(), sheet: match.sheet, row: match.row, column: match.column });
-      await search(current - (result.replaced ? 1 : 0));
+      const at = current;
+      await search();
       status.textContent = summary(result);
-      if (matches.length) await go((current + 1) % matches.length);
+      const remains = matches[at]?.sheet === match.sheet && matches[at].name === match.name;
+      if (matches.length) await go((at + (remains ? 1 : 0)) % matches.length);
     } catch (error) {
       fail(app)(error);
     }

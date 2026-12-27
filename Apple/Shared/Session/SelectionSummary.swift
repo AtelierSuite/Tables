@@ -32,11 +32,11 @@ extension EditorState {
         let sheet = activeSheet(in: workbook)
         guard !sheet.isChartSheet, !selectedRanges.allSatisfy(\.isSingleCell) || selectedRanges.count > 1 else { return nil }
         var summary = SelectionSummary(count: 0, numbers: 0, sum: 0)
-        var seen = 0
+        var seen = Set<CellAddress>()
         for range in selectedRanges {
             for address in sheet.storedAddresses(in: range) where !sheet.hiddenRows.contains(address.row) {
-                seen += 1
-                guard seen <= 200_000 else { break }
+                guard seen.count < 200_000 else { break }
+                guard seen.insert(address).inserted else { continue }
                 let value = sheet[address].value
                 guard !value.isEmpty else { continue }
                 summary.count += 1

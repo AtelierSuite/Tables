@@ -81,7 +81,9 @@ extension FormulaFunctions {
             // PHONETIC needs reading guides, which Tables does not retain. Leave
             // it unregistered so imported workbooks keep Excel's saved answer.
             "BAHTTEXT": FunctionSpec(1...1) { call throws(CellError) in
-                .text(FormulaText.bahtText(try call.number(0)))
+                let value = try call.number(0)
+                guard abs(value) < Double(Int.max) else { throw .numberError }
+                return .text(FormulaText.bahtText(value))
             },
         ]
         let toFullWidth = FunctionSpec(1...1) { call throws(CellError) in
@@ -163,8 +165,14 @@ extension FormulaText {
         if delimiters.contains("") {
             occurrences = instance > 0 ? [0..<0] : [units.count..<units.count]
         } else {
-            let haystack = insensitive ? text.lowercased() : text
-            let haystackUnits = Array(haystack.utf16)
+            var offsets = [0]
+            var haystackUnits: [UInt16] = []
+            for scalar in text.unicodeScalars {
+                let original = String(scalar)
+                let folded = insensitive ? original.lowercased() : original
+                haystackUnits.append(contentsOf: folded.utf16)
+                offsets.append(contentsOf: repeatElement(offsets.last! + original.utf16.count, count: folded.utf16.count))
+            }
             var position = 0
             while position < haystackUnits.count {
                 var matched: Range<Int>?
@@ -176,7 +184,7 @@ extension FormulaText {
                     break
                 }
                 if let matched {
-                    occurrences.append(matched)
+                    occurrences.append(offsets[matched.lowerBound]..<offsets[matched.upperBound])
                     position = matched.upperBound
                 } else {
                     position += 1
@@ -338,7 +346,7 @@ extension FormulaText {
             return result
         }
         let rounded = FormulaMath.round(abs(value), digits: 2, rule: .toNearestOrAwayFromZero)
-        let baht = Int(rounded.rounded(.down))
+        guard let baht = Int(exactly: rounded.rounded(.down)) else { return "" }
         let satang = Int(((rounded - Double(baht)) * 100).rounded())
         var result = value < 0 && rounded != 0 ? "ลบ" : ""
         if baht == 0, satang == 0 { return "ศูนย์บาทถ้วน" }

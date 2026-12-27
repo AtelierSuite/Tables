@@ -363,6 +363,7 @@ extension Worksheet {
         var next = replacement
         if var filter = next {
             filter.filteredRows = rowsFilteredOut(by: filter)
+            if !filter.isEvaluable, let previous { filter.filteredRows.formUnion(previous.filteredRows) }
             filter.rowsHiddenByHand = filter.filteredRows.intersection(manual)
             remaining.formUnion(filter.filteredRows)
             next = filter
@@ -507,7 +508,7 @@ extension Worksheet {
         }
         filter.range = new
         var lostCriterion = false
-        if axis == .column, new.columnRange != old.columnRange {
+        if axis == .column {
             // Criteria follow their columns; one whose column went goes too.
             var columns: [Int: AutoFilter.Criterion] = [:]
             var hiddenButtons: Set<Int> = []

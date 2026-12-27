@@ -38,7 +38,7 @@ struct HyperlinkEditor: ViewModifier {
                     state.hyperlinkEditorAddress = nil
                     state.setHyperlink(target, display: display, at: address, in: &workbook)
                 }
-                Button("Cancel", role: .cancel) { state.hyperlinkEditorAddress = nil }
+                Button(role: .cancel) { state.hyperlinkEditorAddress = nil }
             } message: {
                 Text("Hyperlink.Message")
             }

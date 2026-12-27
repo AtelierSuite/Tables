@@ -798,7 +798,7 @@ private struct ScaleStyle: ViewModifier {
     }
 
     private var allValues: [Double] {
-        chart.data.series.flatMap { $0.values.compactMap { $0 } }
+        chart.data.valueExtent(secondary: false, grouping: model.grouping, kind: model.kind)
     }
 
     private var allXValues: [Double] {
@@ -826,10 +826,11 @@ private struct NumericScale: ViewModifier {
 
     func body(content: Content) -> some View {
         if let range {
+            let bounds = reversed ? [range.upperBound, range.lowerBound] : [range.lowerBound, range.upperBound]
             if isHorizontal {
-                content.chartXScale(domain: range)
+                content.chartXScale(domain: bounds)
             } else {
-                content.chartYScale(domain: range)
+                content.chartYScale(domain: bounds)
             }
         } else if isHorizontal {
             content.chartXScale(domain: .automatic(includesZero: includesZero, reversed: reversed))

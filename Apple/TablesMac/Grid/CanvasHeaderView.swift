@@ -180,7 +180,11 @@ final class CanvasHeaderView: NSView {
         let start = isColumn ? metrics.x(ofColumn: line) : metrics.y(ofRow: line)
         let length = isColumn ? metrics.width(ofColumn: line) : metrics.height(ofRow: line)
         if abs(CGFloat(start + length) - along) <= Self.grabDistance { return line }
-        if line > 0, abs(CGFloat(start) - along) <= Self.grabDistance { return line - 1 }
+        if line > 0, abs(CGFloat(start) - along) <= Self.grabDistance {
+            return (0..<line).reversed().first {
+                (isColumn ? metrics.width(ofColumn: $0) : metrics.height(ofRow: $0)) > 0
+            }
+        }
         return nil
     }
 

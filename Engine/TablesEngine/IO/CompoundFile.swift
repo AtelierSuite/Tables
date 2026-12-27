@@ -174,7 +174,7 @@ private struct Parser {
         }
         isVersion4 = sectorShift == 12
         sectorSize = 1 << sectorShift
-        sectorCount = (bytes.count - CompoundFile.headerSize + sectorSize - 1) / sectorSize
+        sectorCount = (bytes.count - 1) / sectorSize
 
         fat = try readFAT()
         let directory = try readChain(from: ByteReader.uint32(bytes, 0x30), size: nil)
@@ -210,7 +210,7 @@ private struct Parser {
         guard sector < UInt32(clamping: sectorCount) else {
             throw Error(message: "The compound file names a sector past the end of the file.")
         }
-        return CompoundFile.headerSize + Int(sector) * sectorSize
+        return (Int(sector) + 1) * sectorSize
     }
 
     /// The DIFAT lists the sectors the FAT itself occupies: the first 109 in

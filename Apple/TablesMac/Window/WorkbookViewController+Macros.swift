@@ -57,6 +57,7 @@ extension WorkbookViewController {
             activeSheet: state.activeSheetID, selection: state.selection,
             workingFolder: MacroFiles.folder(forWorkbookNamed: fileName)
         )
+        guard document.workbook == before else { return }
         if outcome.workbook != before { document.edit { $0 = outcome.workbook } }
         if outcome.activeSheetID != state.activeSheetID, outcome.workbook.index(of: outcome.activeSheetID) != nil {
             state.selectSheet(outcome.activeSheetID, in: outcome.workbook)

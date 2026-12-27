@@ -106,6 +106,41 @@
         }
       }
     },
+    "Windows.Print.MissingDrawings" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some charts, shapes or pictures cannot be printed. Print without them?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一部のグラフ、図形、画像を印刷できません。これらを除いて印刷しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일부 차트, 도형 또는 그림을 인쇄할 수 없습니다. 제외하고 인쇄하시겠습니까?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分图表、形状或图片无法打印。要忽略这些内容并继续打印吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分圖表、形狀或圖片無法列印。要略過這些內容並繼續列印嗎？"
+          }
+        }
+      }
+    },
     "Windows.Rules.Manage" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -418,7 +418,7 @@ export class WorkbookWindow {
         },
       },
       fitRow: { label: t("HeaderMenu.Row.FitToContents"), enabled: hasDocument, run: () => this.engine.call("fitRows") },
-      newSheet: { label: t("Mac.Menu.NewSheet"), shortcut: shortcut("N", { shift: true }), enabled: hasDocument, run: () => this.engine.call("addSheet") },
+      newSheet: { label: t("Mac.Menu.NewSheet"), shortcut: shortcut("N", { shift: true }), enabled: hasDocument, run: async () => { await this.grid.commitIfEditing(); await this.engine.call("addSheet"); } },
       newTable: { label: t("Canvas.NewTable"), enabled: hasDocument && info?.allowsArrangingCanvases && !this.engine.layout?.chart, run: () => this.engine.call("addTable") },
       previousSheet: { label: t("Mac.Menu.PreviousSheet"), enabled: hasDocument, run: () => this.stepSheet(-1) },
       nextSheet: { label: t("Mac.Menu.NextSheet"), enabled: hasDocument, run: () => this.stepSheet(1) },
@@ -1173,6 +1173,7 @@ export class WorkbookWindow {
       this.grid.focus();
     };
     input.addEventListener("keydown", (event) => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Enter") finish(true);
       if (event.key === "Escape") finish(false);
     });
@@ -1183,7 +1184,7 @@ export class WorkbookWindow {
     const sheets = (this.engine.info?.sheets ?? []).filter((sheet) => !sheet.hidden);
     const index = sheets.findIndex((sheet) => sheet.id === this.engine.state?.sheet);
     const next = sheets[(index + direction + sheets.length) % sheets.length];
-    if (next) this.engine.call("selectSheet", { id: next.id });
+    if (next) return this.selectTab(next);
   }
 
   // MARK: - Engine events
@@ -1419,7 +1420,7 @@ export class WorkbookWindow {
         return;
       }
       if (!open) return;
-      await this.flushAutosave();
+      if (!(await this.flushAutosave())) return false;
       location.reload();
     };
     backdrop.querySelector("[data-cancel]").addEventListener("click", close);
@@ -1577,15 +1578,18 @@ export class WorkbookWindow {
   }
 
   async flushAutosave() {
-    if (this.autosaveTimer) {
-      clearTimeout(this.autosaveTimer);
-      this.autosaveTimer = null;
-      await this.autosave();
-    }
+    if (!this.document) return true;
+    await this.grid.commitIfEditing();
+    clearTimeout(this.autosaveTimer);
+    this.autosaveTimer = null;
+    await this.autosave();
+    if (!this.hasUnkeptChanges) return true;
+    this.showMessage(t("Web.Error.Autosave"), "error");
+    return false;
   }
 
   async newDocument() {
-    await this.flushAutosave();
+    if (!(await this.flushAutosave())) return false;
     const name = t("Web.Document.Untitled");
     await this.engine.call("new", { name });
     this.showDocument({ id: crypto.randomUUID(), name, openedAt: Date.now() });
@@ -1612,7 +1616,7 @@ export class WorkbookWindow {
 
   /** @param {{ name: string, bytes: Uint8Array, handle?: FileSystemFileHandle }} file */
   async openFile(file, { id = null, draftOf = null } = {}) {
-    await this.flushAutosave();
+    if (!(await this.flushAutosave())) return false;
     let opened;
     try {
       // A locked workbook is a compound file, sent again with each password
@@ -1620,7 +1624,7 @@ export class WorkbookWindow {
       const isCompound = [0xd0, 0xcf, 0x11, 0xe0].every((byte, index) => file.bytes[index] === byte);
       let password;
       for (;;) {
-        opened = await this.engine.call("open", { name: file.name, password, parts: file.parts }, isCompound ? file.bytes.slice() : file.bytes);
+        opened = await this.engine.call("open", { name: file.name, password, parts: file.parts, draft: Boolean(draftOf) }, isCompound ? file.bytes.slice() : file.bytes);
         if (!opened?.locked) break;
         password = await tools.askPassword(this, file.name, opened.wrong);
         if (password === null) return false;
@@ -1638,7 +1642,7 @@ export class WorkbookWindow {
         return null;
       })()
       : null;
-    const record = draftOf ?? existing ?? { id: id ?? crypto.randomUUID() };
+    const record = draftOf ?? (existing?.draftAt ? null : existing) ?? { id: id ?? crypto.randomUUID() };
     this.showDocument({ ...record, name: file.name, handle: file.handle ?? record.handle, openedAt: Date.now() });
     this.showUnsupported();
     return true;
@@ -1650,9 +1654,6 @@ export class WorkbookWindow {
       if (bytes) {
         const opened = await this.openFile({ name: record.draftName ?? record.name, bytes, handle: record.handle }, { draftOf: record });
         if (!opened) return;
-        // The draft has unsaved changes: show it as edited.
-        this.engine.state.dirty = true;
-        this.updateTitle();
         return;
       }
     }
@@ -1662,15 +1663,14 @@ export class WorkbookWindow {
     }
     try {
       const file = await files.readHandle(record.handle);
-      if (file) await this.openFile(file, { draftOf: record });
+      if (file) await this.openFile(file, { id: record.draftAt ? null : record.id });
     } catch (error) {
       this.showMessage(t("Web.Error.Open", record.name, error.message), "error");
     }
   }
 
   async closeDocument() {
-    await this.grid.commitIfEditing();
-    await this.flushAutosave();
+    if (!(await this.flushAutosave())) return false;
     this.showStart();
   }
 
@@ -1690,52 +1690,75 @@ export class WorkbookWindow {
   }
 
   /** Keeps a copy of the open document on this device, so closing the window loses nothing. */
-  async autosave() {
+  autosave() {
+    const write = () => this.writeAutosave();
+    this.pendingDraft = (this.pendingDraft ?? Promise.resolve()).then(write, write);
+    return this.pendingDraft;
+  }
+
+  async writeAutosave() {
     const record = this.document;
     if (!this.hasUnkeptChanges) return;
     const version = this.engine.state.versions.content;
     try {
       const { result, payload } = await this.engine.call("save", { keep: true });
       if (await storage.writeDraft(record.id, payload)) {
-        record.draftAt = Date.now();
-        record.draftName = result.fileName;
-        this.keptVersion = version;
-        await storage.saveRecord(record);
+        const draft = { ...record, draftAt: Date.now(), draftName: result.fileName };
+        if (await storage.saveRecord(draft) && this.document === record) {
+          Object.assign(record, draft);
+          this.keptVersion = version;
+        }
       }
     } catch {
       // A failed autosave leaves the last one in place; saving will report errors.
     }
   }
 
-  async save() {
+  save() {
+    return this.queueSave(() => this.saveCurrent());
+  }
+
+  saveAs(format = this.engine.info?.defaultSaveFormat ?? "xlsx") {
+    return this.queueSave(() => this.saveCopy(format));
+  }
+
+  queueSave(write) {
+    const record = this.document;
+    const run = () => this.document === record ? write() : undefined;
+    this.pendingSave = (this.pendingSave ?? Promise.resolve()).then(run, run);
+    return this.pendingSave;
+  }
+
+  async saveCurrent() {
     const record = this.document;
     if (!record) return;
     await this.grid.commitIfEditing();
     const format = this.engine.info?.defaultSaveFormat ?? "xlsx";
     const sameKind = record.handle && record.handle.name.toLowerCase().endsWith(`.${format}`);
-    if (!sameKind) return this.saveAs();
+    if (!sameKind) return this.saveCopy(format);
     try {
-      const { payload } = await this.engine.call("save", { format });
+      const version = this.engine.state.versions.content;
+      const { result, payload } = await this.engine.call("save", { format, keep: true });
       if (!(await files.writeHandle(record.handle, payload))) return;
-      await this.saved(record);
+      await this.saved(record, result.session, result.version ?? version);
     } catch (error) {
       this.showMessage(error.message, "error");
     }
   }
 
-  async saveAs(format = this.engine.info?.defaultSaveFormat ?? "xlsx") {
+  async saveCopy(format) {
     const record = this.document;
     if (!record) return;
     await this.grid.commitIfEditing();
     try {
+      const version = this.engine.state.versions.content;
       const { result, payload } = await this.engine.call("save", { format, keep: true });
       const saved = await files.saveFileAs(payload, result.fileName, format);
-      if (!saved) return;
+      if (!saved || this.document !== record) return;
       await this.engine.call("rename", { name: saved.name });
-      await this.engine.call("save", { format, keep: false }).catch(() => {});
       record.name = saved.name;
-      if (saved.handle) record.handle = saved.handle;
-      await this.saved(record);
+      record.handle = saved.handle;
+      await this.saved(record, result.session, result.version ?? version);
     } catch (error) {
       this.showMessage(error.message, "error");
     }
@@ -1763,15 +1786,25 @@ export class WorkbookWindow {
     }
   }
 
-  async saved(record) {
+  saved(record, session, version) {
+    const finish = () => this.finishSave(record, session, version);
+    this.pendingDraft = (this.pendingDraft ?? Promise.resolve()).then(finish, finish);
+    return this.pendingDraft;
+  }
+
+  async finishSave(record, session, version) {
+    if (this.document !== record) return;
+    if (this.engine.state.versions.content !== version) return;
+    const accepted = await this.engine.call("markSaved", { session, version });
+    if (!accepted || this.document !== record || this.engine.state.dirty) return;
     clearTimeout(this.autosaveTimer);
     this.autosaveTimer = null;
     await storage.removeDraft(record.id);
     delete record.draftAt;
     delete record.draftName;
     await storage.saveRecord({ ...record, openedAt: Date.now() });
-    if (this.engine.state) this.engine.state.dirty = false;
-    this.keptVersion = this.engine.state?.versions.content;
+    if (this.document !== record) return;
+    this.keptVersion = version;
     this.updateTitle();
     this.showMessage(t("Web.Document.SavedAs", record.name), "success");
   }

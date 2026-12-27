@@ -15,6 +15,7 @@ public enum XLSXWriter {
         let formulas = FormulaPlan(workbook: workbook)
         let comments = CommentPlan(workbook: workbook, preserved: preserved)
         let canvases = CanvasPart.part(for: workbook, sheetIDs: fileSheetIDs(of: workbook))
+        let paths = canvases.map { _ in CanvasPart.Paths.available(in: preserved) }
         let metadata = FormulaPlan.metadataPart(dynamicArrays: formulas.usesDynamicArrays, values: preserved.valueMetadata)
 
         var parts: [(path: String, data: Data)] = [
@@ -22,7 +23,7 @@ public enum XLSXWriter {
                 "[Content_Types].xml",
                 contentTypes(workbook: workbook, drawings: drawings, preserved: preserved,
                              hasMetadata: metadata != nil, comments: comments,
-                             macroEnabled: macroEnabled, hasCanvases: canvases != nil).utf8Data
+                             macroEnabled: macroEnabled, canvas: paths).utf8Data
             ),
             ("_rels/.rels", rootRelationships(preserved: preserved).utf8Data),
             ("xl/workbook.xml", workbookPart(
@@ -33,17 +34,17 @@ public enum XLSXWriter {
                 workbookRelationships(workbook: workbook, drawings: drawings, preserved: preserved,
                                       hasMetadata: metadata != nil,
                                       hasPersons: comments.personsPath != nil,
-                                      hasCanvases: canvases != nil).utf8Data
+                                      canvas: paths).utf8Data
             ),
             ("xl/styles.xml", styles.xml.utf8Data),
             ("xl/sharedStrings.xml", strings.xml.utf8Data),
         ]
         if let metadata { parts.append((FormulaPlan.metadataPath, metadata.utf8Data)) }
-        if let canvases {
-            parts.append((CanvasPart.path, canvases.utf8Data))
-            parts.append((CanvasPart.propertiesPath, CanvasPart.propertiesPart.utf8Data))
-            parts.append((XLSXReader.PackagePreservation.relationshipsPath(for: CanvasPart.path),
-                          CanvasPart.relationshipsPart.utf8Data))
+        if let canvases, let canvas = paths {
+            parts.append((canvas.path, canvases.utf8Data))
+            parts.append((canvas.propertiesPath, CanvasPart.propertiesPart.utf8Data))
+            parts.append((XLSXReader.PackagePreservation.relationshipsPath(for: canvas.path),
+                          CanvasPart.relationshipsPart(canvas).utf8Data))
         }
         if let personsPath = comments.personsPath {
             parts.append((personsPath, CommentParts.personsPart(comments.authors).utf8Data))
@@ -332,7 +333,7 @@ public enum XLSXWriter {
 
     private static func contentTypes(
         workbook: Workbook, drawings: DrawingPlan, preserved: PreservedPackage, hasMetadata: Bool,
-        comments: CommentPlan, macroEnabled: Bool, hasCanvases: Bool
+        comments: CommentPlan, macroEnabled: Bool, canvas: CanvasPart.Paths?
     ) -> String {
         var xml = declaration
         xml += "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
@@ -383,8 +384,8 @@ public enum XLSXWriter {
         if let path = comments.personsPath {
             xml += "<Override PartName=\"/\(path)\" ContentType=\"\(CommentParts.personContentType)\"/>"
         }
-        if hasCanvases {
-            xml += "<Override PartName=\"/\(CanvasPart.propertiesPath)\" ContentType=\"\(CanvasPart.propertiesContentType)\"/>"
+        if let canvas {
+            xml += "<Override PartName=\"/\(canvas.propertiesPath)\" ContentType=\"\(CanvasPart.propertiesContentType)\"/>"
         }
         for (name, type) in preserved.contentTypeOverrides.sorted(by: { $0.key < $1.key })
         where !generatedPartNames.contains(name) && !comments.generatedPartNames.contains(name) {
@@ -411,7 +412,7 @@ public enum XLSXWriter {
 
     private static func workbookRelationships(
         workbook: Workbook, drawings: DrawingPlan, preserved: PreservedPackage, hasMetadata: Bool, hasPersons: Bool,
-        hasCanvases: Bool
+        canvas: CanvasPart.Paths?
     ) -> String {
         let sheetCount = workbook.sheets.count
         var xml = declaration
@@ -434,8 +435,8 @@ public enum XLSXWriter {
             xml += "<Relationship Id=\"rId\(nextID)\" Type=\"\(CommentParts.personType)\" Target=\"persons/person.xml\"/>"
             nextID += 1
         }
-        if hasCanvases {
-            xml += "<Relationship Id=\"rId\(nextID)\" Type=\"\(CanvasPart.relationshipType)\" Target=\"../\(CanvasPart.path)\"/>"
+        if let canvas {
+            xml += "<Relationship Id=\"rId\(nextID)\" Type=\"\(CanvasPart.relationshipType)\" Target=\"../\(canvas.path)\"/>"
         }
         xml += "</Relationships>"
         return xml
@@ -622,11 +623,12 @@ public enum XLSXWriter {
         var outlineProperties = ""
         if !sheet.rowOutline.summaryAfter { outlineProperties += " summaryBelow=\"0\"" }
         if !sheet.columnOutline.summaryAfter { outlineProperties += " summaryRight=\"0\"" }
-        if sheet.codeName != nil || !outlineProperties.isEmpty || sheet.printsFittedToPages {
+        if sheet.codeName != nil || sheet.tabColorHex != nil || !outlineProperties.isEmpty || sheet.printsFittedToPages {
             var xml = "<sheetPr"
             if let codeName = sheet.codeName { xml += " codeName=\"\(XMLLite.escape(codeName))\"" }
             // The schema puts the outline's properties before the page setup's.
-            var children = outlineProperties.isEmpty ? "" : "<outlinePr\(outlineProperties)/>"
+            var children = sheet.tabColorHex.map { "<tabColor rgb=\"\(XMLLite.escape($0))\"/>" } ?? ""
+            children += outlineProperties.isEmpty ? "" : "<outlinePr\(outlineProperties)/>"
             if sheet.printsFittedToPages { children += "<pageSetUpPr fitToPage=\"1\"/>" }
             xml += children.isEmpty ? "/>" : ">\(children)</sheetPr>"
             add("sheetPr", xml)
@@ -995,7 +997,7 @@ public enum XLSXWriter {
                 if let richText = richTexts[index] {
                     xml += "<si>\(RichTextParts.xml(for: richText))\(phonetics[index] ?? "")</si>"
                 } else {
-                    xml += "<si><t xml:space=\"preserve\">\(XMLLite.escape(text))</t>\(phonetics[index] ?? "")</si>"
+                    xml += "<si><t xml:space=\"preserve\">\(RichTextParts.escaped(text))</t>\(phonetics[index] ?? "")</si>"
                 }
             }
             xml += "</sst>"

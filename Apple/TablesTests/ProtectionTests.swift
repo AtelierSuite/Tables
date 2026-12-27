@@ -270,6 +270,40 @@ struct ProtectionTests {
 
     // MARK: - Enforcement
 
+    @Test func protectedHyperlinks() throws {
+        let old = try protected(allowing: [.insertHyperlinks])
+        var edited = old
+        let link = CellHyperlink(location: "C1")
+        edited.sheets[0].hyperlinks[a1] = link
+        edited.sheets[0].hyperlinks[b1] = link
+        let result = ProtectionPolicy.reconcile(edited, from: old)
+        #expect(result.violation == .sheetAction)
+        #expect(result.workbook.sheets[0].hyperlinks[a1] == nil)
+        #expect(result.workbook.sheets[0].hyperlinks[b1] == link)
+
+        let denied = try protected(allowing: [])
+        var changed = denied
+        changed.sheets[0].hyperlinks[b1] = link
+        #expect(ProtectionPolicy.reconcile(changed, from: denied).workbook == denied)
+    }
+
+    @Test func protectedFilterVisibility() throws {
+        var old = try protected(allowing: [.autoFilter])
+        old.sheets[0].setAutoFilter(on: CellRange(a1Range: "A1:A3"))
+        var filtered = old
+        filtered.sheets[0].setFilter(.values(["kept"], includesBlanks: false), forColumn: 0)
+        #expect(!filtered.sheets[0].hiddenRows.isEmpty)
+        #expect(ProtectionPolicy.reconcile(filtered, from: old).workbook == filtered)
+        #expect(ProtectionPolicy.reconcile(old, from: filtered).workbook == old)
+
+        var hidden = old
+        hidden.sheets[0].hiddenRows.insert(1)
+        #expect(ProtectionPolicy.reconcile(hidden, from: old).workbook == old)
+        var removed = old
+        removed.sheets[0].setAutoFilter(on: nil)
+        #expect(ProtectionPolicy.reconcile(removed, from: old).workbook == old)
+    }
+
     @Test("A locked cell can't be changed; an unlocked one can, and formulas follow it")
     func lockedCells() throws {
         let old = try protected()

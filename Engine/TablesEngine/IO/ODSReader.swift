@@ -65,6 +65,7 @@ public enum ODSReader {
         var rowHeights: [String: Double] = [:]
         /// The number format each data style comes to, by its name.
         var formats: [String: String] = [:]
+        var positiveStyles: [String: String] = [:]
         private var parents: [String: String] = [:]
         private var dataStyles: [String: String] = [:]
         /// Cell styles as the file wrote them, until every one a style may inherit from is read.
@@ -77,6 +78,10 @@ public enum ODSReader {
                 switch element.name {
                 case "number-style", "percentage-style", "currency-style", "date-style", "time-style":
                     formats[name] = ODSReader.format(of: element)
+                    for map in element.children(named: "map")
+                    where map.attribute("condition")?.replacingOccurrences(of: " ", with: "") == "value()>=0" {
+                        positiveStyles[name] = map.attribute("apply-style-name")
+                    }
                 case "style":
                     readStyle(element, named: name)
                 default:
@@ -110,6 +115,9 @@ public enum ODSReader {
 
         /// Works out every cell style from the one it inherits, wherever in the file that one was.
         mutating func resolve() {
+            for (name, positive) in positiveStyles {
+                if let first = formats[positive], let negative = formats[name] { formats[name] = first + ";" + negative }
+            }
             for name in pending.keys.sorted() { _ = resolved(name, depth: 0) }
             pending = [:]
         }
@@ -214,7 +222,9 @@ public enum ODSReader {
                 code += part.attribute("textual") == "true" ? (long ? "mmmm" : "mmm") : (long ? "mm" : "m")
             case "day": code += part.attribute("style") == "long" ? "dd" : "d"
             case "day-of-week": code += part.attribute("style") == "long" ? "dddd" : "ddd"
-            case "hours": code += part.attribute("style") == "long" ? "hh" : "h"
+            case "hours":
+                let hours = part.attribute("style") == "long" ? "hh" : "h"
+                code += element.attribute("truncate-on-overflow") == "false" ? "[h]" : hours
             case "minutes": code += part.attribute("style") == "long" ? "mm" : "m"
             case "seconds":
                 let places = count(part.attribute("decimal-places"), atLeast: 0, atMost: 30)

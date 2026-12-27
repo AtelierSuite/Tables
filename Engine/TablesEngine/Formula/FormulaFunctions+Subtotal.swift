@@ -120,7 +120,7 @@ public enum FormulaSubtotal {
             guard let first = try FormulaStatistics.modes(numbers).first else { throw .notAvailable }
             return .number(first)
         case .large, .small:
-            let k = Int(parameter.rounded(.up))
+            guard let k = Int(exactly: parameter.rounded(.up)) else { throw .numberError }
             guard k >= 1, k <= numbers.count else { throw .numberError }
             let sorted = operation == .large ? numbers.sorted(by: >) : numbers.sorted()
             return .number(sorted[k - 1])
