@@ -15,18 +15,18 @@ public enum VBALibrary {
             if case .null = value { return .null }
             return .integer(try call.string(0).utf16.count)
         case "left", "leftb", "left$":
-            return .string(String(try call.string(0).prefix(max(0, try call.integer(1)))))
+            return .string(String(decoding: try call.string(0).utf16.prefix(max(0, try call.integer(1))), as: UTF16.self))
         case "right", "rightb", "right$":
-            return .string(String(try call.string(0).suffix(max(0, try call.integer(1)))))
+            return .string(String(decoding: try call.string(0).utf16.suffix(max(0, try call.integer(1))), as: UTF16.self))
         case "mid", "midb", "mid$":
             let text = try call.string(0)
             let start = try call.integer(1)
             guard start >= 1 else { throw VBAError.invalidCall }
-            let characters = Array(text)
+            let characters = Array(text.utf16)
             guard start <= characters.count else { return .string("") }
             let length = try call.optionalInteger(2) ?? characters.count
             guard length >= 0 else { throw VBAError.invalidCall }
-            return .string(String(characters[(start - 1)..<min(characters.count, start - 1 + length)]))
+            return .string(String(decoding: characters.dropFirst(start - 1).prefix(length), as: UTF16.self))
         case "instr", "instrb":
             // InStr([start,] string1, string2[, compare]): the start is optional
             // and comes first, and a comparison mode needs it, so three or
