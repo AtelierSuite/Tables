@@ -226,7 +226,10 @@ struct HeaderMenuBuilder {
             HeaderMenuAction(
                 title: String(localized: "HeaderMenu.Column.FitToContents"), symbol: "arrow.left.and.right"
             ) {
-                state.fitColumn(index, in: &workbook.wrappedValue)
+                target()
+                for column in state.selection.normalized.columnRange {
+                    state.fitColumn(column, in: &workbook.wrappedValue)
+                }
             },
         ])
         actions += outlineActions()
