@@ -124,12 +124,12 @@ struct SheetTabBarView: View {
         )
     }
 
-    @ViewBuilder
     private func activate(_ sheet: Worksheet) {
         state.commitEditing(in: &workbook, then: nil)
         state.selectSheet(sheet.id, in: workbook)
     }
 
+    @ViewBuilder
     private func tab(for sheet: Worksheet) -> some View {
         let activeID = state.activeSheet(in: workbook).id
         let grouped = tables(sharingTabWith: sheet)
