@@ -25,6 +25,8 @@ final class Bridge {
             let result = try perform(command, request, payload: payload, output: &output)
             body = ["ok": true, "state": state()]
             if let result { body["result"] = result }
+        } catch let failure as PivotRefreshError {
+            body = ["ok": false, "error": failure.message, "state": state()]
         } catch let failure as Failure {
             body = ["ok": false, "error": failure.message, "state": state()]
         } catch {
