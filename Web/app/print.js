@@ -1,6 +1,7 @@
 // Printing: the page setup sheet, the sheet's pages drawn for the browser's
 // print dialog, and the same pages written out as a PDF.
 
+import { drawChart, drawObject } from "./charts.js";
 import { t } from "./i18n.js";
 import { paint, readPalette } from "./paint.js";
 import { openSheet, html, escapeHTML } from "./tools.js";
@@ -127,6 +128,16 @@ async function renderPages(app, density) {
   const [width, height] = setup.landscape ? [long, short] : [short, long];
   const layout = await app.engine.call("printLayout", { paperWidth: width, paperHeight: height });
   const palette = printPalette();
+  const drawings = layout.drawings ?? [];
+  const images = new Map();
+  for (const item of drawings) {
+    if (!item.picture || images.has(item.picture.key)) continue;
+    const result = await app.engine.call("objectImage", { object: item.id });
+    const image = new Image();
+    image.src = `data:${result.type};base64,${result.data}`;
+    await image.decode();
+    images.set(item.picture.key, image);
+  }
   const canvases = [];
   for (const page of layout.pages) {
     const canvas = document.createElement("canvas");
@@ -146,6 +157,15 @@ async function renderPages(app, density) {
       ctx.scale(layout.scale, layout.scale);
       ctx.translate(-part.x, -part.y);
       paint(ctx, list, palette);
+      for (const item of drawings) {
+        const [x, y, w, h] = item.frame ?? [part.x, part.y, part.w, part.h];
+        if (x >= part.x + part.w || y >= part.y + part.h || x + w <= part.x || y + h <= part.y) continue;
+        ctx.save();
+        ctx.translate(x, y);
+        if (item.object) drawObject(ctx, item, w, h, images.get(item.picture?.key), palette);
+        else drawChart(ctx, item, w, h, { ...palette, secondary: palette.text, emptyText: t("Chart.Empty") });
+        ctx.restore();
+      }
       ctx.restore();
     }
     ctx.fillStyle = "black";
