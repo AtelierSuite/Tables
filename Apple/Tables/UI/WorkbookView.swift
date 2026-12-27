@@ -516,6 +516,7 @@ struct WorkbookView: View {
             document.isMacroEnabled = target == .macroEnabledWorkbook
             state.formatting = document.formatting(in: state.activeSheetID)
             state.allowsComments = true
+            state.allowsDefinedNames = true
             state.allowsFreezingPanes = true
             state.allowsDataValidation = true
             state.allowsArrangingCanvases = true
