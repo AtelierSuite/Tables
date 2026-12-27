@@ -246,7 +246,9 @@ public sealed class SheetView : UserControl
         }
         state = next;
         if (announce) DescribeCells(next, ++speechVersion);
-        if (moved && drag == DragKind.None) Reveal(next.Selection.Row2, next.Selection.Column2);
+        var all = metrics != null && next.Selection.Top == 0 && next.Selection.Left == 0 &&
+            next.Selection.Bottom == metrics.Rows.Count - 1 && next.Selection.Right == metrics.Columns.Count - 1;
+        if (moved && !all && drag == DragKind.None) Reveal(next.Selection.Row2, next.Selection.Column2);
         PlaceEditor();
         canvas.Invalidate();
     }
