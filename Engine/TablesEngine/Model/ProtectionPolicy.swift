@@ -92,11 +92,26 @@ public enum ProtectionPolicy {
             result.columnStyles = previous.columnStyles
             refuse(.sheetAction)
         }
+        let filterChanged = sheet.worksheetFilter != previous.worksheetFilter || sheet.tableFilters != previous.tableFilters
+        if filterChanged, !protection.allows(.autoFilter) || sheet.worksheetFilter?.range != previous.worksheetFilter?.range {
+            return (previous, .sheetAction)
+        }
+        for address in Set(sheet.hyperlinks.keys).union(previous.hyperlinks.keys)
+        where sheet.hyperlinks[address] != previous.hyperlinks[address] {
+            if !protection.allows(.insertHyperlinks) || (previous[address].style.isLocked
+                && !previous.editableRanges.contains(where: { $0.contains(address) })) {
+                result.hyperlinks[address] = previous.hyperlinks[address]
+                refuse(.sheetAction)
+            }
+        }
         if !protection.allows(.formatRows) {
             // A row whose height follows its text may still grow with it.
             let fitted = sheet.fittedRows.union(previous.fittedRows)
             let set = { (heights: [Int: Double]) in heights.filter { !fitted.contains($0.key) } }
-            if set(sheet.rowHeights) != set(previous.rowHeights) || sheet.hiddenRows != previous.hiddenRows
+            let visibilityChanged = sheet.hiddenRows.symmetricDifference(previous.hiddenRows).contains {
+                !filterChanged || (!previous.isFilteredRow($0) && !sheet.isFilteredRow($0))
+            }
+            if set(sheet.rowHeights) != set(previous.rowHeights) || visibilityChanged
                 || sheet.rowStyles != previous.rowStyles || sheet.fittedRows != previous.fittedRows {
                 result.rowHeights = previous.rowHeights
                 result.fittedRows = previous.fittedRows
