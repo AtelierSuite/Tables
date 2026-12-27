@@ -236,7 +236,7 @@ struct InspectorColorWell: View {
             well
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(noneLabel)
+        .accessibilityLabel(selectedHex.map { Text(verbatim: $0) } ?? Text(noneLabel))
         .popover(isPresented: $isPresented, arrowEdge: .leading) {
             palette
         }
