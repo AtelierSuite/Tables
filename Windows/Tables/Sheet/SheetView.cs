@@ -74,7 +74,7 @@ public sealed class SheetView : UserControl
     enum DragKind { None, Cells, Columns, Rows, ResizeColumn, ResizeRow, Fill, Move }
     DragKind drag;
     int dragIndex;
-    double dragStart, dragSize;
+    double dragStart, dragSize, originalSize;
     (int Row, int Column) lastDragCell = (-1, -1);
     (int Row, int Column) grab;
     CellRange? preview;
@@ -1101,13 +1101,13 @@ public sealed class SheetView : UserControl
             case Hit.ColumnEdge:
                 drag = DragKind.ResizeColumn;
                 dragIndex = index;
-                dragSize = metrics.Columns.Length(index) * zoom;
+                originalSize = dragSize = metrics.Columns.Length(index) * zoom;
                 dragStart = point.X - dragSize;
                 break;
             case Hit.RowEdge:
                 drag = DragKind.ResizeRow;
                 dragIndex = index;
-                dragSize = metrics.Rows.Length(index) * zoom;
+                originalSize = dragSize = metrics.Rows.Length(index) * zoom;
                 dragStart = point.Y - dragSize;
                 break;
             case Hit.Cell:
@@ -1263,11 +1263,11 @@ public sealed class SheetView : UserControl
         {
             _ = engine.Call("toggleCheckbox", new JsonObject { ["row"] = state.ActiveRow, ["column"] = state.ActiveColumn });
         }
-        if (finished == DragKind.ResizeColumn)
+        if (finished == DragKind.ResizeColumn && Math.Abs(dragSize - originalSize) > 0.5)
         {
             _ = engine.Call("resizeColumn", new JsonObject { ["column"] = dragIndex, ["width"] = Math.Max(dragSize / zoom, 0) });
         }
-        else if (finished == DragKind.ResizeRow)
+        else if (finished == DragKind.ResizeRow && Math.Abs(dragSize - originalSize) > 0.5)
         {
             _ = engine.Call("resizeRow", new JsonObject { ["row"] = dragIndex, ["height"] = Math.Max(dragSize / zoom, 0) });
         }
