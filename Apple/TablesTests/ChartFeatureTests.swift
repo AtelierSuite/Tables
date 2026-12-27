@@ -9,6 +9,13 @@ import Testing
 /// XML Excel writes, kept through a save untouched, and written afresh.
 @Suite("Chart types and features")
 struct ChartFeatureTests {
+    @Test func polynomialDateAxis() throws {
+        let fit = try #require(ChartTrendline(kind: .polynomial).fit(
+            x: [45000, 45001, 45002, 45003, 45004], y: [1, 4, 9, 16, 25]))
+        let prediction = try #require(fit.value(at: 45005))
+        #expect(abs(prediction - 36) < 0.000001)
+    }
+
 
     // MARK: - Fixtures
 
