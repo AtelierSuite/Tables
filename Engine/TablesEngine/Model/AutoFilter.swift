@@ -363,6 +363,7 @@ extension Worksheet {
         var next = replacement
         if var filter = next {
             filter.filteredRows = rowsFilteredOut(by: filter)
+            if !filter.isEvaluable, let previous { filter.filteredRows.formUnion(previous.filteredRows) }
             filter.rowsHiddenByHand = filter.filteredRows.intersection(manual)
             remaining.formUnion(filter.filteredRows)
             next = filter
