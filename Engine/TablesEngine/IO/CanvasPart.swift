@@ -11,8 +11,23 @@ import Foundation
 /// off, and its canvas with it once it has fewer than two.
 enum CanvasPart {
     static let namespace = "http://schemas.tsubuzaki.com/tables/2026/canvas"
-    static let path = "customXml/item1.xml"
-    static let propertiesPath = "customXml/itemProps1.xml"
+    struct Paths {
+        let number: Int
+        var path: String { "customXml/item\(number).xml" }
+        var propertiesPath: String { "customXml/itemProps\(number).xml" }
+        var relationshipsPath: String { XLSXReader.PackagePreservation.relationshipsPath(for: path) }
+
+        static func available(in package: PreservedPackage) -> Paths {
+            var index = 1
+            while true {
+                let paths = Paths(number: index)
+                if [paths.path, paths.propertiesPath, paths.relationshipsPath].allSatisfy({ package.parts[$0] == nil }) {
+                    return paths
+                }
+                index += 1
+            }
+        }
+    }
     static let relationshipType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml"
     static let propertiesRelationshipType =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXmlProps"
@@ -100,11 +115,13 @@ enum CanvasPart {
         """
 
     /// The part's own relationships, to its properties.
-    static let relationshipsPart = """
+    static func relationshipsPart(_ paths: Paths) -> String {
+        """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\
-        <Relationship Id="rId1" Type="\(propertiesRelationshipType)" Target="itemProps1.xml"/></Relationships>
+        <Relationship Id="rId1" Type="\(propertiesRelationshipType)" Target="itemProps\(paths.number).xml"/></Relationships>
         """
+    }
 
     private static func number(_ value: Double) -> String {
         value == value.rounded() ? String(Int(value)) : String(format: "%.2f", value)
