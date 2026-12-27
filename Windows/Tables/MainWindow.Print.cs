@@ -36,24 +36,84 @@ public sealed partial class MainWindow
     readonly OpPainter printPainter = new();
     readonly Dictionary<string, CanvasBitmap> printImages = new();
 
-    async Task LoadPrintImages()
+    async Task<bool> PreparePrintDrawings()
     {
         foreach (var bitmap in printImages.Values) bitmap.Dispose();
         printImages.Clear();
         var drawings = await engine.Call("charts", quiet: true);
-        if (!drawings.Ok) return;
+        if (!drawings.Ok) return false;
+        var complete = drawings.Result.GetProperty("charts").EnumerateArray().All(LineChart.Supports);
         foreach (var item in drawings.Result.GetProperty("objects").EnumerateArray())
         {
-            if (!item.TryGetProperty("picture", out _)) continue;
+            if (item.TryGetProperty("shape", out var shape))
+            {
+                complete &= Text(shape, "kind") is "rectangle" or "roundedRectangle" or "textBox" or "ellipse" or "line";
+                continue;
+            }
             var id = item.GetProperty("id").GetString()!;
             var result = await engine.Call("objectImage", new JsonObject { ["object"] = id }, quiet: true);
-            if (!result.Ok) continue;
-            var bytes = Convert.FromBase64String(result.Result.GetProperty("data").GetString()!);
-            using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
-            await stream.WriteAsync(bytes.AsBuffer());
-            stream.Seek(0);
-            printImages[id] = await CanvasBitmap.LoadAsync(CanvasDevice.GetSharedDevice(), stream);
+            if (!result.Ok) { complete = false; continue; }
+            try
+            {
+                var bytes = Convert.FromBase64String(result.Result.GetProperty("data").GetString()!);
+                using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+                await stream.WriteAsync(bytes.AsBuffer());
+                stream.Seek(0);
+                printImages[id] = await CanvasBitmap.LoadAsync(CanvasDevice.GetSharedDevice(), stream);
+            }
+            catch (Exception) { complete = false; }
         }
+        return complete;
+    }
+
+    static void PrintShape(CanvasDrawingSession ds, JsonElement item, JsonElement shape)
+    {
+        var frame = item.GetProperty("frame");
+        var rect = new Rect(frame[0].GetDouble(), frame[1].GetDouble(), frame[2].GetDouble(), frame[3].GetDouble());
+        var center = new Vector2((float)(rect.X + rect.Width / 2), (float)(rect.Y + rect.Height / 2));
+        var transform = ds.Transform;
+        ds.Transform = Matrix3x2.CreateRotation(item.GetProperty("rotation").GetSingle() * MathF.PI / 180, center) * transform;
+        var fill = LineChart.ColorOf(shape, "fill", Colors.Transparent);
+        var stroke = LineChart.ColorOf(shape, "outline", Colors.Transparent);
+        var width = shape.GetProperty("outlineWidth").GetSingle();
+        switch (Text(shape, "kind"))
+        {
+            case "line":
+                var dx = (float)rect.Width / 2 * (Flag(shape, "flipH") ? -1 : 1);
+                var dy = (float)rect.Height / 2 * (Flag(shape, "flipV") ? -1 : 1);
+                ds.DrawLine(center - new Vector2(dx, dy), center + new Vector2(dx, dy), stroke, width);
+                break;
+            case "rectangle":
+            case "roundedRectangle":
+            case "textBox":
+                var radius = Text(shape, "kind") == "roundedRectangle" ? (float)Math.Min(rect.Width, rect.Height) / 6 : 0;
+                ds.FillRoundedRectangle(rect, radius, radius, fill);
+                ds.DrawRoundedRectangle(rect, radius, radius, stroke, width);
+                break;
+            case "ellipse":
+                ds.FillEllipse(center, (float)rect.Width / 2, (float)rect.Height / 2, fill);
+                ds.DrawEllipse(center, (float)rect.Width / 2, (float)rect.Height / 2, stroke, width);
+                break;
+        }
+        if (Text(shape, "text") is { Length: > 0 } text)
+        {
+            using var format = new CanvasTextFormat
+            {
+                FontSize = shape.GetProperty("fontSize").GetSingle(),
+                HorizontalAlignment = Text(shape, "align") switch
+                {
+                    "center" => CanvasHorizontalAlignment.Center, "trailing" => CanvasHorizontalAlignment.Right,
+                    _ => CanvasHorizontalAlignment.Left,
+                },
+                VerticalAlignment = Text(shape, "anchor") switch
+                {
+                    "center" => CanvasVerticalAlignment.Center, "bottom" => CanvasVerticalAlignment.Bottom,
+                    _ => CanvasVerticalAlignment.Top,
+                },
+            };
+            ds.DrawText(text, rect, LineChart.ColorOf(shape, "textColor", Colors.Black), format);
+        }
+        ds.Transform = transform;
     }
 
     async Task Print()
@@ -78,7 +138,9 @@ public sealed partial class MainWindow
         printsLandscape = Flag(setup.Result, "landscape");
         try
         {
-            await LoadPrintImages();
+            if (!await PreparePrintDrawings() &&
+                await Ask(Heading("Mac.Menu.Print"), Loc.T("Windows.Print.MissingDrawings"), Heading("Mac.Menu.Print"))
+                    != ContentDialogResult.Primary) return;
             await PrintManagerInterop.ShowPrintUIForWindowAsync(hwnd);
         }
         catch (Exception error)
@@ -183,6 +245,7 @@ public sealed partial class MainWindow
                         ds.DrawImage(image, bounds, source);
                         ds.Transform = transform;
                     }
+                    else if (item.TryGetProperty("shape", out var shape)) PrintShape(ds, item, shape);
                     else if (item.TryGetProperty("kind", out _) && LineChart.Supports(item))
                     {
                         var chart = new LineChart(item);
