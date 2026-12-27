@@ -816,19 +816,12 @@ extension EditorState {
             // Nothing to summarize yet — just start the formula for the user.
             beginEditing(box.start, in: workbook, replacingWith: "=\(function)(")
             return
-        } else if box.end.row + 1 < sheet.rowCount {
-            target = CellAddress(row: box.end.row + 1, column: box.start.column)
-            reference = CellRange(
-                start: box.start,
-                end: CellAddress(row: box.end.row, column: box.start.column)
-            ).a1
-        } else {
-            target = CellAddress(row: box.start.row, column: min(box.end.column + 1, sheet.columnCount - 1))
-            reference = CellRange(
-                start: box.start,
-                end: CellAddress(row: box.start.row, column: box.end.column)
-            ).a1
         }
+        let below = CellAddress(row: box.end.row + 1, column: box.start.column)
+        let beside = CellAddress(row: box.start.row, column: box.end.column + 1)
+        guard let empty = [below, beside].first(where: { sheet.contains($0) && sheet[$0].isBlank }) else { return }
+        target = empty
+        reference = box.a1
 
         var cell = workbook.sheets[index][target]
         cell.formula = "\(function)(\(reference))"

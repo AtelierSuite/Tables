@@ -893,13 +893,12 @@ final class WebSession {
         let reference: String
         if box.isSingleCell {
             return "=\(function)("
-        } else if box.end.row + 1 < sheet.rowCount {
-            target = CellAddress(row: box.end.row + 1, column: box.start.column)
-            reference = CellRange(start: box.start, end: CellAddress(row: box.end.row, column: box.start.column)).a1
-        } else {
-            target = CellAddress(row: box.start.row, column: min(box.end.column + 1, sheet.columnCount - 1))
-            reference = CellRange(start: box.start, end: CellAddress(row: box.start.row, column: box.end.column)).a1
         }
+        let below = CellAddress(row: box.end.row + 1, column: box.start.column)
+        let beside = CellAddress(row: box.start.row, column: box.end.column + 1)
+        guard let empty = [below, beside].first(where: { sheet.contains($0) && sheet[$0].isBlank }) else { return nil }
+        target = empty
+        reference = box.a1
         change {
             var cell = workbook.sheets[index][target]
             cell.formula = "\(function)(\(reference))"
