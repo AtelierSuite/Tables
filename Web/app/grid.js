@@ -2310,20 +2310,27 @@ export class GridView extends EventTarget {
   }
 
   /** Copies (or cuts) the selection to the system clipboard as tab-separated text. */
-  copy(cut) {
-    const result = this.engine.call(cut ? "cut" : "copy");
-    const text = result.then((r) => r.text);
-    // ClipboardItem with a promise keeps the user's gesture in Safari while the worker answers.
-    if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+  async copy(cut) {
+    const result = this.engine.call("copy");
+    try {
+      if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) throw new Error();
       const item = new ClipboardItem({
-        "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })),
+        "text/plain": result.then((r) => new Blob([r.text], { type: "text/plain" })),
         "text/html": result.then((r) => new Blob([r.html ?? ""], { type: "text/html" })),
       });
-      navigator.clipboard.write([item]).catch(() => text.then((t) => navigator.clipboard.writeText?.(t)).catch(() => {}));
-    } else {
-      text.then((t) => navigator.clipboard?.writeText?.(t)).catch(() => {});
+      await navigator.clipboard.write([item]);
+    } catch {
+      try {
+        const copied = await result;
+        if (!navigator.clipboard?.writeText) return copied;
+        await navigator.clipboard.writeText(copied.text);
+      } catch {
+        return result;
+      }
     }
-    return result;
+    const copied = await result;
+    if (cut && copied.origin) await this.engine.call("cut", { origin: copied.origin });
+    return copied;
   }
 
   /** Pastes from the system clipboard, for the menu command (keyboard paste uses the paste event). */

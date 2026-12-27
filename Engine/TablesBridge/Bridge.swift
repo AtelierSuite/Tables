@@ -264,10 +264,12 @@ final class Bridge {
 
         // Clipboard
         case "copy", "cut":
+            let origin = "\(session.id):\(session.contentVersion):\(session.activeSheet.id):\(session.selection.normalized.a1)"
+            if command == "cut", let expected = r["origin"] as? String, expected != origin { return false }
             let html = session.clipboardHTML()
             let text = command == "cut" ? session.cutSelection() : session.copySelection()
             if r["package"] as? Bool == true { output = session.clipboardPackage() }
-            var copied: [String: Any] = ["text": text]
+            var copied: [String: Any] = ["text": text, "origin": origin]
             if let html { copied["html"] = html }
             return copied
         case "paste":

@@ -991,9 +991,8 @@ public sealed class SheetView : UserControl
         }
         Clipboard.SetContent(package);
         Clipboard.Flush();
-        if (cut && result.State is { } copied && engine.State is { } current &&
-            copied.Sheet == current.Sheet && copied.ContentVersion == current.ContentVersion && copied.Selection == current.Selection)
-            await engine.Call("cut");
+        if (cut && result.Result.TryGetProperty("origin", out var origin))
+            await engine.Call("cut", new JsonObject { ["origin"] = origin.GetString() });
     }
 
     public async void Paste()

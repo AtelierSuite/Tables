@@ -272,6 +272,20 @@ test("describes the cells around the active one for the accessible grid", () => 
   assert.equal(result.rows[0].formulas[0], "");
 });
 
+test("cuts only the cells copied to the clipboard", () => {
+  call("new", { name: "Cut" });
+  call("commit", { row: 0, column: 0, text: "first" });
+  call("commit", { row: 1, column: 0, text: "second" });
+  call("select", { row: 0, column: 0 });
+  const { origin } = call("copy").result;
+  call("select", { row: 1, column: 0 });
+  assert.equal(call("cut", { origin }).result, false);
+  assert.equal(call("state").state.editText, "second");
+  call("select", { row: 0, column: 0 });
+  call("cut", { origin });
+  assert.equal(call("state").state.editText, "");
+});
+
 test("charts the selection, reads the chart's data back and keeps it through a save", () => {
   call("new", { name: "Chart" });
   const rows = [["Month", "North", "South"], ["Jan", "12", "7"], ["Feb", "15", "9"], ["Mar", "9", "14"]];
