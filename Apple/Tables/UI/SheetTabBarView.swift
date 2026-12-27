@@ -125,6 +125,11 @@ struct SheetTabBarView: View {
     }
 
     @ViewBuilder
+    private func activate(_ sheet: Worksheet) {
+        state.commitEditing(in: &workbook, then: nil)
+        state.selectSheet(sheet.id, in: workbook)
+    }
+
     private func tab(for sheet: Worksheet) -> some View {
         let activeID = state.activeSheet(in: workbook).id
         let grouped = tables(sharingTabWith: sheet)
@@ -170,7 +175,7 @@ struct SheetTabBarView: View {
         .animation(.snappy(duration: 0.2), value: draggingSheetID)
         .onTapGesture(count: 2) { menuTriggers[sheet.id, default: 0] += 1 }
         // A tab already showing one of its tables stays on that table.
-        .onTapGesture { if grouped.isEmpty || !isActive { state.selectSheet(sheet.id, in: workbook) } }
+        .onTapGesture { if grouped.isEmpty || !isActive { activate(sheet) } }
         .gesture(reorderGesture(for: sheet))
         .background {
             NativeMenuPresenter(
@@ -193,7 +198,7 @@ struct SheetTabBarView: View {
         if state.allowsArrangingCanvases, !sheet.isChartSheet {
             canvas.append(.separator)
             canvas.append(HeaderMenuAction(title: String(localized: "Canvas.NewTable"), symbol: "plus.rectangle") {
-                state.selectSheet(sheet.id, in: workbook)
+                activate(sheet)
                 state.addTable(in: &workbook)
             })
             let targets = workbook.visibleSheets.filter { other in
@@ -221,7 +226,7 @@ struct SheetTabBarView: View {
                     title: String(localized: sheet.isProtected ? "Protection.UnprotectSheet" : "Protection.ProtectSheet"),
                     symbol: sheet.isProtected ? "lock.open" : "lock"
                 ) {
-                    if state.activeSheet(in: workbook).id != sheet.id { state.selectSheet(sheet.id, in: workbook) }
+                    if state.activeSheet(in: workbook).id != sheet.id { activate(sheet) }
                     state.protectionRequest = state.sheetProtectionRequest(in: &workbook)
                 })
             }
@@ -241,7 +246,7 @@ struct SheetTabBarView: View {
             HeaderMenuAction(
                 title: String(localized: "SheetTabBar.Menu.Duplicate"), symbol: "plus.square.on.square"
             ) {
-                state.selectSheet(sheet.id, in: workbook)
+                activate(sheet)
                 state.duplicateActiveSheet(in: &workbook)
             },
             HeaderMenuAction(
@@ -289,7 +294,7 @@ struct SheetTabBarView: View {
         // dropping it somewhere implies anyway.
         let activeID = state.activeSheet(in: workbook).id
         if sheet.id != activeID, !tables(sharingTabWith: sheet).contains(where: { $0.id == activeID }) {
-            state.selectSheet(sheet.id, in: workbook)
+            activate(sheet)
         }
     }
 

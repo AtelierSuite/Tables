@@ -747,18 +747,21 @@ extension EditorState {
 
     func addSheet(in workbook: inout Workbook) {
         guard allowsChangingSheets(in: workbook) else { return }
+        commitEditing(in: &workbook, then: nil)
         let id = workbook.addSheet()
         selectSheet(id, in: workbook)
     }
 
     func duplicateActiveSheet(in workbook: inout Workbook) {
         guard allowsChangingSheets(in: workbook) else { return }
+        commitEditing(in: &workbook, then: nil)
         guard let id = workbook.duplicateSheet(activeSheet(in: workbook).id) else { return }
         selectSheet(id, in: workbook)
     }
 
     func deleteSheet(_ id: Worksheet.ID, in workbook: inout Workbook) {
         guard allowsChangingSheets(in: workbook) else { return }
+        commitEditing(in: &workbook, then: nil)
         guard workbook.sheets.count > 1 else {
             errorMessage = String(localized: "Error.Workbook.NeedsOneSheet")
             return
@@ -784,6 +787,7 @@ extension EditorState {
     /// Hides or reveals a sheet, leaving at least one on the tab strip.
     func setSheet(_ id: Worksheet.ID, hidden: Bool, in workbook: inout Workbook) {
         guard allowsChangingSheets(in: workbook) else { return }
+        commitEditing(in: &workbook, then: nil)
         guard workbook.setSheet(id, hidden: hidden) else {
             errorMessage = String(localized: "Error.Workbook.NeedsOneVisibleSheet")
             return
