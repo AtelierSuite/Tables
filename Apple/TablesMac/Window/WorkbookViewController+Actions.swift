@@ -153,7 +153,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
 
     private func changeIndent(by step: Int) {
         edit { state, workbook in
-            state.applyStyle(in: &workbook) { $0.indent = min(15, max(0, $0.indent + step)) }
+            state.applyStyle(in: &workbook) { $0.indent = min(250, max(0, $0.indent + step)) }
         }
     }
 
