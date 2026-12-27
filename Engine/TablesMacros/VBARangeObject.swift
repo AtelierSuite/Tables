@@ -381,8 +381,8 @@ public final class VBARangeObject: VBAObject {
         case "cut":
             if let destination = arguments.value(0, "Destination"), case .object(let object) = destination,
                let target = object as? VBARangeObject {
-                try copy(to: target, values: true, formats: true)
-                try clear(contents: true, formats: true, except: target)
+                let moved = try copy(to: target, values: true, formats: true, moving: true)
+                try clear(contents: true, formats: true, except: VBARangeObject(host: host, sheetID: target.sheetID, range: moved))
             } else {
                 throw VBAError.notSupported("Cut without a destination")
             }
@@ -657,33 +657,34 @@ public final class VBARangeObject: VBAObject {
 
     /// Copies cells onto `target`'s top-left corner: formulas move their
     /// relative references with them, as pasting does.
-    public func copy(to target: VBARangeObject, values: Bool, formats: Bool, valuesOnly: Bool = false) throws {
+    @discardableResult
+    public func copy(to target: VBARangeObject, values: Bool, formats: Bool, valuesOnly: Bool = false, moving: Bool = false) throws -> CellRange {
         let source = try host.sheet(sheetID)
         let area = covered(in: source)
         let rowDelta = target.range.start.row - area.start.row
         let columnDelta = target.range.start.column - area.start.column
-        var copies: [(CellAddress, Cell)] = []
-        for address in area.addresses {
-            copies.append((CellAddress(row: address.row + rowDelta, column: address.column + columnDelta), source[address]))
-        }
-        let destination = CellRange(start: target.range.start,
-                                    end: CellAddress(row: area.end.row + rowDelta, column: area.end.column + columnDelta))
+        let destination = area.isSingleCell && !moving ? target.range : CellRange(
+            start: target.range.start, end: CellAddress(row: area.end.row + rowDelta, column: area.end.column + columnDelta))
         try host.modifySheet(target.sheetID, extent: try checked(destination)) { sheet in
-            for (address, original) in copies {
+            for address in destination.addresses {
+                let origin = area.isSingleCell ? area.start : CellAddress(row: address.row - rowDelta, column: address.column - columnDelta)
+                let original = source[origin]
                 var cell = sheet[address]
                 if values {
                     cell.value = original.value
                     if valuesOnly || original.formula == nil {
                         cell.formula = nil
                     } else if let formula = original.formula {
-                        cell.formula = FormulaReferenceShifter.translated(formula, rowDelta: rowDelta, columnDelta: columnDelta)
+                        cell.formula = moving ? formula : FormulaReferenceShifter.translated(
+                            formula, rowDelta: address.row - origin.row, columnDelta: address.column - origin.column)
                     }
                 }
                 if formats { cell.style = original.style }
                 sheet[address] = cell
             }
         }
-        if copies.contains(where: { $0.1.formula != nil }) { host.noteFormulaWritten() }
+        if values && !valuesOnly { host.noteFormulaWritten() }
+        return destination
     }
 
     /// Whole rows and columns only: shifting part of a sheet sideways would
