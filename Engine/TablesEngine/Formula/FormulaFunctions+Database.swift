@@ -104,8 +104,7 @@ public enum FormulaDatabase {
     private static func fieldColumn(_ field: CellValue, headers: [CellValue]) throws(CellError) -> Int {
         switch field {
         case .number(let number):
-            let index = Int(number.rounded(.towardZero))
-            guard index >= 1, index <= headers.count else { throw .valueError }
+            guard let index = Int(exactly: number.rounded(.towardZero)), index >= 1, index <= headers.count else { throw .valueError }
             return index - 1
         case .text:
             guard let index = headers.firstIndex(where: { FormulaComparison.equal($0, field) }) else {

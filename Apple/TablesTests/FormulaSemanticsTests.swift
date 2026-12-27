@@ -26,6 +26,14 @@ func evaluate(_ formula: String, with entries: [String: String] = [:]) -> CellVa
 
 @Suite("Excel's argument rules")
 struct ArgumentRuleTests {
+    @Test func oversizedArguments() {
+        for formula in ["=CHOOSEROWS(A1:A2,1E19)", "=SORT(A1:A2,1E19)", "=FACTDOUBLE(1E20)",
+                        "=SEQUENCE(1E10,1E10)", "=MUNIT(1E10)", "=RANDARRAY(1,1,1,1E20,TRUE)",
+                        "=BAHTTEXT(1E20)", "=LARGE(A1:A2,1E20)"] {
+            guard case .error = evaluate(formula) else { Issue.record("Expected error for \(formula)"); continue }
+        }
+    }
+
     @Test("Text typed into SUM is converted; text in a referenced cell is skipped")
     func directVersusReferenced() {
         #expect(evaluate("=SUM(\"3\",1)") == .number(4))

@@ -142,7 +142,7 @@ extension FormulaFunctions {
             let width = try call.integer(1)
             let lambda = try call.lambda(2)
             guard height >= 1, width >= 1 else { throw .valueError }
-            guard height * width <= FormulaLogic.maximumArrayCells else { throw .numberError }
+            guard height <= FormulaLogic.maximumArrayCells / width else { throw .numberError }
             return .block(FormulaArrays.grid(rows: height, columns: width) { row, column in
                 FormulaLogic.single(call.evaluator.invoke(lambda, values: [.number(Double(row + 1)),
                                                                           .number(Double(column + 1))]))

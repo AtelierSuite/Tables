@@ -306,8 +306,8 @@ public final class FunctionCall {
     /// position arguments.
     public func integer(_ index: Int) throws(CellError) -> Int {
         let value = try number(index).rounded(.towardZero)
-        guard abs(value) < 1e15 else { throw .numberError }
-        return Int(value)
+        guard abs(value) < 1e15, let integer = Int(exactly: value), integer != Int.min else { throw .numberError }
+        return integer
     }
 
     public func integer(_ index: Int, default fallback: Int) throws(CellError) -> Int {
