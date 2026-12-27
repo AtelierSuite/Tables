@@ -199,7 +199,7 @@ public enum FormulaReferenceShifter {
                 let previous = index > 0 ? characters[index - 1] : " "
                 let isSuffixOfWord = previous.isLetter || previous.isNumber || previous == "_"
 
-                if !isFunctionName, !isSuffixOfWord {
+                if !isFunctionName, !isSuffixOfWord, lookahead == characters.count || characters[lookahead] != "!" {
                     let name = sheet(at: index)
                     if band != nil {
                         let end = token.end < characters.count && characters[token.end] == ":"
