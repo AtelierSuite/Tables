@@ -286,6 +286,17 @@ test("cuts only the cells copied to the clipboard", () => {
   assert.equal(call("state").state.editText, "");
 });
 
+test("prints shapes past the last populated cell", () => {
+  call("new", { name: "Drawing" });
+  const layout = () => call("printLayout", { paperWidth: 500, paperHeight: 500 }).result;
+  const before = layout().pages.length;
+  const { object } = call("addShape", { kind: "ellipse", x: 20, y: 850, w: 100, h: 80 }).result;
+  const printed = layout();
+  assert.ok(printed.pages.length > before);
+  assert.equal(printed.drawings[0].id, object);
+  assert.deepEqual(printed.drawings[0].frame, [20, 850, 100, 80]);
+});
+
 test("charts the selection, reads the chart's data back and keeps it through a save", () => {
   call("new", { name: "Chart" });
   const rows = [["Month", "North", "South"], ["Jan", "12", "7"], ["Feb", "15", "9"], ["Mar", "9", "14"]];
