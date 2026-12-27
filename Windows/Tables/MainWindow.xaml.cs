@@ -1212,14 +1212,19 @@ public sealed partial class MainWindow : Window
         try
         {
             var staging = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
+            var created = false;
             try
             {
                 await using (var stream = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    created = true;
                     await stream.WriteAsync(result.Payload);
+                }
                 if (File.Exists(path)) File.Replace(staging, path, null);
                 else File.Move(staging, path);
+                created = false;
             }
-            finally { File.Delete(staging); }
+            finally { if (created) File.Delete(staging); }
         }
         catch (Exception error)
         {
