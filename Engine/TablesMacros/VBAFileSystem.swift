@@ -162,9 +162,11 @@ public final class VBAFileSystem {
         guard !openFiles.values.contains(where: { $0.url.path == from.path && $0.isWritable }), !isOpen(to) else {
             throw Self.permissionDenied
         }
+        guard from.standardizedFileURL != to.standardizedFileURL, !exists(to, isDirectory: true) else {
+            throw Self.accessError
+        }
         try mapErrors {
-            if exists(to) { try FileManager.default.removeItem(at: to) }
-            try FileManager.default.copyItem(at: from, to: to)
+            try Data(contentsOf: from).write(to: to, options: .atomic)
         }
     }
 
