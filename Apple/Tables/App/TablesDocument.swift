@@ -58,6 +58,12 @@ struct TablesDocument: FileDocument {
         file = WorkbookFile(workbook: workbook)
     }
 
+    #if DEBUG && ATELIER_SCREENSHOTS && targetEnvironment(simulator)
+    init(sample url: URL) throws {
+        file = try WorkbookFile(file: FileWrapper(url: url, options: .immediate), contentType: .openXMLWorkbook)
+    }
+    #endif
+
     init(configuration: ReadConfiguration) throws {
         file = try WorkbookFile(file: configuration.file, contentType: configuration.contentType)
     }

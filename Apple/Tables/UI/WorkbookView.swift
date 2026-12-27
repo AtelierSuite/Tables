@@ -213,6 +213,12 @@ struct WorkbookView: View {
             state.allowsComments = document.numbersEditingSource?.allowsComments(in: activeSheet.id) ?? !document.isPlainText
             state.allowsInsertingAndDeleting = document.allowsMovingCells(in: state.activeSheetID)
             state.formatting = document.formatting(in: state.activeSheetID)
+            #if DEBUG && ATELIER_SCREENSHOTS && targetEnvironment(simulator)
+            if let address = UserDefaults.standard.string(forKey: "ScreenshotCell").flatMap(CellAddress.init(a1:)) {
+                state.select(address, in: activeSheet)
+            }
+            state.presentedPanel = UserDefaults.standard.string(forKey: "ScreenshotPanel").flatMap(EditorPanel.init)
+            #endif
             attachHistory()
         }
         .onChange(of: undoManager) { _, _ in attachHistory() }

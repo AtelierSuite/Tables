@@ -409,13 +409,18 @@ extension VBAProject {
                     UInt8(size & 0xFF), UInt8(size >> 8 & 0xFF), UInt8(size >> 16 & 0xFF), UInt8(size >> 24)] + payload
         }
         func unicode(_ text: String) -> [UInt8] { text.utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] } }
-        let encoding = String.Encoding.windowsCP1252
+        #if DEBUG && ATELIER_SCREENSHOTS && os(macOS)
+        let codePage: UInt16 = Locale.preferredLanguages.first?.hasPrefix("ja") == true ? 932 : 1252
+        #else
+        let codePage: UInt16 = 1252
+        #endif
+        let encoding = encoding(forCodePage: UInt32(codePage))
 
         var dir: [UInt8] = []
         dir += record(0x0001, [1, 0, 0, 0])                  // SYSKIND: 32-bit Windows
         dir += record(0x0002, [0x09, 0x04, 0, 0])            // LCID: en-US
         dir += record(0x0014, [0x09, 0x04, 0, 0])            // LCIDINVOKE
-        dir += record(0x0003, [0xE4, 0x04])                  // CODEPAGE: 1252
+        dir += record(0x0003, [UInt8(codePage & 0xFF), UInt8(codePage >> 8)])
         dir += record(0x0004, Array("VBAProject".utf8))      // NAME
         dir += record(0x0005, []) + record(0x0040, [])       // DOCSTRING
         dir += record(0x0006, []) + record(0x003D, [])       // HELPFILEPATH

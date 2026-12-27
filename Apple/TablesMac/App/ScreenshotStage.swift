@@ -87,8 +87,17 @@ enum ScreenshotStage {
             try? workbook.createMacroProject()
             if let data = workbook.macroProject, var project = try? VBAProject(data: data),
                let module = project.modules.first(where: { $0.kind == .standard }) {
-                try? project.setSource(macro(text), ofModule: module.name)
-                if let encoded = try? project.data() { workbook.setMacroProject(encoded) }
+                do {
+                    try project.setSource(macro(text), ofModule: module.name)
+                    let encoded = try project.data()
+                    let example = try VBAProject(data: encoded)
+                    guard example.modules.contains(where: {
+                        $0.name == module.name && $0.source.contains("Sub Tally()") && $0.source.contains(text("Done", "完了"))
+                    }) else { return }
+                    workbook.setMacroProject(encoded)
+                } catch {
+                    return
+                }
                 let staged = workbook
                 document.edit { $0 = staged }
                 controller.showMacros(nil)
@@ -118,6 +127,9 @@ enum ScreenshotStage {
                 controller.scrollView.reflectScrolledClipView(clip)
             }
             controller.view.window?.makeFirstResponder(controller.grid)
+            #if ATELIER_SCREENSHOTS
+            ScreenshotWindow.staged()
+            #endif
         }
     }
 
