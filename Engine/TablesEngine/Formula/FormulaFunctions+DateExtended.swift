@@ -127,7 +127,7 @@ extension FormulaDates {
             endDay = min(endDay, 30)
         } else {
             if isLastDayOfMonth(start) { startDay = 30 }
-            if isLastDayOfMonth(end) {
+            if endDay == 31 {
                 if startDay < 30 {
                     endDay = 1
                     endMonth += 1
