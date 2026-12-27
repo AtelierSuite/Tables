@@ -66,7 +66,7 @@ extension Bridge {
                     chart.kind = kind
                     for index in chart.series.indices { chart.series[index].plotKind = nil }
                     if !kind.supportsGrouping { chart.grouping = .standard }
-                    if kind.isRadial { chart.variesColors = true }
+                    chart.variesColors = kind.isRadial
                 }
                 if let grouping = (r["grouping"] as? String).flatMap(ChartGrouping.init(rawValue:)), chart.kind.supportsGrouping {
                     chart.grouping = grouping
