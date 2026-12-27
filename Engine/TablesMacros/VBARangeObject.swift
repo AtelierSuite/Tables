@@ -930,50 +930,10 @@ public final class VBARangeObject: VBAObject {
         if keys.isEmpty { keys = [(range.start.column, false)] }
         let hasHeader = try arguments.integer(7, "Header", in: interpreter) == 1
         let sheet = try host.sheet(sheetID)
-        let area = covered(in: sheet)
-        let firstRow = area.start.row + (hasHeader ? 1 : 0)
-        guard firstRow <= area.end.row else { return }
-        let rows = Array(firstRow...area.end.row)
-        let snapshot = rows.map { row in area.columnRange.map { sheet[CellAddress(row: row, column: $0)] } }
-
-        func rank(_ value: CellValue) -> Int {
-            switch value {
-            case .number: return 0
-            case .text: return 1
-            case .boolean: return 2
-            case .error: return 3
-            case .empty: return 4
-            }
-        }
-        let order = rows.indices.sorted { a, b in
-            for key in keys {
-                let offset = key.column - area.start.column
-                guard offset >= 0, offset < area.columnRange.count else { continue }
-                let left = snapshot[a][offset].value
-                let right = snapshot[b][offset].value
-                // Blanks sort last whichever way the sort runs.
-                if left.isEmpty != right.isEmpty { return right.isEmpty }
-                let leftRank = rank(left)
-                let rightRank = rank(right)
-                var comparison: ComparisonResult
-                if leftRank != rightRank {
-                    comparison = leftRank < rightRank ? .orderedAscending : .orderedDescending
-                } else if case .number(let x) = left, case .number(let y) = right {
-                    comparison = if x < y { .orderedAscending } else if x > y { .orderedDescending } else { .orderedSame }
-                } else {
-                    comparison = left.stringValue.compare(right.stringValue, options: [.caseInsensitive, .numeric])
-                }
-                if comparison == .orderedSame { continue }
-                return key.descending ? comparison == .orderedDescending : comparison == .orderedAscending
-            }
-            return a < b
-        }
+        let area = range.isSingleCell ? try currentRegion() : covered(in: sheet)
+        let levels = keys.map { SortKey(column: $0.column, isAscending: !$0.descending) }
         try host.modifySheet(sheetID) { sheet in
-            for (destination, source) in order.enumerated() {
-                for (offset, column) in area.columnRange.enumerated() {
-                    sheet[CellAddress(row: rows[destination], column: column)] = snapshot[source][offset]
-                }
-            }
+            try sheet.sortRows(in: area, by: levels, hasHeader: hasHeader)
         }
     }
 }
