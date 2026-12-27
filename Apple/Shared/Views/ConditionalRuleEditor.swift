@@ -374,7 +374,7 @@ struct ConditionalRuleEditor: View {
             rule.kind = .test
             rule.comparison = nil
             if formula.isEmpty { formula = "\(base)>0" }
-            rule.formulas = [formula]
+            rule.formulas = [formula.hasPrefix("=") ? String(formula.dropFirst()) : formula]
         default:
             rule.comparison = nil
             rule.formulas = []
