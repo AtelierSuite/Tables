@@ -165,8 +165,14 @@ extension FormulaText {
         if delimiters.contains("") {
             occurrences = instance > 0 ? [0..<0] : [units.count..<units.count]
         } else {
-            let haystack = insensitive ? text.lowercased() : text
-            let haystackUnits = Array(haystack.utf16)
+            var offsets = [0]
+            var haystackUnits: [UInt16] = []
+            for scalar in text.unicodeScalars {
+                let original = String(scalar)
+                let folded = insensitive ? original.lowercased() : original
+                haystackUnits.append(contentsOf: folded.utf16)
+                offsets.append(contentsOf: repeatElement(offsets.last! + original.utf16.count, count: folded.utf16.count))
+            }
             var position = 0
             while position < haystackUnits.count {
                 var matched: Range<Int>?
@@ -178,7 +184,7 @@ extension FormulaText {
                     break
                 }
                 if let matched {
-                    occurrences.append(matched)
+                    occurrences.append(offsets[matched.lowerBound]..<offsets[matched.upperBound])
                     position = matched.upperBound
                 } else {
                     position += 1

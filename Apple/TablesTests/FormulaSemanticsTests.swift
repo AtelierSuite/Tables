@@ -26,6 +26,11 @@ func evaluate(_ formula: String, with entries: [String: String] = [:]) -> CellVa
 
 @Suite("Excel's argument rules")
 struct ArgumentRuleTests {
+    @Test func originalTextOffsets() {
+        #expect(evaluate(#"=TEXTAFTER("İzmir-TR","-",1,1)"#) == .text("TR"))
+        #expect(evaluate(#"=TEXTBEFORE("İzmir-","-",1,1)"#) == .text("İzmir"))
+    }
+
     @Test func oversizedArguments() {
         for formula in ["=CHOOSEROWS(A1:A2,1E19)", "=SORT(A1:A2,1E19)", "=FACTDOUBLE(1E20)",
                         "=SEQUENCE(1E10,1E10)", "=MUNIT(1E10)", "=RANDARRAY(1,1,1,1E20,TRUE)",
