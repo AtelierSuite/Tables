@@ -542,6 +542,8 @@ public struct Workbook: Hashable, Sendable {
         // original's stay the original's.
         for control in copy.formControls.indices {
             copy.formControls[control].source.propertiesPart = nil
+            if copy.formControls[control].linkedCell?.sheetID == sheetID { copy.formControls[control].linkedCell?.sheetID = copy.id }
+            if copy.formControls[control].listRange?.sheetID == sheetID { copy.formControls[control].listRange?.sheetID = copy.id }
         }
         sheets.insert(copy, at: index + 1)
         return copy.id
