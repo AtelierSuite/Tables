@@ -592,7 +592,7 @@ extension Color {
     /// "AARRGGBB" representation, for round-tripping through OOXML.
     public var argbHex: String? {
         #if !canImport(SwiftUI)
-        let components = [opacity, red, green, blue].map { UInt8(max(0, min(1, $0)) * 255) }
+        let components = [opacity, red, green, blue].map { UInt8((max(0, min(1, $0)) * 255).rounded()) }
         return components.map { String(format: "%02X", $0) }.joined()
         #else
         #if canImport(UIKit)
@@ -607,7 +607,7 @@ extension Color {
         guard let converted = PlatformColor(self).usingColorSpace(.sRGB) else { return nil }
         converted.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
         #endif
-        let components = [alpha, red, green, blue].map { UInt8(max(0, min(1, $0)) * 255) }
+        let components = [alpha, red, green, blue].map { UInt8((max(0, min(1, $0)) * 255).rounded()) }
         return components.map { String(format: "%02X", $0) }.joined()
         #endif
     }
