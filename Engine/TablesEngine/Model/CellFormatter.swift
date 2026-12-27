@@ -681,6 +681,14 @@ public enum CellFormatter {
         while integerPart.count < pattern.integerPlaceholders { integerPart = "0" + integerPart }
         if integerPart == "0", pattern.integerPlaceholders == 0 { integerPart = "" }
 
+        if patternText.first == "0", patternText.last == "0", patternText.contains("-"),
+           patternText.allSatisfy({ $0 == "0" || $0 == "-" }) {
+            var digits = Array(integerPart)
+            for (offset, token) in patternText.reversed().enumerated() where token == "-" {
+                digits.insert(token, at: digits.count - offset)
+            }
+            return (isNegative ? "-" : "") + String(digits)
+        }
         if pattern.usesThousandsSeparator { integerPart = groupThousands(integerPart) }
 
         // Drop optional trailing decimals ("#" placeholders) that ended up as zeros.
