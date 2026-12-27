@@ -280,6 +280,9 @@ test("charts the selection, reads the chart's data back and keeps it through a s
   const { result: added } = call("addChart", { kind: "column" });
   let chart = call("charts").result.charts[0];
   assert.equal(chart.id, added.chart);
+  const printed = call("printLayout", { paperWidth: 612, paperHeight: 792 }).result;
+  assert.equal(printed.drawings[0].id, chart.id);
+  assert.deepEqual(printed.drawings[0].frame, chart.frame);
   assert.deepEqual(chart.categories, ["Jan", "Feb", "Mar"]);
   assert.deepEqual(chart.series.map((series) => series.name), ["North", "South"]);
   assert.deepEqual(chart.series[1].values, [7, 9, 14]);

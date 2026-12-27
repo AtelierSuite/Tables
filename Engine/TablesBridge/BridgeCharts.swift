@@ -93,7 +93,7 @@ extension Bridge {
         return nil
     }
 
-    private func charts(of sheet: Worksheet, plots: [Chart]? = nil) -> [[String: Any]] {
+    func charts(of sheet: Worksheet, plots: [Chart]? = nil) -> [[String: Any]] {
         let charts = plots ?? sheet.charts
         guard !charts.isEmpty else { return [] }
         let metrics = session.metrics(of: sheet)

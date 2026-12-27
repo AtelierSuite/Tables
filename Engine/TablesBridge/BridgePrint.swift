@@ -85,8 +85,13 @@ extension Bridge {
         printed.showsGridLines = true
         let metrics = SheetMetrics(sheet: printed)
         let setup = session.workbook.printSetup(of: sheet.id)
+        let drawings = charts(of: sheet) + objects(of: sheet)
+        let frames = drawings.compactMap { drawing -> CGRect? in
+            guard let frame = drawing["frame"] as? [Double], frame.count == 4 else { return nil }
+            return CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3])
+        }
         let areas = setup.areas.isEmpty
-            ? [PrintPagination.printedRange(of: sheet, objectFrames: [], metrics: metrics) ?? CellRange(CellAddress(row: 0, column: 0))]
+            ? [PrintPagination.printedRange(of: sheet, objectFrames: frames, metrics: metrics) ?? CellRange(CellAddress(row: 0, column: 0))]
             : setup.areas
         let paper = CGSize(width: number(r["paperWidth"]) ?? 612, height: number(r["paperHeight"]) ?? 792)
         let margins = setup.page.margins
@@ -156,7 +161,7 @@ extension Bridge {
             ]
         }
         return [
-            "pages": pages, "scale": Double(scale), "landscape": setup.page.orientation == .landscape,
+            "pages": pages, "drawings": drawings, "scale": Double(scale), "landscape": setup.page.orientation == .landscape,
             "contentX": Double(content.minX), "contentWidth": Double(content.width),
             "headerY": margins.header * 72, "footerY": margins.footer * 72,
         ]
