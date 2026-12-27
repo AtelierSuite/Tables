@@ -594,6 +594,7 @@ struct WorkbookView: View {
         WorkbookExport(
             workbook: document.workbook,
             name: fileURL?.deletingPathExtension().lastPathComponent ?? state.activeSheet(in: document.workbook).name,
+            password: document.password,
             sheetIndex: state.activeIndex(in: document.workbook)
         )
     }

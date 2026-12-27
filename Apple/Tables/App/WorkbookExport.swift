@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 struct WorkbookExport: Transferable, Sendable {
     var workbook: Workbook
     var name: String
+    var password: String?
     /// Delimited formats hold one sheet, so sharing as CSV or TSV writes the
     /// sheet the user is looking at — the same one saving as those types picks.
     var sheetIndex = 0
@@ -17,7 +18,7 @@ struct WorkbookExport: Transferable, Sendable {
         // would leave them behind.
         FileRepresentation(exportedContentType: .macroEnabledWorkbook) { export in
             SentTransferredFile(try export.write(extension: "xlsm") {
-                try XLSXWriter.data(from: export.workbook, macroEnabled: true)
+                try XLSXWriter.data(from: export.workbook, macroEnabled: true, password: export.password)
             })
         }
         .suggestedFileName { $0.name + ".xlsm" }
@@ -25,7 +26,7 @@ struct WorkbookExport: Transferable, Sendable {
 
         FileRepresentation(exportedContentType: .openXMLWorkbook) { export in
             SentTransferredFile(try export.write(extension: "xlsx") {
-                try XLSXWriter.data(from: export.workbook)
+                try XLSXWriter.data(from: export.workbook, password: export.password)
             })
         }
         .suggestedFileName { $0.name + ".xlsx" }
@@ -36,6 +37,7 @@ struct WorkbookExport: Transferable, Sendable {
             })
         }
         .suggestedFileName { $0.name + ".csv" }
+        .exportingCondition { $0.password == nil }
 
         FileRepresentation(exportedContentType: .tabSeparatedText) { export in
             SentTransferredFile(try export.write(extension: "tsv") {
@@ -43,6 +45,7 @@ struct WorkbookExport: Transferable, Sendable {
             })
         }
         .suggestedFileName { $0.name + ".tsv" }
+        .exportingCondition { $0.password == nil }
     }
 
     struct NumbersCells: Transferable, Sendable {
