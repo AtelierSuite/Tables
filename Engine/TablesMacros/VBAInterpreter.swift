@@ -501,8 +501,12 @@ public final class VBAInterpreter {
                 }
                 let fresh = try allocate(bounds, elementType: elementType, frame)
                 if preserve, case .array(let existing) = variable.value {
-                    variable.value = .array(try existing.resizedPreserving(lowerBounds: fresh.lowerBounds,
-                                                                            upperBounds: fresh.lowerBounds.indices.map(fresh.upperBound)))
+                    var resized = try existing.resizedPreserving(lowerBounds: fresh.lowerBounds,
+                                                                 upperBounds: fresh.lowerBounds.indices.map(fresh.upperBound))
+                    if case .userType = elementType, resized.elements.count > existing.elements.count {
+                        for index in existing.elements.count..<resized.elements.count { resized.elements[index] = fresh.elements[index] }
+                    }
+                    variable.value = .array(resized)
                 } else {
                     variable.value = .array(fresh)
                 }
