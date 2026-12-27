@@ -155,6 +155,7 @@ public sealed partial class MainWindow
     {
         if (engine.State?.Sheet != Text(match, "sheet")) await engine.Call("selectSheet", new JsonObject { ["id"] = Text(match, "sheet") });
         await engine.Call("select", new JsonObject { ["row"] = match.GetProperty("row").GetInt32(), ["column"] = match.GetProperty("column").GetInt32() });
+        findSheet = Text(match, "sheet");
     }
 
     async Task Replace(bool all)
@@ -187,12 +188,13 @@ public sealed partial class MainWindow
             if (skipped > 0) parts.Add(Loc.T(label, skipped));
         }
         var at = findIndex;
-        var previous = at >= 0 && at < findMatches.Count ? findMatches[at].GetRawText() : null;
+        static (string, string) Address(JsonElement match) => (Text(match, "sheet"), Text(match, "name"));
+        var previous = at >= 0 && at < findMatches.Count ? Address(findMatches[at]) : default;
         await Search(false);
         findCount.Text = string.Join("\n", parts);
         if (!all && findMatches.Count > 0)
         {
-            var remains = at >= 0 && at < findMatches.Count && findMatches[at].GetRawText() == previous;
+            var remains = at >= 0 && at < findMatches.Count && Address(findMatches[at]) == previous;
             findIndex = (Math.Max(0, at) + (remains ? 1 : 0)) % findMatches.Count;
             await Reveal(findMatches[findIndex]);
         }
