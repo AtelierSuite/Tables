@@ -15,6 +15,7 @@ final class CommentViewController: NSViewController, NSTextViewDelegate, NSTextF
     private var address = CellAddress(row: 0, column: 0)
     /// The comment the popover was last built for, so typing in it does not
     /// rebuild it under the caret.
+    private var updatingNote = false
     private var shown: CellComment?
     private var isBuilt = false
 
@@ -39,6 +40,7 @@ final class CommentViewController: NSViewController, NSTextViewDelegate, NSTextF
     /// Shows the comment on the selected cell, rebuilding only when the
     /// comment changed from outside the popover.
     func refresh(force: Bool = false) {
+        guard !updatingNote else { return }
         guard let document else { return }
         let state = document.state
         let current = state.comment(at: state.selectedAddress, in: document.workbook)
@@ -252,6 +254,8 @@ final class CommentViewController: NSViewController, NSTextViewDelegate, NSTextF
         guard let noteText, (notification.object as? NSTextView) === noteText else { return }
         let text = noteText.string
         let address = address
+        updatingNote = true
+        defer { updatingNote = false }
         edit { $0.updateNote(text, at: address, in: &$1) }
         if let document { shown = document.state.comment(at: address, in: document.workbook) }
     }
