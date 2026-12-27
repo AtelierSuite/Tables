@@ -616,8 +616,28 @@ extension Workbook {
         on sheetID: Worksheet.ID, before snapshot: Workbook
     ) {
         if let name = sheets.first(where: { $0.id == sheetID })?.name {
+            for index in pivotCaches.indices {
+                guard case .worksheet(let source?, let ref?, let table) = pivotCaches[index].source,
+                      source.caseInsensitiveCompare(name) == .orderedSame, let cells = CellRange(a1Range: ref),
+                      let moved = ConditionalRule.moved([cells], operation, axis: axis).first, moved != cells else { continue }
+                pivotCaches[index].source = .worksheet(sheet: source, reference: moved.a1, name: table)
+            }
+            for index in pivotTables.indices where pivotTables[index].sheetID == sheetID {
+                if let moved = ConditionalRule.moved([pivotTables[index].location], operation, axis: axis).first {
+                    pivotTables[index].location = moved
+                }
+            }
             for sheetIndex in sheets.indices where sheets[sheetIndex].id != sheetID {
                 let scope = FormulaReferenceShifter.Scope(sheet: name, host: sheets[sheetIndex].name)
+                for group in sheets[sheetIndex].sparklineGroups.indices {
+                    var item = sheets[sheetIndex].sparklineGroups[group]
+                    func move(_ formula: String) -> String {
+                        FormulaReferenceShifter.rewrite(formula, operation: operation, axis: axis, scope: scope)
+                    }
+                    item.dateFormula = item.dateFormula.map(move)
+                    for line in item.sparklines.indices { item.sparklines[line].formula = move(item.sparklines[line].formula) }
+                    sheets[sheetIndex].sparklineGroups[group] = item
+                }
                 FormulaReferenceShifter.apply(operation, axis: axis, to: &sheets[sheetIndex].cells, scope: scope)
                 sheets[sheetIndex].shiftConditionalFormats(operation, axis: axis, scope: scope, movesRanges: false)
                 sheets[sheetIndex].shiftDataValidations(operation, axis: axis, scope: scope, movesRanges: false)
