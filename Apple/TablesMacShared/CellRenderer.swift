@@ -529,7 +529,8 @@ struct CellRenderer {
             box = box.insetBy(dx: -spare, dy: 0)
             room = box.width
         }
-        if isNumber, !wraps, measured.width > room {
+        let overflows = isNumber && !wraps && measured.width > room
+        if overflows {
             // A General number is rounded to fit before it gives way to #s.
             let fitted = CellFormatter.fittedGeneralText(for: cell) { candidate in
                 NSAttributedString(string: candidate, attributes: attributes).size().width <= room
@@ -566,7 +567,7 @@ struct CellRenderer {
 
         // A format's fill spreads the text across the cell: an accounting
         // format's symbol at the left edge, the amount at the right.
-        if !wraps, style.rotationDegrees == 0, measured.width <= box.width,
+        if !overflows, !wraps, style.rotationDegrees == 0, measured.width <= box.width,
            let parts = CellFormatter.filledText(for: cell, reservingWidth: true) {
             let leading = Self.attributed(parts.leading, attributes: attributes)
             let trailing = Self.attributed(parts.trailing, attributes: attributes)
