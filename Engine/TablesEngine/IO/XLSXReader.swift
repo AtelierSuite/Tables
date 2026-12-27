@@ -510,7 +510,12 @@ public enum XLSXReader {
         9: "0%", 10: "0.00%", 11: "0.00E+00", 12: "# ?/?", 13: "# ??/??",
         14: "mm-dd-yy", 15: "d-mmm-yy", 16: "d-mmm", 17: "mmm-yy",
         18: "h:mm AM/PM", 19: "h:mm:ss AM/PM", 20: "h:mm", 21: "h:mm:ss",
-        22: "m/d/yy h:mm", 37: "#,##0_);(#,##0)", 38: "#,##0_);[Red](#,##0)",
+        22: "m/d/yy h:mm",
+        27: "yyyy/m/d", 28: "yyyy年m月d日", 29: "yyyy年m月d日", 30: "m/d/yy",
+        31: "yyyy年m月d日", 32: "h時mm分", 33: "h時mm分ss秒", 34: "yyyy年m月", 35: "m月d日", 36: "yyyy/m/d",
+        50: "yyyy/m/d", 51: "yyyy年m月d日", 52: "yyyy年m月", 53: "m月d日", 54: "m/d/yy",
+        55: "yyyy年m月", 56: "m月d日", 57: "yyyy年m月", 58: "m月d日",
+        37: "#,##0_);(#,##0)", 38: "#,##0_);[Red](#,##0)",
         39: "#,##0.00_);(#,##0.00)", 40: "#,##0.00_);[Red](#,##0.00)",
         41: #"_(* #,##0_);_(* \(#,##0\);_(* "-"_);_(@_)"#,
         43: #"_(* #,##0.00_);_(* \(#,##0.00\);_(* "-"??_);_(@_)"#,
@@ -539,10 +544,14 @@ public enum XLSXReader {
 
         let fonts: [FontSpec] = (root.firstChild(named: "fonts")?.children(named: "font") ?? []).map { element in
             var spec = FontSpec()
-            spec.bold = element.firstChild(named: "b") != nil
-            spec.italic = element.firstChild(named: "i") != nil
-            spec.underline = element.firstChild(named: "u") != nil
-            spec.strike = element.firstChild(named: "strike") != nil
+            func enabled(_ key: String) -> Bool {
+                guard let child = element.firstChild(named: key) else { return false }
+                return !["0", "false", "off", "none"].contains(child.attribute("val")?.lowercased() ?? "1")
+            }
+            spec.bold = enabled("b")
+            spec.italic = enabled("i")
+            spec.underline = enabled("u")
+            spec.strike = enabled("strike")
             if let size = element.firstChild(named: "sz")?.attribute("val").flatMap(Double.init) {
                 spec.size = size
             }
