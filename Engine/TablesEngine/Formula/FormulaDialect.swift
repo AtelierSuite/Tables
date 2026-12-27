@@ -142,7 +142,9 @@ public enum FormulaDialect {
         case .call(let name, let arguments):
             let word = leadingWord(in: characters, at: syntax.range.lowerBound)
             // Only bare names gain a prefix; one already written keeps its own.
-            if !word.hasPrefix("_"), futureFunctions.contains(name) {
+            if parameters.contains(word.lowercased()) {
+                edits.append(Edit(range: syntax.range.lowerBound..<syntax.range.lowerBound, replacement: "_xlpm."))
+            } else if !word.hasPrefix("_"), futureFunctions.contains(name) {
                 let prefix = "_xlfn." + (worksheetFunctions.contains(name) ? "_xlws." : "")
                 edits.append(Edit(range: syntax.range.lowerBound..<syntax.range.lowerBound, replacement: prefix))
             }
