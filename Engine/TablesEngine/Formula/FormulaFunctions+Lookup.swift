@@ -2,13 +2,21 @@ import Foundation
 
 extension FormulaFunctions {
     public static let lookupFunctions: [String: FunctionSpec] = [
-        "CHOOSE": FunctionSpec(2...255, lifts: .only([0]), reference: { call throws(CellError) in
+        "CHOOSE": FunctionSpec(2...255, reference: { call throws(CellError) in
+            guard !call.value(0).isArray else { throw .valueError }
             let position = try call.integer(0)
             guard position >= 1, position < call.count, let reference = call.reference(position) else {
                 throw .valueError
             }
             return reference
         }, value: { call throws(CellError) in
+            if call.value(0).isArray {
+                return FormulaValue.lift((0..<call.count).map { call.value($0) }) { values in
+                    guard let number = values[0].numericValue, let position = Int(exactly: number.rounded(.towardZero)),
+                          position >= 1, position < values.count else { return .error(.valueError) }
+                    return values[position]
+                }
+            }
             let position = try call.integer(0)
             guard position >= 1, position < call.count else { throw .valueError }
             return call.value(position)
