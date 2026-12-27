@@ -249,35 +249,8 @@ extension Worksheet {
         }
 
         preservedElements = preservedElements.compactMap { element in
-            if element.name == "extLst", let root = try? XMLLite.parse(Data(element.xml.utf8)) {
-                var changed = false
-                for container in root.children.flatMap({ $0.children(named: "conditionalFormattings") }) {
-                    for group in container.children(named: "conditionalFormatting") {
-                        guard let ref = group.firstChild(named: "sqref") else { continue }
-                        let old = ConditionalRule.ranges(sqref: ref.text)
-                        guard !old.isEmpty else { continue }
-                        let new = landing(of: old)
-                        if new.isEmpty {
-                            container.removeChild(group)
-                            changed = true
-                            continue
-                        }
-                        if old != new {
-                            ref.setText(new.map(\.a1).joined(separator: " "))
-                            changed = true
-                        }
-                        func update(_ node: XMLElement) {
-                            if node.name == "f" {
-                                let moved = follow(node.text, from: old, to: new)
-                                if moved != node.text { node.setText(moved); changed = true }
-                            }
-                            for child in node.children { update(child) }
-                        }
-                        update(group)
-                    }
-                }
-                if changed, let xml = XMLLite.serialize(root) { return PreservedElement(name: element.name, xml: xml) }
-                return element
+            if element.name == "extLst" {
+                return Self.movingExtendedRules(element, landing: landing, follow: follow)
             }
             guard element.name == "conditionalFormatting",
                   let root = try? XMLLite.parse(Data(element.xml.utf8)),
@@ -324,6 +297,11 @@ extension Worksheet {
         }
 
         preservedElements = preservedElements.map { element in
+            if element.name == "extLst" {
+                return Self.movingExtendedRules(element, landing: {
+                    ConditionalRule.extended($0, fromRow: source, to: rows)
+                }, follow: rebased)
+            }
             guard element.name == "conditionalFormatting",
                   let root = try? XMLLite.parse(Data(element.xml.utf8)),
                   let sqref = root.attribute("sqref") else { return element }
@@ -339,6 +317,42 @@ extension Worksheet {
             guard let xml = XMLLite.serialize(root) else { return element }
             return PreservedElement(name: element.name, xml: xml)
         }
+    }
+    private static func movingExtendedRules(
+        _ element: PreservedElement, landing: ([CellRange]) -> [CellRange],
+        follow: (String, [CellRange], [CellRange]) -> String
+    ) -> PreservedElement {
+        if element.name == "extLst", let root = try? XMLLite.parse(Data(element.xml.utf8)) {
+            var changed = false
+            for container in root.children.flatMap({ $0.children(named: "conditionalFormattings") }) {
+                for group in container.children(named: "conditionalFormatting") {
+                    guard let ref = group.firstChild(named: "sqref") else { continue }
+                    let old = ConditionalRule.ranges(sqref: ref.text)
+                    guard !old.isEmpty else { continue }
+                    let new = landing(old)
+                    if new.isEmpty {
+                        container.removeChild(group)
+                        changed = true
+                        continue
+                    }
+                    if old != new {
+                        ref.setText(new.map(\.a1).joined(separator: " "))
+                        changed = true
+                    }
+                    func update(_ node: XMLElement) {
+                        if node.name == "f" {
+                            let moved = follow(node.text, old, new)
+                            if moved != node.text { node.setText(moved); changed = true }
+                        }
+                        for child in node.children { update(child) }
+                    }
+                    update(group)
+                }
+            }
+            if changed, let xml = XMLLite.serialize(root) { return PreservedElement(name: element.name, xml: xml) }
+            return element
+        }
+        return element
     }
 }
 
