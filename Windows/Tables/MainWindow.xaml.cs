@@ -80,6 +80,7 @@ public sealed partial class MainWindow : Window
 
         engine.StateChanged += OnState;
         grid.CommandRequested += Run;
+        grid.ClipboardError += message => _ = ShowMessage(message);
         grid.ContextMenuRequested += ShowContextMenu;
         grid.FilterRequested += column => _ = ShowFilter(column);
         grid.DropDownRequested += cell => _ = ShowDropDown(cell);

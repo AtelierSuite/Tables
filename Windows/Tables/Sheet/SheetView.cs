@@ -966,9 +966,17 @@ public sealed class SheetView : UserControl
 
     const string CellsFormat = "Tables.Cells";
 
+    public event Action<string>? ClipboardError;
+
     public async void Copy(bool cut)
     {
-        var result = await engine.Call(cut ? "cut" : "copy", new JsonObject { ["package"] = true });
+        try { await CopySelection(cut); }
+        catch (Exception error) { ClipboardError?.Invoke(error.Message); }
+    }
+
+    async Task CopySelection(bool cut)
+    {
+        var result = await engine.Call("copy", new JsonObject { ["package"] = true });
         if (!result.Ok || !result.Result.TryGetProperty("text", out var text)) return;
         var package = new DataPackage();
         package.SetText(text.GetString() ?? "");
@@ -981,9 +989,18 @@ public sealed class SheetView : UserControl
         }
         Clipboard.SetContent(package);
         Clipboard.Flush();
+        if (cut && result.State is { } copied && engine.State is { } current &&
+            copied.Sheet == current.Sheet && copied.ContentVersion == current.ContentVersion && copied.Selection == current.Selection)
+            await engine.Call("cut");
     }
 
     public async void Paste()
+    {
+        try { await PasteSelection(); }
+        catch (Exception error) { ClipboardError?.Invoke(error.Message); }
+    }
+
+    async Task PasteSelection()
     {
         var content = Clipboard.GetContent();
         if (!content.Contains(StandardDataFormats.Text)) return;
