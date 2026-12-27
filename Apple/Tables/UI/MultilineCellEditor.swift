@@ -10,7 +10,6 @@ struct MultilineCellEditor: UIViewRepresentable {
     var accessibilityIdentifier: String
     var maximumLines = 6
     /// True while the single-line field is taking over, when losing the caret is not the edit ending.
-    var onFocus: ((UITextView) -> Void)?
     var isBeingReplaced: () -> Bool
     var onTab: ((_ backwards: Bool) -> Void)?
     var onSubmit: () -> Void
@@ -77,7 +76,6 @@ struct MultilineCellEditor: UIViewRepresentable {
         }
 
         func textViewDidBeginEditing(_ view: UITextView) {
-            parent.onFocus?(view)
             if !parent.isFocused { parent.isFocused = true }
         }
 
@@ -106,7 +104,7 @@ final class LineBreakTextView: UITextView {
     @objc private func tabForward() { onTab?(false) }
     @objc private func tabBackward() { onTab?(true) }
 
-    @objc private func breakLine() {
+    @objc func breakLine() {
         isBreakingLine = true
         insertText("\n")
         isBreakingLine = false

@@ -17,7 +17,6 @@ struct FormulaTextField: UIViewRepresentable {
     var returnKeyType: UIReturnKeyType = .default
     /// Formulas are code: corrections and capitals only get in the way.
     var isPlainInput = false
-    var onFocus: ((UITextField) -> Void)?
     var onTab: ((_ backwards: Bool) -> Void)?
     /// True while the multi-line editor is taking over, when losing the caret is not the edit ending.
     var isBeingReplaced: () -> Bool = { false }
@@ -148,7 +147,6 @@ struct FormulaTextField: UIViewRepresentable {
         }
 
         func textFieldDidBeginEditing(_ field: UITextField) {
-            parent.onFocus?(field)
             if !parent.isFocused { parent.isFocused = true }
             restyle(field, editing: true)
         }
@@ -211,7 +209,7 @@ final class ReferenceCapsuleTextField: UITextField {
     @objc private func tabBackward() { onTab?(true) }
 
     /// Option-Return, as on the Mac: the text goes on on a new line.
-    @objc private func breakLine() {
+    @objc func breakLine() {
         guard markedTextRange == nil, let text, !text.hasPrefix("="), let selection = selectedTextRange else { return }
         let start = offset(from: beginningOfDocument, to: selection.start)
         let end = offset(from: beginningOfDocument, to: selection.end)
