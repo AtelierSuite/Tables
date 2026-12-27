@@ -822,8 +822,8 @@ public sealed class SheetView : UserControl
         if (state == null || metrics == null) return;
         var cell = metrics.CellFrame(state.ActiveRow, state.ActiveColumn);
         var pane = Panes().FirstOrDefault(pane =>
-            (pane.OriginX == 0) == (state.ActiveColumn < metrics.FrozenColumns) &&
-            (pane.OriginY == 0) == (state.ActiveRow < metrics.FrozenRows));
+            (metrics.FrozenColumns == 0 || (pane.OriginX == 0) == (state.ActiveColumn < metrics.FrozenColumns)) &&
+            (metrics.FrozenRows == 0 || (pane.OriginY == 0) == (state.ActiveRow < metrics.FrozenRows)));
         if (metrics.FrozenColumns == 0 && metrics.FrozenRows == 0) pane = Panes().First();
         var rect = ToScreen(pane, cell);
         var width = rect.Width;
