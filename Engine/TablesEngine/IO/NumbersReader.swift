@@ -295,6 +295,19 @@ public enum NumbersReader {
             var sheet: Int
             var address: CellAddress
         }
+        let volatile = Set(["TODAY", "NOW", "RAND", "RANDBETWEEN", "RANDARRAY"])
+        func changesOnOpen(_ syntax: FormulaSyntax) -> Bool {
+            if case .call(let name, _) = syntax.node, volatile.contains(name) { return true }
+            return syntax.children.contains(where: changesOnOpen)
+        }
+        var live = Set<Place>()
+        for index in workbook.sheets.indices {
+            for (address, cell) in workbook.sheets[index].cells {
+                if let formula = cell.formula, let syntax = try? FormulaParser.parseSyntax(formula), changesOnOpen(syntax) {
+                    live.insert(Place(sheet: index, address: address))
+                }
+            }
+        }
         while true {
             var disagreeing: [Place: Cell] = [:]
             for index in workbook.sheets.indices {
@@ -311,14 +324,25 @@ public enum NumbersReader {
             let sheetIndices = Dictionary(
                 workbook.sheets.enumerated().map { ($0.element.name.lowercased(), $0.offset) }, uniquingKeysWith: { $1 }
             )
-            func readsDisagreement(_ place: Place) -> Bool {
+            func reads(_ place: Place, from locations: Set<Place>) -> Bool {
                 let formula = workbook.sheets[place.sheet][place.address].formula ?? ""
                 return FormulaReferenceScanner.references(in: "=" + formula).contains { reference in
                     let sheet = reference.sheetName.map { sheetIndices[$0.lowercased()] } ?? place.sheet
-                    return disagreeing.keys.contains { $0.sheet == sheet && reference.cells.contains($0.address) }
+                    return locations.contains { $0.sheet == sheet && reference.cells.contains($0.address) }
                 }
             }
-            let starts = disagreeing.keys.filter { !readsDisagreement($0) }
+            if !live.isEmpty {
+                for place in live { disagreeing[place] = nil }
+                while true {
+                    let more = disagreeing.keys.filter { reads($0, from: live) }
+                    guard !more.isEmpty else { break }
+                    live.formUnion(more)
+                    for place in more { disagreeing[place] = nil }
+                }
+            }
+            guard !disagreeing.isEmpty else { return }
+            let locations = Set(disagreeing.keys)
+            let starts = disagreeing.keys.filter { !reads($0, from: locations) }
             for place in starts.isEmpty ? Array(disagreeing.keys) : starts {
                 workbook.sheets[place.sheet][place.address] = disagreeing[place]!
                 tables[workbook.sheets[place.sheet].id]?.protectedCells.insert(place.address)
