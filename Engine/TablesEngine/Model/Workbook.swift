@@ -623,10 +623,7 @@ public struct Workbook: Hashable, Sendable {
             for j in sheets[i].conditionalRules.indices {
                 sheets[i].conditionalRules[j].formulas = sheets[i].conditionalRules[j].formulas.map(rename)
             }
-            for j in sheets[i].dataValidations.indices {
-                sheets[i].dataValidations[j].formula1 = sheets[i].dataValidations[j].formula1.map(rename)
-                sheets[i].dataValidations[j].formula2 = sheets[i].dataValidations[j].formula2.map(rename)
-            }
+            sheets[i].rewriteRuleReferences(rename)
         }
         for i in definedNames.indices { definedNames[i].formula = rename(definedNames[i].formula) }
         for i in tables.indices {

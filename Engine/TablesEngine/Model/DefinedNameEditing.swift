@@ -198,6 +198,7 @@ extension Workbook {
                 let rewritten = rewrite(formula, from: sheetID)
                 if rewritten != formula { sheets[sheet].cells[address]?.formula = rewritten }
             }
+            sheets[sheet].rewriteRuleReferences { rewrite($0, from: sheetID) }
             for rule in sheets[sheet].conditionalRules.indices {
                 sheets[sheet].conditionalRules[rule].formulas = sheets[sheet].conditionalRules[rule].formulas
                     .map { rewrite($0, from: sheetID) }
@@ -400,5 +401,28 @@ public enum FormulaCompletion {
         guard word.range.upperBound <= characters.count else { return (text, characters.count) }
         characters.replaceSubrange(word.range, with: Array(completion))
         return (String(characters), word.range.lowerBound + completion.count)
+    }
+}
+
+
+extension Worksheet {
+    mutating func rewriteRuleReferences(_ rewrite: (String) -> String) {
+        for index in dataValidations.indices {
+            dataValidations[index].formula1 = dataValidations[index].formula1.map(rewrite)
+            dataValidations[index].formula2 = dataValidations[index].formula2.map(rewrite)
+        }
+        for index in preservedElements.indices where ["conditionalFormatting", "extLst"].contains(preservedElements[index].name) {
+            guard let root = try? XMLLite.parse(Data(preservedElements[index].xml.utf8)) else { continue }
+            var changed = false
+            func visit(_ node: XMLElement) {
+                if ["formula", "f", "formula1", "formula2"].contains(node.name) {
+                    let text = rewrite(node.text)
+                    if text != node.text { node.setText(text); changed = true }
+                }
+                for child in node.children { visit(child) }
+            }
+            visit(root)
+            if changed, let xml = XMLLite.serialize(root) { preservedElements[index].xml = xml }
+        }
     }
 }
