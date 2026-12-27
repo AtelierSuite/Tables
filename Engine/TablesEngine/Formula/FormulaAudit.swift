@@ -57,7 +57,7 @@ extension Worksheet {
         let cell = self[address]
         guard let formula = cell.formula else {
             if case .text(let text) = cell.value, !cell.style.showsCheckbox,
-               text.contains(where: \.isNumber), FormulaValueParser.number(from: text) != nil {
+               text.contains(where: \.isNumber), FormulaValueParser.number(from: text, includingDates: false) != nil {
                 return .numberStoredAsText
             }
             return nil
@@ -121,7 +121,7 @@ extension Worksheet {
         var cell = self[problem.address]
         switch problem.kind {
         case .numberStoredAsText:
-            guard case .text(let text) = cell.value, let number = FormulaValueParser.number(from: text) else { return false }
+            guard case .text(let text) = cell.value, let number = FormulaValueParser.number(from: text, includingDates: false) else { return false }
             cell.style.hasQuotePrefix = false
             cell.value = .number(number)
         case .inconsistentFormula:

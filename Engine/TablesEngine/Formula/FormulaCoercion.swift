@@ -206,7 +206,7 @@ public struct InputConventions: Hashable, Sendable {
 }
 
 public enum FormulaValueParser {
-    public static func number(from raw: String) -> Double? {
+    public static func number(from raw: String, includingDates: Bool = true) -> Double? {
         let text = raw.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return nil }
         if let plain = Double(text), !text.lowercased().hasPrefix("0x"), !text.lowercased().contains("n") {
@@ -214,7 +214,7 @@ public enum FormulaValueParser {
         }
         if let amount = amount(from: text) { return amount }
         if let fraction = fraction(from: text) { return fraction }
-        return dateTime(from: text)
+        return includingDates ? dateTime(from: text) : nil
     }
 
     /// `1,234.5`, `$1,234`, `(12)`, `-$5`, `50%`.
