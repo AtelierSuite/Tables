@@ -171,6 +171,7 @@ public enum ClipboardHTML {
             var tableDepth = 0
             var sawTable = false
             var padding = 0
+            var occupiedUntil: [Int: Int] = [:]
 
             func finishField() {
                 guard var done = field else { return }
@@ -215,6 +216,7 @@ public enum ClipboardHTML {
                     case ("td", false) where tableDepth == 1, ("th", false) where tableDepth == 1:
                         finishField()
                         if row == nil { row = [] }
+                        while let column = row?.count, (occupiedUntil[column] ?? 0) > rows.count { row?.append(Field()) }
                         var started = Field()
                         if tag.name == "th" { started.look.isBold = true }
                         take(tag, into: &started.look, isCell: true)
@@ -222,6 +224,9 @@ public enum ClipboardHTML {
                         pendingSpace = false
                         if let span = tag.attributes["colspan"].flatMap({ Int($0) }), span > 1, span <= 256 {
                             padding = span - 1
+                        }
+                        if let span = tag.attributes["rowspan"].flatMap(Int.init), span > 1, let start = row?.count {
+                            for column in start...(start + padding) { occupiedUntil[column] = rows.count + min(span, 65534) }
                         }
                     case ("td", true) where tableDepth == 1, ("th", true) where tableDepth == 1:
                         finishField()
