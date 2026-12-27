@@ -31,7 +31,7 @@ extension WorkbookViewController {
         alert.informativeText = String(localized: "Hyperlink.Message")
         alert.accessoryView = form
         alert.addButton(withTitle: String(localized: "Common.OK"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: String(localized: "Common.Cancel"))
         if existing != nil { alert.addButton(withTitle: String(localized: "Hyperlink.Remove")) }
         alert.window.initialFirstResponder = target
         alert.beginSheetModal(for: window) { [weak self] response in
