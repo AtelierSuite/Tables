@@ -1691,7 +1691,8 @@ export class WorkbookWindow {
 
   /** Keeps a copy of the open document on this device, so closing the window loses nothing. */
   autosave() {
-    this.pendingDraft = (this.pendingDraft ?? Promise.resolve()).then(() => this.writeAutosave());
+    const write = () => this.writeAutosave();
+    this.pendingDraft = (this.pendingDraft ?? Promise.resolve()).then(write, write);
     return this.pendingDraft;
   }
 
@@ -1713,13 +1714,28 @@ export class WorkbookWindow {
     }
   }
 
-  async save() {
+  save() {
+    return this.queueSave(() => this.saveCurrent());
+  }
+
+  saveAs(format = this.engine.info?.defaultSaveFormat ?? "xlsx") {
+    return this.queueSave(() => this.saveCopy(format));
+  }
+
+  queueSave(write) {
+    const record = this.document;
+    const run = () => this.document === record ? write() : undefined;
+    this.pendingSave = (this.pendingSave ?? Promise.resolve()).then(run, run);
+    return this.pendingSave;
+  }
+
+  async saveCurrent() {
     const record = this.document;
     if (!record) return;
     await this.grid.commitIfEditing();
     const format = this.engine.info?.defaultSaveFormat ?? "xlsx";
     const sameKind = record.handle && record.handle.name.toLowerCase().endsWith(`.${format}`);
-    if (!sameKind) return this.saveAs();
+    if (!sameKind) return this.saveCopy(format);
     try {
       const version = this.engine.state.versions.content;
       const { result, payload } = await this.engine.call("save", { format, keep: true });
@@ -1730,7 +1746,7 @@ export class WorkbookWindow {
     }
   }
 
-  async saveAs(format = this.engine.info?.defaultSaveFormat ?? "xlsx") {
+  async saveCopy(format) {
     const record = this.document;
     if (!record) return;
     await this.grid.commitIfEditing();
@@ -1770,8 +1786,13 @@ export class WorkbookWindow {
     }
   }
 
-  async saved(record, session, version) {
-    await this.pendingDraft;
+  saved(record, session, version) {
+    const finish = () => this.finishSave(record, session, version);
+    this.pendingDraft = (this.pendingDraft ?? Promise.resolve()).then(finish, finish);
+    return this.pendingDraft;
+  }
+
+  async finishSave(record, session, version) {
     if (this.document !== record) return;
     if (this.engine.state.versions.content !== version) return;
     const accepted = await this.engine.call("markSaved", { session, version });
