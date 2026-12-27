@@ -32,7 +32,9 @@ struct MultilineCellEditor: UIViewRepresentable {
         if view.font != font { view.font = font }
         if view.text != text {
             view.text = text
-            view.selectedRange = NSRange(location: view.text.utf16.count, length: 0)
+            let end = view.text.utf16.count
+            let caret = context.transaction[LineBreakCaret.self] ?? end
+            view.selectedRange = NSRange(location: min(caret, end), length: 0)
         }
         if isFocused != view.isFirstResponder {
             DispatchQueue.main.async {
