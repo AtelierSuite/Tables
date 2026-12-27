@@ -1726,6 +1726,7 @@ export class GridView extends EventTarget {
 
   async pointerDown(event) {
     if (event.button !== 0 || this.gesture) return;
+    const press = this.press = {};
     const point = this.localPoint(event);
     let hit = this.hit(point);
     // A finger near the selection's edge means the cell under it.
@@ -1769,9 +1770,9 @@ export class GridView extends EventTarget {
         if (hit.id !== this.metrics.layout.sheet) await this.engine.call("selectSheet", { id: hit.id });
         if (this.canLayOutTables) {
           // Measured on the page, so scrolling while dragging carries the table along.
-          this.drag = { kind: "table", id: hit.id, corner: hit.kind === "tableCorner",
+          if (this.press === press) this.drag = { kind: "table", id: hit.id, corner: hit.kind === "tableCorner",
             origin: { x: point.x + this.scrollX, y: point.y + this.scrollY } };
-          this.scroller.style.cursor = "grabbing";
+          if (this.press === press) this.scroller.style.cursor = "grabbing";
         } else if (hit.kind === "tableCorner") {
           await this.engine.call("selectAll");
         }
@@ -1783,14 +1784,14 @@ export class GridView extends EventTarget {
         await this.commitIfEditing();
         if (hit.id !== this.metrics.layout.sheet) await this.engine.call("selectSheet", { id: hit.id });
         await this.engine.call("select", { row: hit.row, column: hit.column });
-        this.drag = { kind: "cells", last: [hit.row, hit.column], toggles: false };
+        if (this.press === press) this.drag = { kind: "cells", last: [hit.row, hit.column], toggles: false };
         break;
       case "columnEdge":
       case "rowEdge": {
         event.preventDefault();
         const isColumn = hit.kind === "columnEdge";
         const start = isColumn ? this.metrics.x(hit.index) : this.metrics.y(hit.index);
-        this.drag = { kind: "resize", isColumn, index: hit.index, start, origin: isColumn ? point.x : point.y,
+        if (this.press === press) this.drag = { kind: "resize", isColumn, index: hit.index, start, origin: isColumn ? point.x : point.y,
           size: isColumn ? this.metrics.width(hit.index) : this.metrics.height(hit.index) };
         break;
       }
@@ -1800,13 +1801,13 @@ export class GridView extends EventTarget {
         await this.commitIfEditing();
         const isColumn = hit.kind === "columnHeader";
         const anchor = extend && state ? (isColumn ? state.anchor[1] : state.anchor[0]) : hit.index;
-        this.drag = { kind: isColumn ? "columns" : "rows", anchor, last: hit.index };
+        if (this.press === press) this.drag = { kind: isColumn ? "columns" : "rows", anchor, last: hit.index };
         await this.engine.call(isColumn ? "selectColumns" : "selectRows", { from: anchor, to: hit.index });
         break;
       }
       case "fillHandle":
         event.preventDefault();
-        this.drag = { kind: "fill", target: null };
+        if (this.press === press) this.drag = { kind: "fill", target: null };
         break;
       case "chart": {
         event.preventDefault();
@@ -1814,17 +1815,17 @@ export class GridView extends EventTarget {
         this.selectChart(hit.id);
         const chart = this.charts.find((entry) => entry.id === hit.id);
         const held = chart?.object ? (hit.corner ? chart.sizable : chart.movable) : true;
-        if (chart?.frame && held && this.engine.info?.allowsCharts) this.drag = { kind: "chart", id: hit.id, corner: hit.corner, origin: point, frame: [...chart.frame] };
+        if (this.press === press && chart?.frame && held && this.engine.info?.allowsCharts) this.drag = { kind: "chart", id: hit.id, corner: hit.corner, origin: point, frame: [...chart.frame] };
         break;
       }
       case "selectionEdge":
         event.preventDefault();
-        this.drag = { kind: "carry", held: [hit.row, hit.column], source: state.ranges[0], target: null };
+        if (this.press === press) this.drag = { kind: "carry", held: [hit.row, hit.column], source: state.ranges[0], target: null };
         break;
       case "cell": {
         event.preventDefault();
         if (this.editing && this.isPointing && !(hit.row === this.editing.row && hit.column === this.editing.column)) {
-          this.drag = { kind: "point", anchor: [hit.row, hit.column] };
+          if (this.press === press) this.drag = { kind: "point", anchor: [hit.row, hit.column] };
           this.insertReference([hit.row, hit.column, hit.row, hit.column]);
           return;
         }
@@ -1832,13 +1833,13 @@ export class GridView extends EventTarget {
         await this.commitIfEditing();
         const wasActive = state && state.active[0] === hit.row && state.active[1] === hit.column && state.ranges.length === 1
           && state.selection[0] === state.selection[2] && state.selection[1] === state.selection[3];
-        this.drag = { kind: "cells", last: [hit.row, hit.column], toggles: wasActive && state.style.checkbox && !extend && !add };
+        if (this.press === press) this.drag = { kind: "cells", last: [hit.row, hit.column], toggles: wasActive && state.style.checkbox && !extend && !add };
         await this.engine.call("select", { row: hit.row, column: hit.column, extend, add });
         break;
       }
       case "page":
         // Put down where it was picked up, it leaves no table worked on; a finger scrolling the page does not.
-        this.drag = { kind: "page", origin: point };
+        if (this.press === press) this.drag = { kind: "page", origin: point };
         return;
       default:
         await this.commitIfEditing();
@@ -2077,6 +2078,7 @@ export class GridView extends EventTarget {
   }
 
   endDrag() {
+    this.press = null;
     this.drag = null;
     clearInterval(this.scrollTimer);
     this.scrollTimer = null;
