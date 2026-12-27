@@ -415,7 +415,7 @@ public enum FormulaReferenceText {
     public static func a1(_ text: String, evaluator: FormulaEvaluator) -> FormulaReference? {
         guard let node = try? FormulaParser.parse(text) else { return nil }
         switch node {
-        case .reference, .range, .definedName, .binary(":", _, _):
+        case .reference, .range, .definedName, .structured, .binary(":", _, _):
             return evaluator.reference(node)
         default:
             return nil
