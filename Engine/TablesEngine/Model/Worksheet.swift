@@ -837,6 +837,10 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
                 end: CellAddress(row: map(n.end.row), column: n.end.column)
             )
         }
+        let operation = FormulaReferenceShifter.Operation.move(source: range, to: destination)
+        shiftConditionalFormats(operation, axis: .row, scope: ownScope)
+        shiftDataValidations(operation, axis: .row, scope: ownScope)
+        shiftAutoFilter(operation, axis: .row)
         origins?.moveRows(range, to: destination, rowCount: rowCount)
         return true
     }
@@ -869,6 +873,10 @@ public struct Worksheet: Identifiable, Hashable, Sendable {
                 end: CellAddress(row: n.end.row, column: map(n.end.column))
             )
         }
+        let operation = FormulaReferenceShifter.Operation.move(source: range, to: destination)
+        shiftConditionalFormats(operation, axis: .column, scope: ownScope)
+        shiftDataValidations(operation, axis: .column, scope: ownScope)
+        shiftAutoFilter(operation, axis: .column)
         origins?.moveColumns(range, to: destination, columnCount: columnCount)
         return true
     }

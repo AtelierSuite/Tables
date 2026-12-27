@@ -508,7 +508,7 @@ extension Worksheet {
         }
         filter.range = new
         var lostCriterion = false
-        if axis == .column, new.columnRange != old.columnRange {
+        if axis == .column {
             // Criteria follow their columns; one whose column went goes too.
             var columns: [Int: AutoFilter.Criterion] = [:]
             var hiddenButtons: Set<Int> = []
