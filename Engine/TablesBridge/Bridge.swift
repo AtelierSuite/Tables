@@ -77,6 +77,7 @@ final class Bridge {
                     document: try WebDocument(
                         data: (r["parts"] as? [[String: Any]]).map { try package($0, data: payload) } ?? payload,
                         fileName: name, password: r["password"] as? String))
+                if r["draft"] as? Bool == true { session.markChanged(layout: false) }
             } catch WorkbookImport.Failure.passwordNeeded {
                 return ["locked": true, "wrong": false]
             } catch WorkbookImport.Failure.wrongPassword {
@@ -116,7 +117,12 @@ final class Bridge {
             output = try session.document.data(as: format, sheetIndex: session.activeIndex)
             if r["keep"] as? Bool != true { session.markSaved() }
             let base = (session.document.fileName as NSString).deletingPathExtension
-            return ["fileName": "\(base.isEmpty ? "Untitled" : base).\(format.fileExtension)", "format": format.rawValue]
+            return ["fileName": "\(base.isEmpty ? "Untitled" : base).\(format.fileExtension)", "format": format.rawValue,
+                    "version": session.contentVersion, "session": session.id]
+        case "markSaved":
+            guard r["session"] as? String == session.id, r["version"] as? Int == session.contentVersion else { return false }
+            session.markSaved()
+            return true
         case "rename":
             if let name = r["name"] as? String { session.document.fileName = name }
             return info()

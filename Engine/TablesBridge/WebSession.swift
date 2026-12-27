@@ -6,6 +6,7 @@ import TablesEngine
 /// without SwiftUI, calling the same engine functions so editing behaves the
 /// same everywhere. Text being typed lives in the page until it is committed.
 final class WebSession {
+    let id = UUID().uuidString
     enum MoveDirection: String { case up, down, left, right }
     var metricsCache = MetricsCache()
 

@@ -1183,7 +1183,7 @@ public sealed partial class MainWindow : Window
             path = file.Path;
             format = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
         }
-        var result = await engine.Call("save", new JsonObject { ["format"] = format });
+        var result = await engine.Call("save", new JsonObject { ["format"] = format, ["keep"] = true });
         if (!result.Ok || result.Payload == null)
         {
             await ShowMessage(result.Error ?? "");
@@ -1198,6 +1198,12 @@ public sealed partial class MainWindow : Window
             await ShowMessage(error.Message);
             return false;
         }
+        var acknowledgment = await engine.Call("markSaved", new JsonObject
+        {
+            ["session"] = result.Result.GetProperty("session").GetString(),
+            ["version"] = result.Result.GetProperty("version").GetInt32()
+        });
+        if (!acknowledgment.Ok || acknowledgment.Result.ValueKind != JsonValueKind.True) return false;
         documentPath = path;
         NoteRecent(path);
         await engine.Call("rename", new JsonObject { ["name"] = Path.GetFileName(path) });

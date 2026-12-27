@@ -138,6 +138,17 @@ test("saves as XLSX and reopens", () => {
   assert.ok(texts().some((op) => op.t === "43" && op.b), "bold total survives the round trip");
 });
 
+test("keeps recovered and newer edits dirty until their own write succeeds", () => {
+  const { payload } = call("save", { keep: true });
+  call("open", { name: "Draft.xlsx", draft: true }, payload);
+  assert.equal(call("state").state.dirty, true);
+  const first = call("save", { keep: true }).result;
+  call("commit", { row: 10, column: 0, text: "new" });
+  assert.equal(call("markSaved", first).state.dirty, true);
+  const latest = call("save", { keep: true }).result;
+  assert.equal(call("markSaved", latest).state.dirty, false);
+});
+
 test("saves and reads CSV", () => {
   const { payload } = call("save", { format: "csv", keep: true });
   const csv = new TextDecoder().decode(payload);
