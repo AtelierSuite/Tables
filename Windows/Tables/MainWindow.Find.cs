@@ -19,6 +19,9 @@ public sealed partial class MainWindow
     List<JsonElement> findMatches = new();
     int findIndex = -1;
     string findQuery = "";
+    int findVersion = -1;
+    string findSheet = "";
+    bool StaleMatches => findQuery != findBox.Text || findVersion != engine.State?.ContentVersion || findSheet != engine.State?.Sheet;
 
     void BuildFindBar()
     {
@@ -121,6 +124,8 @@ public sealed partial class MainWindow
         var result = await engine.Call("find", FindRequest(), quiet: true);
         if (!result.Ok || query != findBox.Text) return;
         findQuery = query;
+        findVersion = result.State?.ContentVersion ?? -1;
+        findSheet = result.State?.Sheet ?? "";
         findMatches = result.Result.GetProperty("matches").EnumerateArray().ToList();
         if (reset) findIndex = -1;
         findIndex = Math.Min(findIndex, findMatches.Count - 1);
@@ -130,7 +135,7 @@ public sealed partial class MainWindow
 
     async Task Step(int by)
     {
-        if (findQuery != findBox.Text) await Search(true);
+        if (StaleMatches) await Search(true);
         if (findMatches.Count == 0) return;
         if (findIndex < 0 && engine.State is { } state)
         {
@@ -163,7 +168,7 @@ public sealed partial class MainWindow
         }
         else
         {
-            if (findQuery != findBox.Text || findIndex < 0)
+            if (StaleMatches || findIndex < 0)
             {
                 await Step(1);
                 return;
@@ -182,12 +187,14 @@ public sealed partial class MainWindow
             if (skipped > 0) parts.Add(Loc.T(label, skipped));
         }
         var at = findIndex;
+        var previous = at >= 0 && at < findMatches.Count ? findMatches[at].GetRawText() : null;
         await Search(false);
         findCount.Text = string.Join("\n", parts);
         if (!all && findMatches.Count > 0)
         {
-            findIndex = Math.Min(at, findMatches.Count) - 1;
-            await Step(1);
+            var remains = at >= 0 && at < findMatches.Count && findMatches[at].GetRawText() == previous;
+            findIndex = (Math.Max(0, at) + (remains ? 1 : 0)) % findMatches.Count;
+            await Reveal(findMatches[findIndex]);
         }
     }
 }

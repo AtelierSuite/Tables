@@ -1061,6 +1061,7 @@ public sealed partial class MainWindow : Window
 
     async Task NewDocument()
     {
+        findVersion = -1;
         documentPath = null;
         await engine.Call("new", new JsonObject { ["name"] = "Untitled" });
         await RefreshLayout();
@@ -1136,6 +1137,7 @@ public sealed partial class MainWindow : Window
             password = await AskPassword(Path.GetFileName(path), result.Result.GetProperty("wrong").GetBoolean());
             if (password == null) return;
         }
+        findVersion = -1;
         documentPath = parts == null ? path : null;
         if (parts == null) NoteRecent(path);
         await RefreshLayout();
