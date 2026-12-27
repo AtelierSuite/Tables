@@ -380,7 +380,7 @@ public final class VBAFileSystem {
 
     public func readBytes(_ count: Int, from file: OpenFile) -> [UInt8] {
         let available = max(0, min(count, file.bytes.count - file.position))
-        let slice = Array(file.bytes[file.position..<(file.position + available)])
+        let slice = available == 0 ? [] : Array(file.bytes[file.position..<(file.position + available)])
         file.position += available
         if available < count { file.readPastEnd = true }
         return slice
