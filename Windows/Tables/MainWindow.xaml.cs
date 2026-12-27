@@ -61,6 +61,9 @@ public sealed partial class MainWindow : Window
                 if (items.Count == 1 && items[0] is Windows.Storage.StorageFolder folder
                     && folder.Path.EndsWith(".numbers", StringComparison.OrdinalIgnoreCase))
                     await Replacing(() => Open(folder.Path));
+                else if (items.Count == 1 && items[0] is Windows.Storage.StorageFile file &&
+                         FileTypes.Any(type => file.FileType.Equals("." + type.Format, StringComparison.OrdinalIgnoreCase)))
+                    await Replacing(() => Open(file.Path));
             }
             catch (Exception error) { await ShowMessage(error.Message); }
             finally { deferral.Complete(); }
