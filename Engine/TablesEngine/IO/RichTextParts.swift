@@ -59,8 +59,6 @@ public enum RichTextParts {
         return table
     }
 
-    /// The text of an `<si>` or `<is>`, and its runs when any has a font of
-    /// its own. Runs that all take the cell's font are just text.
     private static func decoded(_ text: String) -> String {
         guard text.contains("_x") else { return text }
         let units = Array(text.utf16)
@@ -80,13 +78,24 @@ public enum RichTextParts {
     }
 
     static func escaped(_ text: String) -> String {
-        var literal = text
-        if text.contains("_x") {
-            literal = text.replacingOccurrences(of: "_(?=x[0-9A-Fa-f]{4}_)", with: "_x005F_", options: .regularExpression)
+        let units = Array(text.utf16)
+        var result: [UInt16] = []
+        result.reserveCapacity(units.count)
+        for (i, unit) in units.enumerated() {
+            let literal = unit == 95 && i + 6 < units.count && units[i + 1] == 120 && units[i + 6] == 95
+                && units[(i + 2)..<(i + 6)].allSatisfy { (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }
+            if literal || (unit < 32 && unit != 9 && unit != 10) || unit >= 0xFFFE {
+                let hex = String(unit, radix: 16, uppercase: true)
+                result.append(contentsOf: ("_x" + String(repeating: "0", count: 4 - hex.count) + hex + "_").utf16)
+            } else {
+                result.append(unit)
+            }
         }
-        return XMLLite.escape(literal.replacingOccurrences(of: "\r", with: "_x000D_"))
+        return XMLLite.escape(String(decoding: result, as: UTF16.self))
     }
 
+    /// The text of an `<si>` or `<is>`, and its runs when any has a font of
+    /// its own. Runs that all take the cell's font are just text.
     static func string(in item: XMLElement, colors: ColorSource) -> (text: String, richText: RichText?) {
         if let direct = item.firstChild(named: "t") { return (decoded(direct.text), nil) }
         let elements = item.children(named: "r")
