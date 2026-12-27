@@ -62,6 +62,7 @@ export class GridView extends EventTarget {
     this.zoom = 1;
     this.metrics = null;
     this.tiles = new Map();
+    this.visibleTiles = new Set();
     this.pendingTiles = new Set();
     this.editing = null;
     this.autoComplete = true;
@@ -768,6 +769,7 @@ export class GridView extends EventTarget {
   tile(tx, ty, sheet = null) {
     const key = this.tileKey(tx, ty, sheet ?? this.metrics.layout.sheet);
     const version = this.engine.versions.content * 100000 + this.engine.versions.layout;
+    this.visibleTiles.add(key);
     const cached = this.tiles.get(key);
     const dpr = window.devicePixelRatio || 1;
     const stale = !cached || cached.version !== version
@@ -783,7 +785,10 @@ export class GridView extends EventTarget {
         this.papers.set(id, list.paper ?? null);
         this.tiles.delete(key);
         this.tiles.set(key, { version, zoom, dpr, ...this.rasterize(list, tx, ty, zoom, dpr) });
-        if (this.tiles.size > TILE_LIMIT) this.tiles.delete(this.tiles.keys().next().value);
+        for (const candidate of this.tiles.keys()) {
+          if (this.tiles.size <= Math.max(TILE_LIMIT, this.visibleTiles.size)) break;
+          if (!this.visibleTiles.has(candidate)) this.tiles.delete(candidate);
+        }
         this.requestDraw();
       }, () => this.pendingTiles.delete(key));
     }
@@ -875,6 +880,7 @@ export class GridView extends EventTarget {
   }
 
   draw() {
+    this.visibleTiles.clear();
     const ctx = this.ctx;
     const dpr = window.devicePixelRatio || 1;
     const { width, height } = this.viewport;
