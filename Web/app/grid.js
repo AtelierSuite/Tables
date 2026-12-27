@@ -14,7 +14,7 @@
 import { SheetMetrics, columnName, paneAt, shownIn } from "./metrics.js";
 import { drawChart, drawObject } from "./charts.js";
 import { paint, readPalette, fontFor, familyFor, cssColor } from "./paint.js";
-import { attachContextMenu } from "../design/menus.js";
+import { openMenu } from "../design/menus.js";
 import { FormulaAssist } from "./formula-assist.js";
 
 const TILE = 256;
@@ -153,7 +153,11 @@ export class GridView extends EventTarget {
     this.bindPointer();
     this.bindKeyboard();
     this.bindClipboard();
-    attachContextMenu(this.scroller, (event) => this.contextMenu(event));
+    this.scroller.addEventListener("contextmenu", async (event) => {
+      event.preventDefault();
+      const items = await this.contextMenu(event);
+      if (items) openMenu(items, { x: event.clientX, y: event.clientY }, { placement: "point" });
+    });
 
     const scheme = matchMedia("(prefers-color-scheme: dark)");
     scheme.addEventListener("change", () => this.themeChanged());
@@ -2343,11 +2347,11 @@ export class GridView extends EventTarget {
 
   // MARK: - Context menus
 
-  contextMenu(event) {
+  async contextMenu(event) {
     const hit = this.hit(this.localPoint(event));
     const state = this.engine.state;
     if (["tableName", "tableCorner", "tableEdge", "otherTable"].includes(hit.kind)) {
-      if (hit.id !== this.metrics.layout.sheet) this.engine.call("selectSheet", { id: hit.id });
+      if (hit.id !== this.metrics.layout.sheet) await this.engine.call("selectSheet", { id: hit.id });
       return this.options.contextMenu("table", event, hit);
     }
     if (hit.kind === "chart") {
@@ -2356,13 +2360,13 @@ export class GridView extends EventTarget {
     }
     if (hit.kind === "cell") {
       const inSelection = state?.ranges.some((r) => hit.row >= r[0] && hit.row <= r[2] && hit.column >= r[1] && hit.column <= r[3]);
-      if (!inSelection) this.engine.call("select", { row: hit.row, column: hit.column });
+      if (!inSelection) await this.engine.call("select", { row: hit.row, column: hit.column });
       return this.options.contextMenu("cell", event, hit);
     }
     if (hit.kind === "columnHeader" || hit.kind === "rowHeader") {
       const isColumn = hit.kind === "columnHeader";
       const selected = state?.ranges.some((r) => (isColumn ? hit.index >= r[1] && hit.index <= r[3] : hit.index >= r[0] && hit.index <= r[2]));
-      if (!selected) this.engine.call(isColumn ? "selectColumns" : "selectRows", { from: hit.index, to: hit.index });
+      if (!selected) await this.engine.call(isColumn ? "selectColumns" : "selectRows", { from: hit.index, to: hit.index });
       return this.options.contextMenu(isColumn ? "column" : "row", event, hit);
     }
     return null;
