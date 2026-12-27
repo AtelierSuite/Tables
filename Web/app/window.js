@@ -418,7 +418,7 @@ export class WorkbookWindow {
         },
       },
       fitRow: { label: t("HeaderMenu.Row.FitToContents"), enabled: hasDocument, run: () => this.engine.call("fitRows") },
-      newSheet: { label: t("Mac.Menu.NewSheet"), shortcut: shortcut("N", { shift: true }), enabled: hasDocument, run: () => this.engine.call("addSheet") },
+      newSheet: { label: t("Mac.Menu.NewSheet"), shortcut: shortcut("N", { shift: true }), enabled: hasDocument, run: async () => { await this.grid.commitIfEditing(); await this.engine.call("addSheet"); } },
       newTable: { label: t("Canvas.NewTable"), enabled: hasDocument && info?.allowsArrangingCanvases && !this.engine.layout?.chart, run: () => this.engine.call("addTable") },
       previousSheet: { label: t("Mac.Menu.PreviousSheet"), enabled: hasDocument, run: () => this.stepSheet(-1) },
       nextSheet: { label: t("Mac.Menu.NextSheet"), enabled: hasDocument, run: () => this.stepSheet(1) },
@@ -1183,7 +1183,7 @@ export class WorkbookWindow {
     const sheets = (this.engine.info?.sheets ?? []).filter((sheet) => !sheet.hidden);
     const index = sheets.findIndex((sheet) => sheet.id === this.engine.state?.sheet);
     const next = sheets[(index + direction + sheets.length) % sheets.length];
-    if (next) this.engine.call("selectSheet", { id: next.id });
+    if (next) return this.selectTab(next);
   }
 
   // MARK: - Engine events
