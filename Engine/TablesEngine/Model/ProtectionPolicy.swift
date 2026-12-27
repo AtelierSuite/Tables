@@ -62,6 +62,33 @@ public enum ProtectionPolicy {
         }
     }
 
+    @inline(never)
+    private static func restoreRestrictedHyperlinks(
+        in sheet: inout Worksheet, from previous: Worksheet, allowingLinks: Bool
+    ) -> Bool {
+        guard sheet.hyperlinks != previous.hyperlinks else { return false }
+        guard allowingLinks else {
+            sheet.hyperlinks = previous.hyperlinks
+            return true
+        }
+        var restored = false
+        for address in Set(sheet.hyperlinks.keys).union(previous.hyperlinks.keys) {
+            guard sheet.hyperlinks[address] != previous.hyperlinks[address], previous.isReadOnly(at: address) else { continue }
+            sheet.hyperlinks[address] = previous.hyperlinks[address]
+            restored = true
+        }
+        return restored
+    }
+
+    @inline(never)
+    private static func changesRowVisibility(_ sheet: Worksheet, from previous: Worksheet, filterChanged: Bool) -> Bool {
+        guard filterChanged else { return sheet.hiddenRows != previous.hiddenRows }
+        for row in sheet.hiddenRows.symmetricDifference(previous.hiddenRows) {
+            if !previous.isFilteredRow(row), !sheet.isFilteredRow(row) { return true }
+        }
+        return false
+    }
+
     private static func reconcile(_ sheet: Worksheet, from previous: Worksheet) -> (Worksheet, Violation?) {
         guard let protection = previous.protection else { return (sheet, nil) }
 
@@ -75,6 +102,13 @@ public enum ProtectionPolicy {
                 && (columns <= 0 || protection.allows(.insertColumns))
                 && (columns >= 0 || protection.allows(.deleteColumns))
             return allowed ? (sheet, nil) : (previous, .sheetAction)
+        }
+
+        let filterChanged = sheet.worksheetFilter != previous.worksheetFilter || sheet.tableFilters != previous.tableFilters
+        if filterChanged {
+            guard protection.allows(.autoFilter), sheet.worksheetFilter?.range == previous.worksheetFilter?.range else {
+                return (previous, .sheetAction)
+            }
         }
 
         var result = sheet
@@ -92,25 +126,14 @@ public enum ProtectionPolicy {
             result.columnStyles = previous.columnStyles
             refuse(.sheetAction)
         }
-        let filterChanged = sheet.worksheetFilter != previous.worksheetFilter || sheet.tableFilters != previous.tableFilters
-        if filterChanged, !protection.allows(.autoFilter) || sheet.worksheetFilter?.range != previous.worksheetFilter?.range {
-            return (previous, .sheetAction)
-        }
-        for address in Set(sheet.hyperlinks.keys).union(previous.hyperlinks.keys)
-        where sheet.hyperlinks[address] != previous.hyperlinks[address] {
-            if !protection.allows(.insertHyperlinks) || (previous[address].style.isLocked
-                && !previous.editableRanges.contains(where: { $0.contains(address) })) {
-                result.hyperlinks[address] = previous.hyperlinks[address]
-                refuse(.sheetAction)
-            }
+        if restoreRestrictedHyperlinks(in: &result, from: previous, allowingLinks: protection.allows(.insertHyperlinks)) {
+            refuse(.sheetAction)
         }
         if !protection.allows(.formatRows) {
             // A row whose height follows its text may still grow with it.
             let fitted = sheet.fittedRows.union(previous.fittedRows)
             let set = { (heights: [Int: Double]) in heights.filter { !fitted.contains($0.key) } }
-            let visibilityChanged = sheet.hiddenRows.symmetricDifference(previous.hiddenRows).contains {
-                !filterChanged || (!previous.isFilteredRow($0) && !sheet.isFilteredRow($0))
-            }
+            let visibilityChanged = changesRowVisibility(sheet, from: previous, filterChanged: filterChanged)
             if set(sheet.rowHeights) != set(previous.rowHeights) || visibilityChanged
                 || sheet.rowStyles != previous.rowStyles || sheet.fittedRows != previous.fittedRows {
                 result.rowHeights = previous.rowHeights
