@@ -741,7 +741,8 @@ public enum CellFormatter {
         if pattern.contains("[$-F400]") { pattern = "h:mm:ss AM/PM" }
         let usesEras = pattern.contains("[$-411]") || pattern.lowercased().contains("g")
             || pattern.contains("[$-ja-JP]")
-        let date = date(fromSerial: serial)
+        let instant = date(fromSerial: serial)
+        let date = Date(timeIntervalSinceReferenceDate: (instant.timeIntervalSinceReferenceDate * 1000).rounded() / 1000)
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
         let parts = calendar.dateComponents(
@@ -805,6 +806,17 @@ public enum CellFormatter {
                 }
                 previousWasHour = false
                 index += run
+                continue
+            }
+            if lower == "a", matches(characters, at: index, "a/p") {
+                result += (parts.hour ?? 0) < 12 ? "A" : "P"
+                index += 3
+                continue
+            }
+            if lower == "a", matches(characters, at: index, "aaa") {
+                let long = matches(characters, at: index, "aaaa")
+                result += ["日", "月", "火", "水", "木", "金", "土"][(parts.weekday ?? 1) - 1] + (long ? "曜日" : "")
+                index += long ? 4 : 3
                 continue
             }
             if lower == "a", matches(characters, at: index, "am/pm") {
