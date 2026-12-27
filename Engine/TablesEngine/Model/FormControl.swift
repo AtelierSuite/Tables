@@ -126,7 +126,7 @@ extension FormControl {
     public func selection(in workbook: Workbook) -> Int {
         guard linkedCell != nil else { return selection }
         guard let number = linkedValue(in: workbook)?.numericValue, number >= 1 else { return 0 }
-        return Int(number)
+        return Int(exactly: number.rounded(.towardZero)) ?? 0
     }
 
     /// The entries a drop-down offers, as their cells display them.
@@ -175,7 +175,7 @@ extension Worksheet {
         }
         guard let sheet = workbook[link.sheetID],
               let number = sheet[link.range.normalized.start].value.numericValue else { return false }
-        return group.firstIndex(of: index).map { $0 + 1 } == Int(number)
+        return group.firstIndex(of: index).map { $0 + 1 } == Int(exactly: number.rounded(.towardZero))
     }
 }
 
