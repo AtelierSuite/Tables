@@ -1055,18 +1055,9 @@ public final class VBAInterpreter {
     private func callName(_ name: String, _ argumentExpressions: [VBAArgument], _ frame: Frame) throws -> VBAValue {
         let key = name.lowercased()
 
-        // A variable, unless it is a scalar being called with arguments —
-        // a function's return value shadows the function, but a recursive
-        // call still names the function.
-        if let variable = existingVariable(name, frame) {
-            let isScalar: Bool
-            switch variable.value {
-            case .array, .object, .nothing: isScalar = false
-            default: isScalar = true
-            }
-            if argumentExpressions.isEmpty || !isScalar || frame.procedure.name.lowercased() != key {
-                return try apply(variable.value, evaluateArguments(argumentExpressions, frame))
-            }
+        if let variable = existingVariable(name, frame),
+           argumentExpressions.isEmpty || frame.procedure.name.lowercased() != key {
+            return try apply(variable.value, evaluateArguments(argumentExpressions, frame))
         }
         if let value = constant(name, frame) { return value }
 
