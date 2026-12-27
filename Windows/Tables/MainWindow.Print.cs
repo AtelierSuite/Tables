@@ -34,6 +34,27 @@ public sealed partial class MainWindow
     Task<PrintJob?>? printJob;
     bool printsLandscape;
     readonly OpPainter printPainter = new();
+    readonly Dictionary<string, CanvasBitmap> printImages = new();
+
+    async Task LoadPrintImages()
+    {
+        foreach (var bitmap in printImages.Values) bitmap.Dispose();
+        printImages.Clear();
+        var drawings = await engine.Call("charts", quiet: true);
+        if (!drawings.Ok) return;
+        foreach (var item in drawings.Result.GetProperty("objects").EnumerateArray())
+        {
+            if (!item.TryGetProperty("picture", out _)) continue;
+            var id = item.GetProperty("id").GetString()!;
+            var result = await engine.Call("objectImage", new JsonObject { ["object"] = id }, quiet: true);
+            if (!result.Ok) continue;
+            var bytes = Convert.FromBase64String(result.Result.GetProperty("data").GetString()!);
+            using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            await stream.WriteAsync(bytes.AsBuffer());
+            stream.Seek(0);
+            printImages[id] = await CanvasBitmap.LoadAsync(CanvasDevice.GetSharedDevice(), stream);
+        }
+    }
 
     async Task Print()
     {
@@ -57,6 +78,7 @@ public sealed partial class MainWindow
         printsLandscape = Flag(setup.Result, "landscape");
         try
         {
+            await LoadPrintImages();
             await PrintManagerInterop.ShowPrintUIForWindowAsync(hwnd);
         }
         catch (Exception error)
@@ -142,6 +164,31 @@ public sealed partial class MainWindow
                 using var layer = ds.CreateLayer(1, new Rect(left, top, Value("w") * k, Value("h") * k));
                 ds.Transform = Matrix3x2.CreateTranslation(-Value("x"), -Value("y")) * Matrix3x2.CreateScale(k) * Matrix3x2.CreateTranslation(left, top);
                 printPainter.Paint(ds, ops, Colors.White, palette);
+                foreach (var item in layout.GetProperty("drawings").EnumerateArray())
+                {
+                    if (item.TryGetProperty("picture", out var picture))
+                    {
+                        if (!printImages.TryGetValue(item.GetProperty("id").GetString()!, out var image)) continue;
+                        var frame = item.GetProperty("frame");
+                        var bounds = new Rect(frame[0].GetDouble(), frame[1].GetDouble(), frame[2].GetDouble(), frame[3].GetDouble());
+                        var crop = picture.GetProperty("crop");
+                        var size = image.Size;
+                        var source = new Rect(size.Width * crop[0].GetDouble(), size.Height * crop[1].GetDouble(),
+                            Math.Max(1, size.Width * (1 - crop[0].GetDouble() - crop[2].GetDouble())),
+                            Math.Max(1, size.Height * (1 - crop[1].GetDouble() - crop[3].GetDouble())));
+                        var transform = ds.Transform;
+                        var angle = (float)item.GetProperty("rotation").GetDouble();
+                        var center = new Vector2((float)(bounds.X + bounds.Width / 2), (float)(bounds.Y + bounds.Height / 2));
+                        ds.Transform = Matrix3x2.CreateRotation(angle * MathF.PI / 180, center) * transform;
+                        ds.DrawImage(image, bounds, source);
+                        ds.Transform = transform;
+                    }
+                    else if (item.TryGetProperty("kind", out _) && LineChart.Supports(item))
+                    {
+                        var chart = new LineChart(item);
+                        chart.Draw(ds, chart.Frame ?? new Rect(Value("x"), Value("y"), Value("w"), Value("h")), 1);
+                    }
+                }
             }
             ds.Transform = Matrix3x2.Identity;
             var x = (float)(layout.GetProperty("contentX").GetDouble() * PointsToDips);
