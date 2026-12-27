@@ -201,6 +201,7 @@ final class WorkbookViewController: NSViewController {
     /// Brings every part of the window up to date with the document.
     func refresh() {
         guard let document, isViewLoaded else { return }
+        macrosWindow?.refreshProject()
         let sheet = document.activeSheet
         let isChartSheet = sheet.isChartSheet
         scrollView.isHidden = isChartSheet
