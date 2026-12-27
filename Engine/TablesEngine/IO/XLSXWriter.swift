@@ -997,7 +997,7 @@ public enum XLSXWriter {
                 if let richText = richTexts[index] {
                     xml += "<si>\(RichTextParts.xml(for: richText))\(phonetics[index] ?? "")</si>"
                 } else {
-                    xml += "<si><t xml:space=\"preserve\">\(XMLLite.escape(text))</t>\(phonetics[index] ?? "")</si>"
+                    xml += "<si><t xml:space=\"preserve\">\(RichTextParts.escaped(text))</t>\(phonetics[index] ?? "")</si>"
                 }
             }
             xml += "</sst>"
