@@ -34,6 +34,10 @@ struct OutlineGutterView: View {
         guard length > 0 else { return nil }
         let start = (isRows ? metrics.y(ofRow: line) : metrics.x(ofColumn: line))
             - (line < frozenCount ? 0 : scrollOffset)
+        if line >= frozenCount, frozenCount > 0 {
+            let edge = isRows ? metrics.y(ofRow: frozenCount) : metrics.x(ofColumn: frozenCount)
+            guard start >= edge else { return nil }
+        }
         return start...(start + length)
     }
 
