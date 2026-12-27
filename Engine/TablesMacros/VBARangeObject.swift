@@ -1054,13 +1054,13 @@ public final class VBABordersObject: VBAObject {
         case "", "item":
             return .object(VBABordersObject(range: range, edges: [try interpreter.letValue(arguments.required(0)).asInteger()]))
         case "linestyle":
-            return try range.style { $0.borderSides.isEmpty ? .integer(-4142) : .integer(1) }
+            return .integer(try border() == nil ? -4142 : 1)
         case "weight":
             return .integer(2)
         case "color":
-            return try range.style { .integer(VBAExcelHost.colorValue($0.borderSides.values.first?.colorHex) ?? 0) }
+            return .integer(VBAExcelHost.colorValue(try border()?.colorHex) ?? 0)
         case "colorindex":
-            return try range.style { $0.borderSides.isEmpty ? .integer(-4142) : .integer(-4105) }
+            return .integer(try border() == nil ? -4142 : -4105)
         case "count":
             return .integer(edges.count)
         default:
@@ -1124,6 +1124,19 @@ public final class VBABordersObject: VBAObject {
     /// Which sides of the cell at `address` an Excel border index paints:
     /// the outline indices touch only the cells along that edge, the inside
     /// ones every boundary between cells.
+    private func border() throws -> BorderSide? {
+        let sheet = try range.host.sheet(range.sheetID)
+        let box = range.range.normalized
+        for edge in edges {
+            let address = CellAddress(row: edge == 9 ? box.end.row : box.start.row,
+                                      column: edge == 10 ? box.end.column : box.start.column)
+            for side in Self.sides(for: edge, at: address, in: box) {
+                if let border = sheet[address].style.borderSides[side] { return border }
+            }
+        }
+        return nil
+    }
+
     private static func sides(for edge: Int, at address: CellAddress, in outline: CellRange) -> [BorderEdge] {
         switch edge {
         case 7: return address.column == outline.start.column ? [.leading] : []
