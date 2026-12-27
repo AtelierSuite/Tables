@@ -230,19 +230,19 @@ public sealed partial class MainWindow
                 {
                     if (item.TryGetProperty("picture", out var picture))
                     {
-                        if (!printImages.TryGetValue(item.GetProperty("id").GetString()!, out var image)) continue;
+                        if (!printImages.TryGetValue(item.GetProperty("id").GetString()!, out var pictureBitmap)) continue;
                         var frame = item.GetProperty("frame");
                         var bounds = new Rect(frame[0].GetDouble(), frame[1].GetDouble(), frame[2].GetDouble(), frame[3].GetDouble());
                         var crop = picture.GetProperty("crop");
-                        var size = image.Size;
-                        var source = new Rect(size.Width * crop[0].GetDouble(), size.Height * crop[1].GetDouble(),
-                            Math.Max(1, size.Width * (1 - crop[0].GetDouble() - crop[2].GetDouble())),
-                            Math.Max(1, size.Height * (1 - crop[1].GetDouble() - crop[3].GetDouble())));
+                        var pictureSize = pictureBitmap.Size;
+                        var source = new Rect(pictureSize.Width * crop[0].GetDouble(), pictureSize.Height * crop[1].GetDouble(),
+                            Math.Max(1, pictureSize.Width * (1 - crop[0].GetDouble() - crop[2].GetDouble())),
+                            Math.Max(1, pictureSize.Height * (1 - crop[1].GetDouble() - crop[3].GetDouble())));
                         var transform = ds.Transform;
                         var angle = (float)item.GetProperty("rotation").GetDouble();
                         var center = new Vector2((float)(bounds.X + bounds.Width / 2), (float)(bounds.Y + bounds.Height / 2));
                         ds.Transform = Matrix3x2.CreateRotation(angle * MathF.PI / 180, center) * transform;
-                        ds.DrawImage(image, bounds, source);
+                        ds.DrawImage(pictureBitmap, bounds, source);
                         ds.Transform = transform;
                     }
                     else if (item.TryGetProperty("shape", out var shape)) PrintShape(ds, item, shape);
