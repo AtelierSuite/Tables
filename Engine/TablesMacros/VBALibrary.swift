@@ -755,9 +755,11 @@ public enum VBALibrary {
             let start = first.rounded(.down) - Double((a.weekday! - 1))
             let end = second.rounded(.down) - Double((b.weekday! - 1))
             return Int((end - start) / 7)
-        case "h": return Int(((second - first) * 24).rounded(.towardZero))
-        case "n": return Int(((second - first) * 1440).rounded(.towardZero))
-        case "s": return Int(((second - first) * 86_400).rounded())
+        case "h", "n", "s":
+            let unit = interval.lowercased() == "h" ? 3600.0 : interval.lowercased() == "n" ? 60.0 : 1.0
+            func boundary(_ serial: Double) -> Double { ((serial * 86_400).rounded() / unit).rounded(.down) }
+            guard let count = Int(exactly: boundary(second) - boundary(first)) else { throw VBAError.overflow }
+            return count
         default: throw VBAError.invalidCall
         }
     }
