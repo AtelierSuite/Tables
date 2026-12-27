@@ -1017,7 +1017,7 @@ public sealed partial class MainWindow : Window
     /// Whether the document can go: it has no changes, they were saved, or the user chose to lose them.
     async Task<bool> ConfirmDiscard()
     {
-        if (prompting) return false;
+        if (prompting || saving) return false;
         if (grid.IsEditing) grid.CommitEditing(null);
         await engine.Call("state");
         if (engine.State?.Dirty != true) return true;
@@ -1169,7 +1169,21 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    bool saving;
+
     async Task<bool> Save(bool choose)
+    {
+        if (saving) return false;
+        saving = true;
+        try
+        {
+            if (grid.IsEditing) grid.CommitEditing(null);
+            return await WriteWorkbook(choose);
+        }
+        finally { saving = false; }
+    }
+
+    async Task<bool> WriteWorkbook(bool choose)
     {
         if (info.ValueKind != JsonValueKind.Object) return false;
         var format = info.GetProperty("defaultSaveFormat").GetString() ?? "xlsx";
@@ -1197,7 +1211,15 @@ public sealed partial class MainWindow : Window
         }
         try
         {
-            await File.WriteAllBytesAsync(path, result.Payload);
+            var staging = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
+            try
+            {
+                await using (var stream = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    await stream.WriteAsync(result.Payload);
+                if (File.Exists(path)) File.Replace(staging, path, null);
+                else File.Move(staging, path);
+            }
+            finally { File.Delete(staging); }
         }
         catch (Exception error)
         {
