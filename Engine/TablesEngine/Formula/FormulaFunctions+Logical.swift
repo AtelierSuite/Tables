@@ -15,6 +15,7 @@ extension FormulaFunctions {
             .boolean(try FormulaLogic.truths(call).filter { $0 }.count % 2 == 1)
         },
         "IF": FunctionSpec(1...3, reference: { call throws(CellError) in
+            guard !call.value(0).isArray else { throw .valueError }
             let condition = try call.boolean(0)
             guard let reference = call.reference(condition ? 1 : 2) else { throw .valueError }
             return reference

@@ -26,6 +26,13 @@ func evaluate(_ formula: String, with entries: [String: String] = [:]) -> CellVa
 
 @Suite("Excel's argument rules")
 struct ArgumentRuleTests {
+    @Test func nestedArrayReferences() {
+        let cells = ["A1": "1", "A2": "-1", "A3": "-1", "B1": "10", "B2": "20", "B3": "30"]
+        #expect(evaluate("=SUM(IF(A1:A3>0,B1:B3))", with: cells) == .number(10))
+        #expect(evaluate("=SUM(INDEX(B1:B3,{1,2,3}))", with: cells) == .number(60))
+        #expect(evaluate("=2^3^2") == .number(64))
+    }
+
     @Test func originalTextOffsets() {
         #expect(evaluate(#"=TEXTAFTER("İzmir-TR","-",1,1)"#) == .text("TR"))
         #expect(evaluate(#"=TEXTBEFORE("İzmir-","-",1,1)"#) == .text("İzmir"))
