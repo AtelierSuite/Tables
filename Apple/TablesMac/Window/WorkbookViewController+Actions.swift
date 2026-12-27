@@ -654,6 +654,7 @@ extension WorkbookViewController: NSMenuItemValidation, NSToolbarItemValidation 
     /// or says why it can't and changes nothing.
     @objc func refreshPivotTables(_ sender: Any?) {
         guard let document, let window = view.window else { return }
+        if document.state.editingAddress != nil { grid.commitEditing(then: nil) }
         var refreshed = document.workbook
         do {
             try refreshed.refreshAllPivotTables()
