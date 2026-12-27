@@ -144,8 +144,7 @@ public struct FormulaParser: Sendable {
         while case .op(let symbol)? = current,
               let precedence = Self.precedences[symbol], precedence >= minimumPrecedence {
             index += 1
-            // `^` is right-associative; everything else is left-associative.
-            let nextMinimum = symbol == "^" ? precedence : precedence + 1
+            let nextMinimum = precedence + 1
             let right = try parseExpression(minimumPrecedence: nextMinimum)
             left = FormulaSyntax(node: .binary(symbol, left.node, right.node), range: span(from: first),
                                  children: [left, right])
