@@ -49,6 +49,13 @@ struct ZipArchiveTests {
 
 @Suite("XLSX round trip")
 struct XLSXTests {
+    @Test func tabColor() throws {
+        var sheet = Worksheet(name: "Color")
+        sheet.tabColorHex = "FF335577"
+        let bytes = try XLSXWriter.data(from: Workbook(sheets: [sheet]))
+        #expect(try XLSXReader.workbook(from: bytes).sheets[0].tabColorHex == "FF335577")
+    }
+
     private func sampleWorkbook() -> Workbook {
         var first = Worksheet(name: "Numbers")
         first.rowCount = 24

@@ -105,6 +105,8 @@ public enum XLSXReader {
             sheet.isVeryHidden = isVeryHidden
             sheet.fileSheetID = element.attribute("sheetId").flatMap(Int.init)
             if sheet.kind == .worksheet {
+                sheet.tabColorHex = ThemeColorPalette.resolvedARGB(
+                    from: sheetXML.firstChild(named: "sheetPr")?.firstChild(named: "tabColor"), theme: theme)
                 sheet.codeName = sheetXML.firstChild(named: "sheetPr")?.attribute("codeName")
                 let fits = sheetXML.firstChild(named: "sheetPr")?.firstChild(named: "pageSetUpPr")?.attribute("fitToPage")
                 sheet.printsFittedToPages = fits == "1" || fits == "true"
