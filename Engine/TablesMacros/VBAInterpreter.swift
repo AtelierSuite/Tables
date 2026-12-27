@@ -472,7 +472,7 @@ public final class VBAInterpreter {
             for declaration in declarations {
                 let key = declaration.name.lowercased()
                 guard isStatic || frame.procedure.isStatic else {
-                    frame.locals[key] = try makeVariable(declaration, frame)
+                    if frame.locals[key] == nil { frame.locals[key] = try makeVariable(declaration, frame) }
                     continue
                 }
                 // A static variable is made once and outlives the call.
