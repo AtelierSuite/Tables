@@ -76,19 +76,19 @@ extension FormulaFunctions {
             let t = try call.number(0)
             let df = try call.number(1).rounded(.towardZero)
             guard t >= 0, df >= 1 else { throw .numberError }
-            return .number(2 * (1 - D.studentCDF(t, df)))
+            return .number(2 * (D.studentCDF(-t, df)))
         }
         table["T.DIST.RT"] = FunctionSpec(2...2) { call throws(CellError) in
             let df = try call.number(1).rounded(.towardZero)
             guard df >= 1 else { throw .numberError }
-            return .number(1 - D.studentCDF(try call.number(0), df))
+            return .number(D.studentCDF(-(try call.number(0)), df))
         }
         table["TDIST"] = FunctionSpec(3...3) { call throws(CellError) in
             let t = try call.number(0)
             let df = try call.number(1).rounded(.towardZero)
             let tails = try call.integer(2)
             guard t >= 0, df >= 1, tails == 1 || tails == 2 else { throw .numberError }
-            return .number(Double(tails) * (1 - D.studentCDF(t, df)))
+            return .number(Double(tails) * (D.studentCDF(-t, df)))
         }
         table["T.INV"] = FunctionSpec(2...2) { call throws(CellError) in
             let p = try call.number(0)
@@ -490,7 +490,7 @@ extension FormulaDistributions {
                 df = (s1 + s2) * (s1 + s2) / (s1 * s1 / (n1 - 1) + s2 * s2 / (n2 - 1))
             }
         }
-        let tail = 1 - studentCDF(abs(statistic), df)
+        let tail = studentCDF(-abs(statistic), df)
         return .number(Double(tails) * tail)
     }
 }
