@@ -34,6 +34,17 @@ extension Bridge {
         case "setFilter":
             guard let column = r["column"] as? Int else { break }
             var criterion = criterion(from: r)
+            if case .values(var chosen, let blanks, _)? = criterion {
+                let sheet = session.activeSheet
+                let values = sheet.filterValues(forColumn: column, at: session.selectedAddress).values
+                let remaining = values.dropFirst(2000)
+                if case .values(let existing, _, _)? = sheet.filterCriterion(forColumn: column, at: session.selectedAddress) {
+                    chosen.formUnion(remaining.filter { existing.contains($0) })
+                } else {
+                    chosen.formUnion(remaining)
+                }
+                criterion = .values(chosen, includesBlanks: blanks)
+            }
             if let second = r["second"] as? [String: Any] {
                 guard case .conditions(let left, nil, _) = criterion,
                       case .conditions(let right, nil, _) = self.criterion(from: second),
