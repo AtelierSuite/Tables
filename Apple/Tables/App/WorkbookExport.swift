@@ -18,7 +18,7 @@ struct WorkbookExport: Transferable, Sendable {
         // would leave them behind.
         FileRepresentation(exportedContentType: .macroEnabledWorkbook) { export in
             SentTransferredFile(try export.write(extension: "xlsm") {
-                try XLSXWriter.data(from: export.workbook, macroEnabled: true, password: export.password)
+                try export.excelData(macroEnabled: true)
             })
         }
         .suggestedFileName { $0.name + ".xlsm" }
@@ -26,7 +26,7 @@ struct WorkbookExport: Transferable, Sendable {
 
         FileRepresentation(exportedContentType: .openXMLWorkbook) { export in
             SentTransferredFile(try export.write(extension: "xlsx") {
-                try XLSXWriter.data(from: export.workbook, password: export.password)
+                try export.excelData(macroEnabled: false)
             })
         }
         .suggestedFileName { $0.name + ".xlsx" }
@@ -61,6 +61,10 @@ struct WorkbookExport: Transferable, Sendable {
             }
             .suggestedFileName { $0.export.name + ".numbers" }
         }
+    }
+
+    func excelData(macroEnabled: Bool) throws -> Data {
+        try WorkbookImport.data(from: workbook, macroEnabled: macroEnabled, password: password)
     }
 
     var exportSheet: Worksheet { workbook.sheet(at: sheetIndex) }

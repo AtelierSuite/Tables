@@ -301,6 +301,15 @@ struct WorkbookAutomationTests {
         #expect(throws: WorkbookAutomation.Failure.lastSheet) { try WorkbookAutomation.deleteSheet(0, in: &workbook) }
     }
 
+    @Test func protectedSharing() throws {
+        let export = WorkbookExport(workbook: try sample(), name: "Sample", password: "sample")
+        for macroEnabled in [true, false] {
+            let bytes = try export.excelData(macroEnabled: macroEnabled)
+            #expect(throws: WorkbookImport.Failure.passwordNeeded) { try WorkbookImport.open(bytes) }
+            #expect(try WorkbookImport.open(bytes, password: "sample").workbook.sheets.first?.name == "Sales")
+        }
+    }
+
     @Test("Workbooks read from and write to Excel and delimited text")
     func files() throws {
         let workbook = try sample()
