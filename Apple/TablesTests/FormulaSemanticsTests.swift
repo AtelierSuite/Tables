@@ -30,6 +30,8 @@ struct ArgumentRuleTests {
         let cells = ["A1": "1", "A2": "-1", "A3": "-1", "B1": "10", "B2": "20", "B3": "30"]
         #expect(evaluate("=SUM(IF(A1:A3>0,B1:B3))", with: cells) == .number(10))
         #expect(evaluate("=SUM(INDEX(B1:B3,{1,2,3}))", with: cells) == .number(60))
+        let local = "LET(f,LAMBDA(x,x*2),f(3))"
+        #expect(FormulaDialect.fromFile(FormulaDialect.toFile(local)) == local)
         #expect(evaluate("=2^3^2") == .number(64))
     }
 

@@ -74,7 +74,7 @@ public enum FormulaDialect {
             // keeps them, so it goes back to the file exactly as it came.
             let word = leadingWord(in: characters, at: syntax.range.lowerBound)
             let name = FormulaParser.strippingFilePrefixes(word).uppercased()
-            if word.count != name.count, FormulaFunctions.isKnown(name) {
+            if word.count != name.count, FormulaFunctions.isKnown(name) || word.lowercased().hasPrefix("_xlpm.") {
                 edits.append(Edit(range: syntax.range.lowerBound..<(syntax.range.lowerBound + word.count - name.count),
                                   replacement: ""))
             }
