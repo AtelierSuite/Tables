@@ -217,7 +217,27 @@ struct WorkbookView: View {
             if let address = UserDefaults.standard.string(forKey: "ScreenshotCell").flatMap(CellAddress.init(a1:)) {
                 state.select(address, in: activeSheet)
             }
-            state.presentedPanel = UserDefaults.standard.string(forKey: "ScreenshotPanel").flatMap(EditorPanel.init)
+            let panel = UserDefaults.standard.string(forKey: "ScreenshotPanel").flatMap(EditorPanel.init)
+            if panel == .chart, activeSheet.charts.isEmpty {
+                state.select(CellAddress(row: 5, column: 4), extending: true, in: activeSheet)
+                state.insertChart(.column, in: &document.workbook)
+                if let id = activeSheet.charts.last?.id {
+                    state.updateSelectedChart(in: &document.workbook) { chart in
+                        if chart.series.count > 1 { chart.series.removeFirst() }
+                    }
+                    let width: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 590 : 300
+                    state.moveChart(id, to: CGRect(x: 32, y: 94, width: width, height: width * 0.56), in: &document.workbook)
+                    state.selectChart(id)
+                }
+            }
+            if panel == .filter {
+                if activeSheet.filter(at: state.selectedAddress) == nil {
+                    state.toggleAutoFilter(in: &document.workbook)
+                }
+                state.showFilter(forColumn: 1, in: document.workbook)
+            } else {
+                state.presentedPanel = panel
+            }
             #endif
             attachHistory()
         }

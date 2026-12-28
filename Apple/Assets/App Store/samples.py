@@ -414,7 +414,7 @@ def plan_ipad():
 def grades_iphone():
     wb = Workbook()
     ws = wb.active
-    ws.sheet_view.zoomScale = 86
+    ws.sheet_view.zoomScale = 112 if DEVICE == "Mac" else 86
     ws.title = t("Mock Exams", "模擬試験")
     cols = [t("Student", "生徒"), t("Test 1", "第1回"), t("Test 2", "第2回"), t("Test 3", "第3回"),
             t("Final", "本試験"), t("Avg", "平均"), t("Grade", "評価")]
@@ -590,10 +590,13 @@ if DEVICE == "iPhone":
     budget_iphone()
     grades_iphone()
     plan_iphone()
+    clubs_ipad()
 else:
     budget_ipad()
     clubs_ipad()
     plan_ipad()
     grades_ipad()
+    if DEVICE == "Mac":
+        grades_iphone()
 csvs()
 print(OUT)

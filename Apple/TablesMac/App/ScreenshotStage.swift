@@ -108,6 +108,34 @@ enum ScreenshotStage {
                 controller.hasAllowedMacros = true
                 controller.runMacro(MacroCatalog.Macro(module: module.name, procedure: "Tally"))
             }
+        #if ATELIER_SCREENSHOTS
+        case "04-grades":
+            state.select(CellAddress(row: 0, column: 0), in: sheet())
+            state.select(CellAddress(row: 10, column: 4), extending: true, in: sheet())
+            document.edit { state.insertChart(.line, in: &$0) }
+            if let id = sheet().charts.last?.id {
+                document.edit { workbook in
+                    state.selectChart(id)
+                    state.updateSelectedChart(in: &workbook) { chart in
+                        chart.title = ChartTitle(text: text("Mock exams and finals", "模擬試験と本試験の成績"))
+                    }
+                    state.moveChart(id, to: CGRect(x: 520, y: 22, width: 640, height: 376), in: &workbook)
+                }
+            }
+            state.select(CellAddress(row: 3, column: 6), in: sheet())
+        case "05-format":
+            state.select(CellAddress(row: 7, column: 5), in: sheet())
+            state.select(CellAddress(row: 15, column: 5), extending: true, in: sheet())
+        case "06-sort":
+            state.select(CellAddress(row: 5, column: 6), in: sheet())
+            panel = .sort
+        case "07-lessons":
+            state.select(CellAddress(row: 1, column: 11), in: sheet())
+            state.select(CellAddress(row: 11, column: 11), extending: true, in: sheet())
+        case "08-formulas":
+            state.select(CellAddress(row: 7, column: 2), in: sheet())
+            controller.toggleFormulas(nil)
+        #endif
         default:
             break
         }

@@ -251,7 +251,7 @@ def main():
     root = Path(os.environ.get("SCREENSHOT_ROOT", base))
     ids = [row.split("\t")[1] for row in output([base / "compose.swift", "--list", "Mac"]).splitlines()]
     only = set(filter(None, os.getenv("ONLY", "").split(",")))
-    if not 3 <= len(ids) <= 10 or set(ids) != set(SCENES) or not only.issubset(SCENES):
+    if len(ids) != 8 or set(ids) != set(SCENES) or not only.issubset(SCENES):
         raise ValueError("Mac staging does not match compose.swift")
     with MacSession(APP, args.build) as session:
         for lang in args.languages or ["en", "ja"]:
@@ -273,16 +273,21 @@ def main():
 
 APP = "Tables"
 def workbook(stage, en, ja):
-    return lambda text, folder: (["-AtelierWaitForStage", "YES", "-ScreenshotStage", stage], folder + "/" + text(en, ja) + ".xlsx",
-                                 "sheet" if stage == "03-macros" else "main")
+    return lambda text, folder: (["-AtelierWaitForStage", "YES", "-ScreenshotStage", stage,
+                                  "-ShowsInspector", "YES" if stage == "05-format" else "NO"], folder + "/" + text(en, ja) + ".xlsx",
+                                 "sheet" if stage in ("03-macros", "06-sort") else "main")
 
 
 SCENES = {
     "01-budget": workbook("01-budget", "Abydos Budget", "アビドス予算"),
     "02-charts": workbook("02-charts", "Club Budgets", "部活予算"),
-    "03-macros": workbook("03-macros", "Festival Plan", "合同祭計画")
+    "03-macros": workbook("03-macros", "Festival Plan", "合同祭計画"),
+    "04-grades": workbook("04-grades", "Make-up Work Club", "補習授業部"),
+    "05-format": workbook("05-format", "Festival Plan", "合同祭計画"),
+    "06-sort": workbook("06-sort", "Club Budgets", "部活予算"),
+    "07-lessons": workbook("07-lessons", "Supplementary Lessons", "補習授業"),
+    "08-formulas": workbook("08-formulas", "Abydos Budget", "アビドス予算")
 }
-
 
 
 if __name__ == "__main__":
