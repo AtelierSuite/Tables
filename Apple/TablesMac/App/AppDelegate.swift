@@ -18,6 +18,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG && ATELIER_SCREENSHOTS && os(macOS)
+        ScreenshotWindow.listen()
+        #endif
+        #if !(DEBUG && ATELIER_SCREENSHOTS)
         MCPServerManager.shared.startIfEnabled()
         // A plain launch should begin with the standard document picker.
         // Defer until AppKit has finished restoring or opening launch items.
@@ -25,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, NSApp.orderedDocuments.isEmpty, !WorkbookDocument.isAskingForPassword else { return }
             DocumentController.shared.openDocument(self)
         }
+        #endif
         #if DEBUG
         if let stage = ScreenshotStage.requested {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { ScreenshotStage.stage(stage) }

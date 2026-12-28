@@ -161,19 +161,20 @@ def save(wb, name):
 
 EXPENSES = [
     ("Loan repayment", "借金返済", 788000, 0), ("Loan interest", "利息", 96000, 0),
-    ("Ammunition", "弾薬", 42000, 0.3), ("Water & power", "水道光熱費", 18000, 0.15),
+    ("Club supplies", "部活の備品", 42000, 0.3), ("Water & power", "水道光熱費", 18000, 0.15),
     ("Ramen", "ラーメン", 9000, 0.4), ("Bicycle parts", "自転車パーツ", 6000, 0.5),
     ("Sand removal", "砂の除去", 15000, 0.2), ("School repairs", "校舎修繕", 30000, 0.6),
     ("Uniforms", "制服", 8000, 0.9), ("Snacks", "おやつ", 3000, 0.4),
     ("Medicine", "医薬品", 5000, 0.4), ("Fuel", "燃料", 7000, 0.2),
-    ("Club supplies", "部活用品", 4000, 0.4), ("Stationery", "文房具", 2000, 0.3),
-    ("Emergency fund", "緊急資金", 20000, 0), ("Savings", "貯金", 10000, 0),
+    ("Gym gear", "体育用品", 4000, 0.4), ("Stationery", "文房具", 2000, 0.3),
+    ("Reserve", "緊急資金", 20000, 0), ("Savings", "貯金", 10000, 0),
 ]
 
 
 def budget_iphone():
     wb = Workbook()
     ws = wb.active
+    ws.sheet_view.zoomScale = 86
     ws.title = t("October", "10月")
     title(ws, t("Foreclosure Task Force", "対策委員会 予算"), "E", 18, "1F3864")
     ws.append([])
@@ -182,6 +183,7 @@ def budget_iphone():
     spent = [788000, 96000, 51800, 16420, 12600, 4380, 15000, 21750, 0, 4150, 3240, 6880, 2970, 1850, 20000, 10000]
     over = []
     for i, ((en, ja, budget, _), s) in enumerate(zip(EXPENSES, spent), start=4):
+        budget, s = budget // 10, s // 10
         ws.append([t(en, ja), budget, s, f"=B{i}-C{i}", f"=C{i}/B{i}"])
         style_row(ws, i, "BCD", number_format=CREDITS)
         ws[f"E{i}"].number_format = "0.0%"
@@ -298,6 +300,7 @@ def budget_ipad():
 def plan_iphone():
     wb = Workbook()
     ws = wb.active
+    ws.sheet_view.zoomScale = 86
     ws.title = t("Timeline", "日程")
     title(ws, t("Kivotos Joint Festival", "キヴォトス合同祭 計画表"), "F", 16, "FFFFFF", "203864", 28)
     ws.append([t("Task", "タスク"), t("Owner", "担当"), t("Start", "開始"), t("End", "終了"),
@@ -411,6 +414,7 @@ def plan_ipad():
 def grades_iphone():
     wb = Workbook()
     ws = wb.active
+    ws.sheet_view.zoomScale = 112 if DEVICE == "Mac" else 86
     ws.title = t("Mock Exams", "模擬試験")
     cols = [t("Student", "生徒"), t("Test 1", "第1回"), t("Test 2", "第2回"), t("Test 3", "第3回"),
             t("Final", "本試験"), t("Avg", "平均"), t("Grade", "評価")]
@@ -586,10 +590,13 @@ if DEVICE == "iPhone":
     budget_iphone()
     grades_iphone()
     plan_iphone()
+    clubs_ipad()
 else:
     budget_ipad()
     clubs_ipad()
     plan_ipad()
     grades_ipad()
+    if DEVICE == "Mac":
+        grades_iphone()
 csvs()
 print(OUT)

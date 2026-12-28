@@ -87,8 +87,17 @@ enum ScreenshotStage {
             try? workbook.createMacroProject()
             if let data = workbook.macroProject, var project = try? VBAProject(data: data),
                let module = project.modules.first(where: { $0.kind == .standard }) {
-                try? project.setSource(macro(text), ofModule: module.name)
-                if let encoded = try? project.data() { workbook.setMacroProject(encoded) }
+                do {
+                    try project.setSource(macro(text), ofModule: module.name)
+                    let encoded = try project.data()
+                    let example = try VBAProject(data: encoded)
+                    guard example.modules.contains(where: {
+                        $0.name == module.name && $0.source.contains("Sub Tally()") && $0.source.contains(text("Done", "完了"))
+                    }) else { return }
+                    workbook.setMacroProject(encoded)
+                } catch {
+                    return
+                }
                 let staged = workbook
                 document.edit { $0 = staged }
                 controller.showMacros(nil)
@@ -99,6 +108,34 @@ enum ScreenshotStage {
                 controller.hasAllowedMacros = true
                 controller.runMacro(MacroCatalog.Macro(module: module.name, procedure: "Tally"))
             }
+        #if ATELIER_SCREENSHOTS
+        case "04-grades":
+            state.select(CellAddress(row: 0, column: 0), in: sheet())
+            state.select(CellAddress(row: 10, column: 4), extending: true, in: sheet())
+            document.edit { state.insertChart(.line, in: &$0) }
+            if let id = sheet().charts.last?.id {
+                document.edit { workbook in
+                    state.selectChart(id)
+                    state.updateSelectedChart(in: &workbook) { chart in
+                        chart.title = ChartTitle(text: text("Mock exams and finals", "模擬試験と本試験の成績"))
+                    }
+                    state.moveChart(id, to: CGRect(x: 520, y: 22, width: 640, height: 376), in: &workbook)
+                }
+            }
+            state.select(CellAddress(row: 3, column: 6), in: sheet())
+        case "05-format":
+            state.select(CellAddress(row: 7, column: 5), in: sheet())
+            state.select(CellAddress(row: 15, column: 5), extending: true, in: sheet())
+        case "06-sort":
+            state.select(CellAddress(row: 5, column: 6), in: sheet())
+            panel = .sort
+        case "07-lessons":
+            state.select(CellAddress(row: 1, column: 11), in: sheet())
+            state.select(CellAddress(row: 11, column: 11), extending: true, in: sheet())
+        case "08-formulas":
+            state.select(CellAddress(row: 7, column: 2), in: sheet())
+            controller.toggleFormulas(nil)
+        #endif
         default:
             break
         }
@@ -118,6 +155,9 @@ enum ScreenshotStage {
                 controller.scrollView.reflectScrolledClipView(clip)
             }
             controller.view.window?.makeFirstResponder(controller.grid)
+            #if ATELIER_SCREENSHOTS
+            ScreenshotWindow.staged()
+            #endif
         }
     }
 
